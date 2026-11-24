@@ -4,9 +4,9 @@ export default antfu(
   {
     react: true,
     typescript: {
-      tsconfigPath: 'tsconfig.json',
+      tsconfigPath: 'tsconfig.eslint.json',
       parserOptions: {
-        project: ['tsconfig.json'],
+        project: ['tsconfig.eslint.json'],
         projectService: false,
       },
       overridesTypeAware: {
@@ -25,6 +25,12 @@ export default antfu(
       'max-depth': ['warn', 5],
       'complexity': ['warn', 15],
       'max-params': ['warn', 5],
+    },
+  },
+  {
+    files: ['src/commands/**/*.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
     },
   },
   {

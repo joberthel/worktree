@@ -1,0 +1,150 @@
+# wt
+
+`wt` creates and manages isolated development environments from Git worktrees. It pairs each worktree with its own Docker Compose project, copies selected files from the source checkout, and clones eligible named Docker volumes so you can work on multiple branches without sharing mutable app data.
+
+## How it works
+
+- A worktree is created under the directory configured by `worktrees.directory` (default: `../worktrees`).
+- By default, the worktree name is also used as the new Git branch name. Slash-separated names such as `feature/login` create nested worktree directories and matching Git branches.
+- Each worktree gets a separate Compose project name and a separate set of cloned named volumes.
+- `wt` discovers the running Compose project for the current checkout. Start that project before creating a worktree.
+- State and Compose volume overrides are stored in the repository's shared Git metadata, so they are available from any linked worktree.
+
+## Install from this repository
+
+Requires Node.js, pnpm, Git, and Docker Compose. From a clone of this repository:
+
+```sh
+pnpm install
+pnpm build
+pnpm add --global .
+```
+
+Check the installation with:
+
+```sh
+wt --help
+```
+
+## Quick start
+
+From a project checkout with its Docker Compose environment running:
+
+```sh
+wt create feature/login
+wt ls
+cd ../worktrees/feature/login
+```
+
+The new branch is `feature/login` and the directory is nested under the configured worktrees directory. To use an existing local branch instead, provide a separate worktree name and `--branch`:
+
+```sh
+wt create login-review --branch feature/login
+```
+
+To create a new branch from a ref other than `HEAD`:
+
+```sh
+wt create feature/login --from main
+```
+
+`--branch` and `--from` cannot be used together.
+
+## Commands
+
+Run commands from any worktree in the same repository:
+
+| Command | What it does |
+| --- | --- |
+| `wt create <name> [--branch <local-branch> \| --from <ref>]` | Create a worktree, branch, and isolated Compose environment. |
+| `wt ls` | List managed worktrees and their Docker status. |
+| `wt info <name>` | Print the saved environment metadata. |
+| `wt start <name>` | Start its Compose services. |
+| `wt stop <name>` | Stop its Compose services. |
+| `wt restart <name>` | Restart its Compose services. |
+| `wt docker <name> -- <compose args...>` | Run a Docker Compose command in that worktree's project. |
+| `wt reset <name>` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
+| `wt rm <name>` | Remove the managed environment and Git worktree. |
+
+For example, inspect or run a command against a worktree's Compose project:
+
+```sh
+wt docker feature/login -- ps
+wt docker feature/login -- logs -f app
+```
+
+`reset` and `rm` ask before destructive changes. Pass `--force` to skip the confirmation:
+
+```sh
+wt reset feature/login --force
+wt rm feature/login --force
+```
+
+## Configuration
+
+Create a `.wt.yml` file at the root of the source checkout. All fields are optional; defaults are an adjacent `../worktrees` directory, no copied paths, and no hooks.
+
+```yaml
+worktrees:
+  directory: ../worktrees
+
+copy:
+  - .env
+  - storage
+
+hooks:
+  before_start:
+    script: |
+      set -eu
+      echo "Preparing $WORKTREE_NAME at $WORKTREE_PATH"
+      # Add any per-worktree setup here.
+  after_start:
+    script: |
+      set -eu
+      echo "Started $COMPOSE_PROJECT_NAME"
+```
+
+### `worktrees.directory`
+
+The directory where worktrees are created. Relative paths are resolved from the main repository root. The default is `../worktrees`.
+
+### `copy`
+
+Relative files and directories copied from the source checkout into each new worktree. `wt reset` replaces these paths with fresh copies from the source checkout. Paths must stay inside the repository, and overlapping entries are not allowed. Use this for files such as `.env` or seed data; Docker volumes are handled separately.
+
+### `hooks`
+
+`before_start` and `after_start` run around Docker Compose startup when creating or resetting an environment. A hook can be an executable path relative to the worktree, or an inline shell script:
+
+```yaml
+hooks:
+  before_start: scripts/before-start.sh
+  after_start:
+    script: |
+      ./bin/clear-cache
+```
+
+Inline scripts run with `/bin/sh` in the worktree directory. Both hook styles receive these environment variables:
+
+- `WORKTREE_NAME`: a Docker-safe slug derived from the worktree name (for example, `feature/login` becomes a slug such as `feature-login-<hash>`).
+- `WORKTREE_PATH`: absolute path to the worktree.
+- `COMPOSE_PROJECT_NAME`: Compose project name for this environment.
+- `SOURCE_WORKTREE_PATH`: absolute path to the source checkout.
+
+The slug is useful in hostnames and resource names. The original branch and worktree name remain unchanged and are shown by `wt ls`.
+
+## Docker volumes
+
+Named volumes from the running source Compose project are cloned automatically when creating a worktree and refreshed by `wt reset`. The generated Compose override points the worktree project at its own cloned volumes. External volumes are treated as shared resources and are not cloned. There is no volume-copy setting in `.wt.yml`.
+
+Copying a live database volume can capture inconsistent data while the source database is running. Stop writes or stop the source services first when you need a consistent snapshot.
+
+## Development checks
+
+```sh
+pnpm build
+pnpm test
+pnpm test:coverage
+pnpm test:e2e
+pnpm lint
+```
