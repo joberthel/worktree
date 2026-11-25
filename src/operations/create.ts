@@ -4,7 +4,7 @@ import { dirname, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverComposeSource, overridePath, repositoryIdentifier, worktreeResourceName, writeVolumeOverride } from '../docker/compose.js'
-import { git, repositoryInfo, resolveWorktreeDirectory } from '../git/repository.js'
+import { git, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
 import { runCreateHooks, validateHook, validateSourceHooks } from './hooks.js'
@@ -54,19 +54,14 @@ export async function createEnvironment(name: string, options: CreateOptions, cw
   }
   for (const path of config.copy) await access(resolve(root, path))
   await validateSourceHooks(config.hooks, root)
-  const branch = options.branch ?? name
   const existingWorktrees = await git(['worktree', 'list', '--porcelain'], root)
   if (existingWorktrees.split('\n').some(line => line.startsWith(`worktree ${target}`)))
     throw new Error(`A Git worktree already exists at ${target}.`)
-  if (options.branch !== undefined) {
-    await git([
-      'show-ref',
-      '--verify',
-      '--quiet',
-      `refs/heads/${branch}`,
-    ], root)
-  }
-  else {
+  const existing = options.branch === undefined
+    ? undefined
+    : await runStep(progress, `Resolving branch ${options.branch}`, async () => resolveExistingBranch(options.branch as string, root))
+  const branch = existing?.branch ?? name
+  if (existing === undefined) {
     const branches = await git(['branch', '--list', '--format=%(refname:short)'], root)
     if (branches.split('\n').includes(branch))
       throw new Error(`Branch ${branch} already exists; use --branch ${branch}.`)
@@ -88,15 +83,21 @@ export async function createEnvironment(name: string, options: CreateOptions, cw
   }
   let worktreeMade = false
   try {
-    await runStep(progress, `Creating Git worktree ${name}`, async () => run('git', options.branch !== undefined
+    const startPoint = existing === undefined
+      ? options.from ?? 'HEAD'
+      : existing.track
+    await runStep(progress, `Creating Git worktree ${name}`, async () => run('git', startPoint === undefined
       ? ['worktree', 'add', target, branch]
       : [
           'worktree',
           'add',
+          ...(existing === undefined
+            ? []
+            : ['--track']),
           '-b',
           branch,
           target,
-          options.from ?? 'HEAD',
+          startPoint,
         ], root))
     worktreeMade = true
     await store.save(state)

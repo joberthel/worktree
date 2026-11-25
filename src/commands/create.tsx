@@ -11,7 +11,7 @@ export const args = z.tuple([
   z.string().describe('worktree name'),
 ])
 export const options = z.object({
-  branch: z.string().optional().describe('use an existing local branch'),
+  branch: z.string().optional().describe('use an existing local or remote branch'),
   from: z.string().optional().describe('create branch from a ref'),
 })
 interface Props { args: [string], options: z.infer<typeof options> }

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   writeVolumeOverride: vi.fn(),
   git: vi.fn(),
   repositoryInfo: vi.fn(),
+  resolveExistingBranch: vi.fn(),
   resolveWorktreeDirectory: vi.fn(),
   copyConfiguredPaths: vi.fn(),
   run: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('../docker/compose.js', () => ({
 vi.mock('../git/repository.js', () => ({
   git: mocks.git,
   repositoryInfo: mocks.repositoryInfo,
+  resolveExistingBranch: mocks.resolveExistingBranch,
   resolveWorktreeDirectory: mocks.resolveWorktreeDirectory,
 }))
 vi.mock('../state/store.js', () => ({ StateStore: class { list = mocks.list; save = mocks.save; lock = mocks.lock } }))
@@ -75,6 +77,7 @@ describe('create operation', () => {
       gitCommonDir: resolve(root, '.git'),
       repositoryRoot: root,
     })
+    mocks.resolveExistingBranch.mockImplementation(async (branch: string) => ({ branch }))
     mocks.list.mockResolvedValue([])
     mocks.save.mockResolvedValue(undefined)
     mocks.lock.mockResolvedValue(vi.fn())
@@ -87,9 +90,10 @@ describe('create operation', () => {
     })
     mocks.run.mockImplementation(async (command: string, args: string[]) => {
       if (command === 'git' && args[0] === 'worktree' && args[1] === 'add') {
-        const targetPath = args[2] === '-b'
-          ? args[4]
-          : args[2]
+        const branchFlag = args.indexOf('-b')
+        const targetPath = branchFlag === -1
+          ? args[2]
+          : args[branchFlag + 2]
         await mkdir(targetPath, { recursive: true })
         for (const hook of hookNames) {
           await writeFile(resolve(targetPath, hook), '#!/bin/sh\n')
@@ -305,6 +309,28 @@ describe('create operation', () => {
     await expect(createEnvironment('feature', {}, root)).rejects.toMatchObject({ code: 'ENOENT' })
     expect(mocks.lock).not.toHaveBeenCalled()
     expect(mocks.run).not.toHaveBeenCalled()
+  })
+
+  it('creates a tracking local branch when --branch names a remote branch', async () => {
+    mocks.resolveExistingBranch.mockResolvedValue({ branch: 'feature/login', track: 'origin/feature/login' })
+    await createEnvironment('review', { branch: 'origin/feature/login' }, root)
+    expect(mocks.resolveExistingBranch).toHaveBeenCalledWith('origin/feature/login', root)
+    expect(mocks.run).toHaveBeenCalledWith('git', [
+      'worktree',
+      'add',
+      '--track',
+      '-b',
+      'feature/login',
+      '/tmp/wt-tests/worktrees/review',
+      'origin/feature/login',
+    ], root)
+    expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'review', branch: 'feature/login', status: 'ready' }))
+  })
+
+  it('stops before locking when --branch cannot be resolved', async () => {
+    mocks.resolveExistingBranch.mockRejectedValue(new Error('Branch nope was not found locally or on a remote.'))
+    await expect(createEnvironment('feature', { branch: 'nope' }, root)).rejects.toThrow('was not found')
+    expect(mocks.lock).not.toHaveBeenCalled()
   })
 
   it('uses an existing local branch and refuses to create an already existing branch', async () => {

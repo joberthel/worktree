@@ -36,11 +36,15 @@ wt ls
 cd ../worktrees/feature--login
 ```
 
-The new branch is `feature/login` and the worktree directory is `../worktrees/feature--login`. To use an existing local branch instead, provide a separate worktree name and `--branch`:
+The new branch is `feature/login` and the worktree directory is `../worktrees/feature--login`. To use an existing branch instead, provide a separate worktree name and `--branch`:
 
 ```sh
 wt create login-review --branch feature/login
 ```
+
+`--branch` accepts a local branch or a remote one. A remote branch such as `origin/feature/login` is checked out as a new local branch `feature/login` that tracks it; if that local branch already exists, it is used as it is. A bare name that is not a local branch is looked up on your remotes and used when exactly one remote has it.
+
+A remote branch that has not been fetched yet is fetched automatically. This also works in clones that only track some branches (for example `git clone --single-branch`): the branch is added to the remote's fetch configuration. In a shallow clone the branch is fetched with a depth of one commit, so run `git fetch --deepen=<n>` in the worktree if you need more history.
 
 To create a new branch from a ref other than `HEAD`:
 
