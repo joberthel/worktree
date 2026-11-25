@@ -1,0 +1,49 @@
+import { colorize } from './format-status.js'
+
+export interface EnvironmentRow {
+  name: string
+  branch: string
+  dockerStatus: string
+  projectName: string
+}
+
+const states = {
+  running: { icon: '●', variant: 'success' },
+  stopped: { icon: '○', variant: 'warning' },
+} as const
+const unknownState = { icon: '!', variant: 'error' } as const
+
+/**
+ * Formats managed worktrees as an aligned table. Cells are padded before they
+ * are colored so escape sequences never shift the columns.
+ */
+export function formatEnvironmentTable(items: EnvironmentRow[]) {
+  const rows = items.map((item) => {
+    const state = item.dockerStatus in states
+      ? states[item.dockerStatus as keyof typeof states]
+      : unknownState
+    return {
+      cells: [
+        item.name,
+        item.branch,
+        `${state.icon} ${item.dockerStatus}`,
+        item.projectName,
+      ],
+      variant: state.variant,
+    }
+  })
+  const header = ['NAME', 'BRANCH', 'STATE', 'PROJECT']
+  const widths = header.map((title, column) => Math.max(title.length, ...rows.map(row => row.cells[column].length)))
+  const line = (cells: string[], variant?: 'success' | 'warning' | 'error') => cells.map((cell, column) => {
+    const padded = column === cells.length - 1
+      ? cell
+      : cell.padEnd(widths[column])
+    return column === 2 && variant !== undefined
+      ? colorize(padded, variant)
+      : padded
+  }).join('  ')
+  return [
+    line(header),
+    ...rows.map(row => line(row.cells, row.variant)),
+  ].join('\n')
+}
