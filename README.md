@@ -5,7 +5,7 @@
 ## How it works
 
 - A worktree is created under the directory configured by `worktrees.directory` (default: `../worktrees`).
-- By default, the worktree name is also used as the new Git branch name. Slash-separated names such as `feature/login` create nested worktree directories and matching Git branches.
+- By default, the worktree name is also used as the new Git branch name. Slash-separated names such as `feature/login` keep that exact branch name and use a flat directory such as `feature--login`.
 - Each worktree gets a separate Compose project name and a separate set of cloned named volumes.
 - `wt` discovers the running Compose project for the current checkout. Start that project before creating a worktree.
 - State and Compose volume overrides are stored in the repository's shared Git metadata, so they are available from any linked worktree.
@@ -33,10 +33,10 @@ From a project checkout with its Docker Compose environment running:
 ```sh
 wt create feature/login
 wt ls
-cd ../worktrees/feature/login
+cd ../worktrees/feature--login
 ```
 
-The new branch is `feature/login` and the directory is nested under the configured worktrees directory. To use an existing local branch instead, provide a separate worktree name and `--branch`:
+The new branch is `feature/login` and the worktree directory is `../worktrees/feature--login`. To use an existing local branch instead, provide a separate worktree name and `--branch`:
 
 ```sh
 wt create login-review --branch feature/login
@@ -58,19 +58,24 @@ Run commands from any worktree in the same repository:
 | --- | --- |
 | `wt create <name> [--branch <local-branch> \| --from <ref>]` | Create a worktree, branch, and isolated Compose environment. |
 | `wt ls` | List managed worktrees and their Docker status. |
-| `wt info <name>` | Print the saved environment metadata. |
-| `wt start <name>` | Start its Compose services. |
-| `wt stop <name>` | Stop its Compose services. |
-| `wt restart <name>` | Restart its Compose services. |
-| `wt docker <name> -- <compose args...>` | Run a Docker Compose command in that worktree's project. |
-| `wt reset <name>` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
+| `wt info [name]` | Print the saved environment metadata. |
+| `wt start [name]` | Start its Compose services. |
+| `wt stop [name]` | Stop its Compose services. |
+| `wt restart [name]` | Restart its Compose services. |
+| `wt docker [name] -- <compose args...>` | Run a Docker Compose command in that worktree's project. |
+| `wt reset [name]` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
 | `wt rm <name>` | Remove the managed environment and Git worktree. |
+
+Commands with an optional `[name]` default to the managed worktree that contains the current directory.
 
 For example, inspect or run a command against a worktree's Compose project:
 
 ```sh
 wt docker feature/login -- ps
 wt docker feature/login -- logs -f app
+
+# from inside the feature/login worktree
+wt docker -- exec app sh
 ```
 
 `reset` and `rm` ask before destructive changes. Pass `--force` to skip the confirmation:
@@ -79,6 +84,8 @@ wt docker feature/login -- logs -f app
 wt reset feature/login --force
 wt rm feature/login --force
 ```
+
+Long-running commands show the current step and completed steps, including when each configured hook starts and finishes. For example, the progress view identifies `before_start` and `after_start` hooks by their executable path or as an inline script. Confirmations accept `y` or `n`; Enter cancels by default.
 
 ## Configuration
 
@@ -126,7 +133,7 @@ hooks:
 
 Inline scripts run with `/bin/sh` in the worktree directory. Both hook styles receive these environment variables:
 
-- `WORKTREE_NAME`: a Docker-safe slug derived from the worktree name (for example, `feature/login` becomes a slug such as `feature-login-<hash>`).
+- `WORKTREE_NAME`: a Docker-safe slug derived from the worktree name (for example, `feature/login` becomes `feature--login`).
 - `WORKTREE_PATH`: absolute path to the worktree.
 - `COMPOSE_PROJECT_NAME`: Compose project name for this environment.
 - `SOURCE_WORKTREE_PATH`: absolute path to the source checkout.

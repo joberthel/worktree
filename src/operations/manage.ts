@@ -1,13 +1,15 @@
+import type { ProgressReporter } from './progress.js'
 import { access, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, docker, worktreeResourceName, writeVolumeOverride } from '../docker/compose.js'
-import { repositoryInfo } from '../git/repository.js'
+import { git, repositoryInfo } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
 import { runHook, validateHook } from './hooks.js'
 import { run } from './process.js'
+import { hookLabel, outputReporter, runStep } from './progress.js'
 
 export type ConfirmationHandler = (summary: string) => Promise<boolean>
 export type TerminalHandoff = () => Promise<void>
@@ -87,7 +89,20 @@ export async function inspectEnvironment(name: string, cwd: string) {
   }
 }
 
-export async function composeOperation(name: string, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], cwd: string) {
+export async function resolveEnvironmentName(name: string | undefined, cwd: string) {
+  if (name !== undefined)
+    return name
+  const { root, store } = await context(cwd)
+  const here = await realpath(root)
+  for (const state of await store.list()) {
+    const path = await realpath(state.path).catch(() => resolve(state.path))
+    if (path === here)
+      return state.name
+  }
+  throw new Error('Current directory is not inside a managed worktree; pass a worktree name.')
+}
+
+export async function composeOperation(name: string, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], cwd: string, progress?: ProgressReporter) {
   const { state } = await managed(name, cwd)
   const files = await composeFilesForWorktree(state.composeFiles, state.sourceWorktreePath, state.path)
   const command = action === 'docker'
@@ -97,10 +112,16 @@ export async function composeOperation(name: string, action: 'start' | 'stop' | 
       : action === 'stop'
         ? ['stop']
         : ['restart']
-  return run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, command), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, action === 'docker')
+  const labels = {
+    start: 'Starting Docker Compose services',
+    stop: 'Stopping Docker Compose services',
+    restart: 'Restarting Docker Compose services',
+    docker: `Running docker compose ${args.join(' ')}`,
+  }
+  return runStep(progress, labels[action], async () => run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, command), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, action === 'docker'))
 }
 
-export async function removeEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, handoff?: TerminalHandoff) {
+export async function removeEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, handoff?: TerminalHandoff, progress?: ProgressReporter) {
   const { store, state } = await managed(name, cwd)
   const here = await realpath(cwd)
   const target = await realpath(state.path).catch(() => resolve(state.path))
@@ -120,29 +141,34 @@ export async function removeEnvironment(name: string, cwd: string, force = false
     try {
       await access(state.overridePath)
       const files = await composeFilesForWorktree(state.composeFiles, state.sourceWorktreePath, state.path)
-      await run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, ['down']), cwd, process.env)
+      await runStep(progress, 'Stopping and removing Compose containers', async () => run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, ['down']), cwd, process.env))
     }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw error
     }
-    for (const volume of Object.values(state.volumes))
-      await removeOwnedVolume(volume, state.repositoryId, name, cwd)
-    await run('git', [
-      'worktree',
-      'remove',
-      '--force',
-      state.path,
-    ], cwd)
+    await runStep(progress, 'Removing cloned Docker volumes', async () => {
+      for (const volume of Object.values(state.volumes))
+        await removeOwnedVolume(volume, state.repositoryId, name, cwd)
+    })
+    const registeredWorktrees = await git(['worktree', 'list', '--porcelain'], cwd)
+    if (registeredWorktrees.split('\n').includes(`worktree ${target}`)) {
+      await runStep(progress, 'Removing Git worktree', async () => run('git', [
+        'worktree',
+        'remove',
+        '--force',
+        state.path,
+      ], cwd))
+    }
     const { unlink } = await import('node:fs/promises')
     await unlink(`${state.overridePath}`).catch(() => undefined)
-    await unlink(`${store.directory}/${name}.json`)
+    await store.remove(name)
     return true
   }
   finally { await unlock() }
 }
 
-export async function resetEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, handoff?: TerminalHandoff) {
+export async function resetEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, handoff?: TerminalHandoff, progress?: ProgressReporter) {
   const { store, state } = await managed(name, cwd)
   const sourceRoot = await realpath(state.sourceWorktreePath)
   const config = await loadConfig(sourceRoot)
@@ -168,19 +194,24 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
   try {
     await store.save({ ...state, status: 'resetting' })
     const filesBeforeReset = await composeFilesForWorktree(state.composeFiles, sourceRoot, state.path)
-    await run('docker', composeArgs(filesBeforeReset, state.overridePath, state.projectName, state.path, ['down']), state.path, process.env)
-    await copyConfiguredPaths(sourceRoot, state.path, config.copy, true)
+    await runStep(progress, 'Stopping Docker Compose services', async () => run('docker', composeArgs(filesBeforeReset, state.overridePath, state.projectName, state.path, ['down']), state.path, process.env))
+    if (config.copy.length > 0)
+      await runStep(progress, 'Refreshing configured files', async () => copyConfiguredPaths(sourceRoot, state.path, config.copy, true))
+    else
+      await copyConfiguredPaths(sourceRoot, state.path, config.copy, true)
     for (const hook of [config.hooks.before_start, config.hooks.after_start]) {
       if (hook !== undefined)
         await validateHook(hook, state.path)
     }
-    for (const volume of Object.values(state.volumes))
-      await removeOwnedVolume(volume, state.repositoryId, name, cwd)
-    const volumes = await cloneNamedVolumes(state.sourceProject, state.repositoryId, name, sourceRoot, state.composeFiles, {
+    await runStep(progress, 'Removing old cloned Docker volumes', async () => {
+      for (const volume of Object.values(state.volumes))
+        await removeOwnedVolume(volume, state.repositoryId, name, cwd)
+    })
+    const volumes = await runStep(progress, 'Cloning fresh Docker volumes', async () => cloneNamedVolumes(state.sourceProject, state.repositoryId, name, sourceRoot, state.composeFiles, {
       onVolume: async (currentVolumes) => {
         await store.save({ ...state, volumes: currentVolumes, status: 'resetting' })
       },
-    })
+    }))
     await mkdir(resolve(state.overridePath, '..'), { recursive: true })
     await writeVolumeOverride(state.overridePath, volumes)
     await run('chmod', ['600', state.overridePath], cwd)
@@ -192,11 +223,18 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
       COMPOSE_PROJECT_NAME: state.projectName,
       SOURCE_WORKTREE_PATH: sourceRoot,
     }
-    if (config.hooks.before_start !== undefined)
-      await runHook(config.hooks.before_start, state.path, hookEnv)
-    await run('docker', composeArgs(targetComposeFiles, state.overridePath, state.projectName, state.path, ['up', '-d']), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, true)
-    if (config.hooks.after_start !== undefined)
-      await runHook(config.hooks.after_start, state.path, hookEnv)
+    if (config.hooks.before_start !== undefined) {
+      const hook = config.hooks.before_start
+      const label = hookLabel('before_start', hook)
+      await runStep(progress, label, async () => runHook(hook, state.path, hookEnv, outputReporter(progress, label)))
+    }
+    const composeLabel = 'Starting Docker Compose services'
+    await runStep(progress, composeLabel, async () => run('docker', composeArgs(targetComposeFiles, state.overridePath, state.projectName, state.path, ['up', '-d']), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, progress === undefined, outputReporter(progress, composeLabel)))
+    if (config.hooks.after_start !== undefined) {
+      const hook = config.hooks.after_start
+      const label = hookLabel('after_start', hook)
+      await runStep(progress, label, async () => runHook(hook, state.path, hookEnv, outputReporter(progress, label)))
+    }
     await store.save({ ...state, volumes, status: 'ready' })
     return true
   }

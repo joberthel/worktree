@@ -1,4 +1,5 @@
 import type { Hook } from '../config/schema.js'
+import type { ProcessOutputHandler } from './process.js'
 import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -9,8 +10,14 @@ export async function validateHook(hook: Hook, root: string) {
     await access(resolve(root, hook), constants.X_OK)
 }
 
-export async function runHook(hook: Hook, cwd: string, env: NodeJS.ProcessEnv) {
-  if (typeof hook === 'string')
-    return run(resolve(cwd, hook), [], cwd, env, true)
-  return run('/bin/sh', ['-c', hook.script], cwd, env, true)
+export async function runHook(hook: Hook, cwd: string, env: NodeJS.ProcessEnv, onOutput?: ProcessOutputHandler) {
+  const command = typeof hook === 'string'
+    ? resolve(cwd, hook)
+    : '/bin/sh'
+  const args = typeof hook === 'string'
+    ? []
+    : ['-c', hook.script]
+  return onOutput === undefined
+    ? run(command, args, cwd, env, true)
+    : run(command, args, cwd, env, false, onOutput)
 }

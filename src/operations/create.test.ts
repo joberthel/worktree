@@ -1,4 +1,5 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import type { ProgressEvent } from './progress.js'
+import { access, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   discoverComposeSource: vi.fn(),
   overridePath: vi.fn(() => '/tmp/wt-tests/meta/feature.compose.yml'),
   repositoryIdentifier: vi.fn(() => 'repo-id'),
-  worktreeResourceName: vi.fn((name: string) => name.replaceAll('/', '-')),
+  worktreeResourceName: vi.fn((name: string) => name.replaceAll('/', '--')),
   writeVolumeOverride: vi.fn(),
   git: vi.fn(),
   repositoryInfo: vi.fn(),
@@ -86,10 +87,13 @@ describe('create operation', () => {
     })
     mocks.run.mockImplementation(async (command: string, args: string[]) => {
       if (command === 'git' && args[0] === 'worktree' && args[1] === 'add') {
-        await mkdir(target, { recursive: true })
+        const targetPath = args[2] === '-b'
+          ? args[4]
+          : args[2]
+        await mkdir(targetPath, { recursive: true })
         for (const hook of hookNames) {
-          await writeFile(resolve(target, hook), '#!/bin/sh\n')
-          await chmod(resolve(target, hook), 0o755)
+          await writeFile(resolve(targetPath, hook), '#!/bin/sh\n')
+          await chmod(resolve(targetPath, hook), 0o755)
         }
       }
       return ''
@@ -112,24 +116,37 @@ describe('create operation', () => {
     expect(() => validateCreateInput('feature', { branch: 'topic', from: 'main' })).toThrow(/cannot be used together/)
   })
 
-  it('creates slash-separated worktree names in nested paths', async () => {
+  it('keeps slash-separated branch names in flat worktree directories', async () => {
     const result = await createEnvironment('feature/login', {}, root)
     expect(result).toEqual({
-      path: '/tmp/wt-tests/worktrees/feature/login',
-      projectName: 'wt-repo-id-feature-login',
+      path: '/tmp/wt-tests/worktrees/feature--login',
+      projectName: 'wt-repo-id-feature--login',
     })
+    await expect(access(result.path)).resolves.toBeUndefined()
+    await expect(access('/tmp/wt-tests/worktrees/feature/login')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('does not create a child inside an existing managed worktree', async () => {
+  it('does not create a path inside an existing managed worktree', async () => {
     const existingState = {
       name: 'feature',
-      path: '/tmp/wt-tests/worktrees/feature',
+      path: '/tmp/wt-tests/worktrees',
     }
     mocks.list.mockResolvedValueOnce([existingState])
     await expect(createEnvironment('feature/login', {}, root)).rejects.toThrow(/inside managed worktree feature/)
   })
 
+  it('rejects two names that normalize to the same flat directory', async () => {
+    mocks.list.mockResolvedValueOnce([
+      {
+        name: 'legacy',
+        path: '/tmp/wt-tests/worktrees/feature--login',
+      },
+    ])
+    await expect(createEnvironment('feature/login', {}, root)).rejects.toThrow(/same directory as managed worktree legacy/)
+  })
+
   it('creates a worktree from HEAD, clones data, runs hooks in order and saves ready metadata', async () => {
+    await writeFile(resolve(root, 'seed.txt'), 'seed')
     mocks.composeFilesForWorktree.mockResolvedValueOnce([
       join(target, 'compose.override.yml'),
     ])
@@ -143,7 +160,7 @@ describe('create operation', () => {
     })
     mocks.loadConfig.mockResolvedValue({
       worktrees: { directory: '../worktrees' },
-      copy: [],
+      copy: ['seed.txt'],
       hooks: { before_start: hookNames[0], after_start: hookNames[1] },
     })
     const result = await createEnvironment('feature', {}, root)
@@ -191,7 +208,8 @@ describe('create operation', () => {
         after_start: { script: after },
       },
     })
-    await createEnvironment('feature', {}, root)
+    const progressEvents: ProgressEvent[] = []
+    await createEnvironment('feature', {}, root, event => progressEvents.push(event))
     const calls = mocks.run.mock.calls
     const beforeIndex = calls.findIndex(call => call[0] === '/bin/sh' && Array.isArray(call[1]) && call[1].includes(before))
     const composeIndex = calls.findIndex(call => call[0] === 'docker' && Array.isArray(call[1]) && call[1].includes('up'))
@@ -199,12 +217,32 @@ describe('create operation', () => {
     expect(beforeIndex).toBeGreaterThan(-1)
     expect(composeIndex).toBeGreaterThan(beforeIndex)
     expect(afterIndex).toBeGreaterThan(composeIndex)
+    expect(calls[composeIndex]).toMatchObject([
+      'docker',
+      expect.any(Array),
+      target,
+      expect.any(Object),
+      false,
+      expect.any(Function),
+    ])
+    const composeOutput = calls[composeIndex][5] as (text: string, stream: 'stdout' | 'stderr') => void
+    composeOutput('Container started\n', 'stdout')
+    expect(progressEvents).toContainEqual({
+      label: 'Starting Docker Compose services',
+      status: 'log',
+      text: 'Container started\n',
+      stream: 'stdout',
+    })
+    expect(progressEvents).toContainEqual({ label: 'Running before_start hook (inline script)', status: 'started' })
+    expect(progressEvents).toContainEqual({ label: 'Running before_start hook (inline script)', status: 'completed' })
+    expect(progressEvents).toContainEqual({ label: 'Running after_start hook (inline script)', status: 'started' })
     expect(calls[beforeIndex]).toMatchObject([
       '/bin/sh',
       ['-c', before],
       target,
       expect.any(Object),
-      true,
+      false,
+      expect.any(Function),
     ])
   })
 

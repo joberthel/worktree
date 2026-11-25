@@ -143,9 +143,22 @@ export async function cloneNamedVolumes(project: string, repoId: string, name: s
     }
   }
   const mapping: Record<string, string> = {}
-  for (const entry of sources) {
+  const sourcesToClone = [...sources].map((entry) => {
     const [logicalName, source] = entry.split('\0') as [string, string]
-    const target = `wt-${repoId}-${worktreeResourceName(name)}-${createHash('sha256').update(logicalName).digest('hex').slice(0, 8)}`
+    return {
+      logicalName,
+      source,
+      target: `wt-${repoId}-${worktreeResourceName(name)}-${worktreeResourceName(logicalName)}`,
+    }
+  })
+  const targetNames = new Map<string, string>()
+  for (const { logicalName, target } of sourcesToClone) {
+    const previousName = targetNames.get(target)
+    if (previousName !== undefined)
+      throw new Error(`Docker volume names ${previousName} and ${logicalName} resolve to the same worktree volume name ${target}.`)
+    targetNames.set(target, logicalName)
+  }
+  for (const { logicalName, source, target } of sourcesToClone) {
     await docker([
       'volume',
       'create',
@@ -210,10 +223,10 @@ export function repositoryIdentifier(repositoryRoot: string) {
 }
 
 export function worktreeResourceName(name: string) {
-  const normalized = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '')
-  return normalized === name
-    ? normalized
-    : `${normalized}-${createHash('sha256').update(name).digest('hex').slice(0, 8)}`
+  return name.toLowerCase()
+    .replaceAll('/', '--')
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
 }
 
 export function overridePath(gitCommonDir: string, name: string) {

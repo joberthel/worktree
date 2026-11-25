@@ -57,6 +57,10 @@ export class StateStore {
     return JSON.parse(await this.filesystem.readFile(this.pathFor(name, '.json'), 'utf8')) as EnvironmentState
   }
 
+  async remove(name: string) {
+    await this.filesystem.unlink(this.pathFor(name, '.json'))
+  }
+
   async list(): Promise<EnvironmentState[]> {
     await this.init()
     const { readdir } = await import('node:fs/promises')

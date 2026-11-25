@@ -9,6 +9,17 @@ describe('subprocess runner', () => {
       .toBe('a; b')
   })
 
+  it('streams captured stdout and stderr to a callback while preserving stdout output', async () => {
+    const output: Array<{ chunk: string, stream: 'stdout' | 'stderr' }> = []
+    await expect(run(process.execPath, ['-e', 'process.stdout.write("hook output\\n"); process.stderr.write("hook warning\\n")'], process.cwd(), process.env, false, (chunk, stream) => output.push({ chunk, stream })))
+      .resolves
+      .toBe('hook output')
+    expect(output).toEqual(expect.arrayContaining([
+      { chunk: 'hook output\n', stream: 'stdout' },
+      { chunk: 'hook warning\n', stream: 'stderr' },
+    ]))
+  })
+
   it('rejects nonzero child exits with a useful command error', async () => {
     await expect(run(process.execPath, ['-e', 'process.stderr.write("bad"); process.exit(7)'], process.cwd()))
       .rejects

@@ -1,0 +1,37 @@
+export type ProgressEvent = {
+  label: string
+  status: 'started' | 'completed' | 'failed'
+} | {
+  label: string
+  status: 'log'
+  text: string
+  stream: 'stdout' | 'stderr'
+}
+
+export type ProgressReporter = (event: ProgressEvent) => void
+
+export async function runStep<T>(progress: ProgressReporter | undefined, label: string, operation: () => Promise<T>): Promise<T> {
+  progress?.({ label, status: 'started' })
+  try {
+    const result = await operation()
+    progress?.({ label, status: 'completed' })
+    return result
+  }
+  catch (error) {
+    progress?.({ label, status: 'failed' })
+    throw error
+  }
+}
+
+export function hookLabel(name: 'before_start' | 'after_start', hook: { script: string } | string) {
+  const detail = typeof hook === 'string'
+    ? hook
+    : 'inline script'
+  return `Running ${name} hook (${detail})`
+}
+
+export function outputReporter(progress: ProgressReporter | undefined, label: string) {
+  if (progress === undefined)
+    return undefined
+  return (text: string, stream: 'stdout' | 'stderr') => progress({ label, status: 'log', text, stream })
+}

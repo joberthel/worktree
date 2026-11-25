@@ -47,13 +47,13 @@ describe('stateStore', () => {
       schemaVersion: 1 as const,
       repositoryId: 'repo-12345678',
       name: 'feature/login',
-      path: '/tmp/feature/login',
+      path: '/tmp/feature--login',
       branch: 'feature/login',
       sourceWorktreePath: '/tmp/source',
       sourceProject: 'source',
       composeFiles: ['compose.yml'],
       overridePath: '/tmp/wt/feature%2Flogin.compose.yml',
-      projectName: 'wt-feature-login-12345678',
+      projectName: 'wt-repo-12345678-feature--login',
       volumes: {},
       status: 'ready' as const,
     }
@@ -61,6 +61,8 @@ describe('stateStore', () => {
     await expect(store.get('feature/login')).resolves.toEqual(state)
     await expect(store.list()).resolves.toEqual([state])
     await expect(readFile(join(directory, 'wt', 'feature%2Flogin.json'), 'utf8')).resolves.toContain('feature/login')
+    await store.remove('feature/login')
+    await expect(readFile(join(directory, 'wt', 'feature%2Flogin.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rejects a live lock and recovers a stale PID lock', async () => {

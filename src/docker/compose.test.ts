@@ -194,7 +194,7 @@ describe('compose helpers', () => {
       .mockResolvedValueOnce({ stdout: '', stderr: '' })
     await expect(cloneNamedVolumes('managed-project', 'repo-id', 'next', '/repo/feature', ['/repo/compose.yml'], {
       sourceVolumes: { database: 'feature-database-volume' },
-    })).resolves.toEqual({ database: 'wt-repo-id-next-3549b002' })
+    })).resolves.toEqual({ database: 'wt-repo-id-next-database' })
     expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('feature-database-volume:/src:ro')
   })
 
@@ -272,10 +272,31 @@ describe('compose helpers', () => {
       onVolume: async (mapping) => {
         saved.push(mapping)
       },
-    })).resolves.toEqual({ database: 'wt-repo-id-feature-3549b002' })
+    })).resolves.toEqual({ database: 'wt-repo-id-feature-database' })
     expect(saved).toHaveLength(1)
     expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('source-db:/src:ro')
-    expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('wt-repo-id-feature-3549b002:/dst')
+    expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('wt-repo-id-feature-database:/dst')
+  })
+
+  it('uses readable volume slugs and rejects names that collapse to the same slug', async () => {
+    execFileAsync
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify({
+          volumes: { 'db.foo': {}, 'db-foo': {} },
+        }),
+        stderr: '',
+      })
+      .mockResolvedValueOnce({ stdout: '', stderr: '' })
+      .mockResolvedValueOnce({ stdout: 'created', stderr: '' })
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify({ 'com.wt.repository': 'repo-id', 'com.wt.worktree': 'feat/foo' }),
+        stderr: '',
+      })
+      .mockResolvedValueOnce({ stdout: '', stderr: '' })
+    await expect(cloneNamedVolumes('app', 'repo-id', 'feat/foo', '/repo', ['/repo/compose.yml'], {
+      sourceVolumes: { 'db.foo': 'source-one', 'db-foo': 'source-two' },
+    })).rejects.toThrow(/same worktree volume name/)
+    expect(execFileAsync).toHaveBeenCalledTimes(2)
   })
 
   it('refuses to clone into a destination volume with incorrect ownership labels', async () => {
@@ -331,7 +352,7 @@ describe('compose helpers', () => {
       .mockResolvedValueOnce({ stdout: '', stderr: '' })
     await expect(cloneNamedVolumes('app', 'repo-id', 'feature', '/repo', ['/repo/compose.yml']))
       .resolves
-      .toEqual({ database: 'wt-repo-id-feature-3549b002' })
+      .toEqual({ database: 'wt-repo-id-feature-database' })
   })
   it('preserves compose files and pins project directory and name', () => {
     expect(composeArgs(['compose.yml', 'compose.dev.yml'], '/meta/target.yml', 'wt-repo-feature', '/work/feature', ['ps'])).toEqual([
@@ -373,8 +394,9 @@ describe('compose helpers', () => {
     expect(repositoryIdentifier('/projects/example')).toMatch(/^example-[a-f\d]{8}$/)
     expect(overridePath('/repo/.git', 'feature')).toBe('/repo/.git/wt/feature.compose.yml')
     expect(overridePath('/repo/.git', 'feature/login')).toBe('/repo/.git/wt/feature%2Flogin.compose.yml')
-    expect(worktreeResourceName('feature/login')).not.toContain('/')
-    expect(worktreeResourceName('feature/login')).not.toBe(worktreeResourceName('feature-login'))
+    expect(worktreeResourceName('feature/login')).toBe('feature--login')
+    expect(worktreeResourceName('feature-login')).toBe('feature-login')
+    expect(worktreeResourceName('Feature/JIRA-123')).toBe('feature--jira-123')
   })
 
   it('recognizes boolean and named external volume declarations', () => {

@@ -14,61 +14,74 @@ describe('ink operation completion', () => {
     process.exitCode = 0
   })
 
-  it('renders a successful result, flushes it, and exits Ink', async () => {
+  it('reports progress, flushes the final state, and prints success', async () => {
     const app = fakeApp()
-    const messages: string[] = []
-    await finishOperation(app as never, message => messages.push(message), async () => 'value', value => `done ${value}`, 'failed')
-    expect(messages).toEqual(['done value'])
-    expect(app.waitUntilRenderFlush).toHaveBeenCalledOnce()
-    expect(app.exit).toHaveBeenCalledOnce()
-  })
-
-  it('formats operation failures and converts array messages to lines', async () => {
-    const app = fakeApp()
-    const messages: string[][] = []
-    await finishOperation(app as never, message => messages.push(message), async () => {
-      throw new Error('failed')
-    }, () => [], (error) => {
-      process.exitCode = 1
-      return [`List failed: ${String(error)}`]
-    })
-    expect(messages).toEqual([
-      ['List failed: Error: failed'],
-    ])
-    expect(process.exitCode).toBe(1)
-  })
-
-  it('uses a string failure label for ordinary commands', async () => {
-    const app = fakeApp()
-    const messages: string[] = []
-    await finishOperation(app as never, message => messages.push(message), async () => {
-      throw new Error('failed')
-    }, () => 'unused', 'Info failed')
-    expect(messages).toEqual(['Info failed: failed'])
-  })
-
-  it('prints direct operation results after releasing Ink', async () => {
-    const app = fakeApp()
+    const report = vi.fn()
     const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     try {
-      await runAndExit(app as never, async () => true, value => `result ${value}`, 'failed')
+      await finishOperation(app as never, async (progress) => {
+        progress({ label: 'Running before_start hook (inline script)', status: 'started' })
+        progress({ label: 'Running before_start hook (inline script)', status: 'completed' })
+        return 'value'
+      }, value => `done ${value}`, 'failed', report)
+      expect(report).toHaveBeenCalledTimes(2)
+      expect(app.waitUntilRenderFlush).toHaveBeenCalledOnce()
       expect(app.exit).toHaveBeenCalledOnce()
-      expect(write).toHaveBeenCalledWith('result true\n')
+      expect(write).toHaveBeenCalledWith('✓ done value\n')
     }
     finally {
       write.mockRestore()
     }
   })
 
-  it('sets a failing exit code when direct operations fail', async () => {
+  it('prints failures to stderr and sets a failing exit code', async () => {
+    const app = fakeApp()
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      await finishOperation(app as never, async () => {
+        throw new Error('failed')
+      }, () => 'unused', 'Info failed', vi.fn())
+      expect(process.exitCode).toBe(1)
+      expect(write).toHaveBeenCalledWith('✗ Info failed: failed\n')
+    }
+    finally {
+      write.mockRestore()
+    }
+  })
+
+  it('allows commands to provide a formatted failure result', async () => {
+    const app = fakeApp()
+    const write = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      await finishOperation(app as never, async () => {
+        throw new Error('failed')
+      }, () => 'unused', error => ({ message: `Could not load: ${String(error)}`, variant: 'warning' }), vi.fn())
+      expect(write).toHaveBeenCalledWith('! Could not load: Error: failed\n')
+    }
+    finally {
+      write.mockRestore()
+    }
+  })
+
+  it('supports plain structured output for lists and details', async () => {
     const app = fakeApp()
     const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     try {
-      await runAndExit(app as never, async () => {
-        throw new Error('failed')
-      }, () => 'unused', 'Reset failed')
-      expect(process.exitCode).toBe(1)
-      expect(write).toHaveBeenCalledWith('Reset failed: failed\n')
+      await finishOperation(app as never, async () => 'ignored', () => ({ message: 'NAME  STATE\nweb   running', variant: 'plain' }), 'failed', vi.fn())
+      expect(write).toHaveBeenCalledWith('NAME  STATE\nweb   running\n')
+    }
+    finally {
+      write.mockRestore()
+    }
+  })
+
+  it('uses the common progress output for direct operations', async () => {
+    const app = fakeApp()
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    try {
+      await runAndExit(app as never, async () => true, value => `result ${value}`, 'failed', vi.fn())
+      expect(app.exit).toHaveBeenCalledOnce()
+      expect(write).toHaveBeenCalledWith('✓ result true\n')
     }
     finally {
       write.mockRestore()

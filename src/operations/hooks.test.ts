@@ -33,4 +33,14 @@ describe('startup hooks', () => {
     await runHook({ script }, '/repo/feature', env)
     expect(run).toHaveBeenNthCalledWith(2, '/bin/sh', ['-c', script], '/repo/feature', env, true)
   })
+
+  it('captures hook output instead of inheriting the terminal when an observer is provided', async () => {
+    const env = { WORKTREE_NAME: 'feature' }
+    const onOutput = vi.fn()
+    run.mockResolvedValue('logged')
+    await runHook('scripts/before.sh', '/repo/feature', env, onOutput)
+    expect(run).toHaveBeenCalledWith(resolve('/repo/feature', 'scripts/before.sh'), [], '/repo/feature', env, false, onOutput)
+    await runHook({ script: 'echo inline' }, '/repo/feature', env, onOutput)
+    expect(run).toHaveBeenCalledWith('/bin/sh', ['-c', 'echo inline'], '/repo/feature', env, false, onOutput)
+  })
 })

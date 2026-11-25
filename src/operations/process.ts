@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 
-export async function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, inherit = false): Promise<string> {
+export type ProcessOutputHandler = (chunk: string, stream: 'stdout' | 'stderr') => void
+
+export async function run(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv = process.env, inherit = false, onOutput?: ProcessOutputHandler): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
@@ -21,8 +23,14 @@ export async function run(command: string, args: string[], cwd: string, env: Nod
     process.once('SIGINT', forwardInterrupt)
     process.once('SIGTERM', forwardTerminate)
     if (!inherit) {
-      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => stdout += chunk)
-      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => stderr += chunk)
+      child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk
+        onOutput?.(chunk, 'stdout')
+      })
+      child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+        stderr += chunk
+        onOutput?.(chunk, 'stderr')
+      })
     }
     child.once('error', (error) => {
       cleanup()

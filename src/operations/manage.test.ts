@@ -5,22 +5,24 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { composeOperation, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment } from './manage.js'
+import { composeOperation, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './manage.js'
 
 const mocks = vi.hoisted(() => ({
   docker: vi.fn(),
   run: vi.fn(),
+  git: vi.fn(),
   repositoryInfo: vi.fn(),
   loadConfig: vi.fn(),
   cloneNamedVolumes: vi.fn(),
   writeVolumeOverride: vi.fn(),
   composeArgs: vi.fn((_files, _override, _project, _path, args) => ['compose', ...args]),
   composeFilesForWorktree: vi.fn(async (files: string[]) => files),
-  worktreeResourceName: vi.fn((name: string) => name.replaceAll('/', '-')),
+  worktreeResourceName: vi.fn((name: string) => name.replaceAll('/', '--')),
   copyConfiguredPaths: vi.fn(),
   get: vi.fn(),
   list: vi.fn(),
   save: vi.fn(),
+  remove: vi.fn(),
   lock: vi.fn(),
 }))
 vi.mock('../config/load.js', () => ({ loadConfig: mocks.loadConfig }))
@@ -32,12 +34,13 @@ vi.mock('../docker/compose.js', () => ({
   docker: mocks.docker,
   writeVolumeOverride: mocks.writeVolumeOverride,
 }))
-vi.mock('../git/repository.js', () => ({ repositoryInfo: mocks.repositoryInfo }))
+vi.mock('../git/repository.js', () => ({ git: mocks.git, repositoryInfo: mocks.repositoryInfo }))
 vi.mock('../state/store.js', () => ({ StateStore: class {
   directory: string
   get = mocks.get
   list = mocks.list
   save = mocks.save
+  remove = mocks.remove
   lock = mocks.lock
   constructor(gitCommonDir: string) { this.directory = join(gitCommonDir, 'wt') }
 } }))
@@ -79,6 +82,9 @@ describe('environment management', () => {
     await mkdir(join(testRoot, 'managed'), { recursive: true })
     await writeFile(join(testRoot, 'override.yml'), 'volumes: {}\n')
     state.path = join(testRoot, 'managed')
+    state.name = 'feature'
+    state.branch = 'feature'
+    state.projectName = 'wt-repo-feature'
     state.sourceWorktreePath = testRoot
     state.overridePath = join(testRoot, 'override.yml')
     state.volumes = { db: 'wt-repo-feature-db' }
@@ -87,6 +93,7 @@ describe('environment management', () => {
       gitCommonDir: join(testRoot, '.git'),
       repositoryRoot: testRoot,
     })
+    mocks.git.mockImplementation(async () => `worktree ${await realpath(state.path).catch(() => state.path)}\n`)
     mocks.get.mockResolvedValue(state)
     mocks.list.mockResolvedValue([state])
     mocks.save.mockResolvedValue(undefined)
@@ -148,6 +155,55 @@ describe('environment management', () => {
     expect(mocks.run).toHaveBeenCalledWith('docker', ['compose', ...args], state.path, expect.objectContaining({ COMPOSE_PROJECT_NAME: state.projectName }), action === 'docker')
   })
 
+  it('starts a slash-named worktree using its saved flat directory and project', async () => {
+    state.name = 'feat/foo'
+    state.branch = 'feat/foo'
+    state.path = join(testRoot, 'feat--foo')
+    state.projectName = 'wt-repo-feat--foo'
+    await expect(composeOperation('feat/foo', 'start', [], testRoot)).resolves.toBe('')
+    expect(mocks.composeArgs).toHaveBeenCalledWith(state.composeFiles, state.overridePath, state.projectName, state.path, ['up', '-d'])
+    expect(mocks.run).toHaveBeenCalledWith('docker', ['compose', 'up', '-d'], state.path, expect.objectContaining({ COMPOSE_PROJECT_NAME: state.projectName }), false)
+  })
+
+  it('detects the managed worktree containing the current directory', async () => {
+    const worktree = join(testRoot, 'feat--foo')
+    await mkdir(worktree)
+    mocks.repositoryInfo.mockResolvedValueOnce({
+      root: worktree,
+      gitCommonDir: join(testRoot, '.git'),
+      repositoryRoot: testRoot,
+    })
+    mocks.list.mockResolvedValueOnce([
+      {
+        ...state,
+        name: 'missing',
+        path: join(testRoot, 'missing'),
+      },
+      { ...state, name: 'feat/foo', path: worktree },
+    ])
+    await expect(resolveEnvironmentName(undefined, join(worktree, 'src'))).resolves.toBe('feat/foo')
+  })
+
+  it('returns an explicit name without inspecting the repository', async () => {
+    await expect(resolveEnvironmentName('feature', testRoot)).resolves.toBe('feature')
+    expect(mocks.repositoryInfo).not.toHaveBeenCalled()
+  })
+
+  it('rejects detection outside a managed worktree', async () => {
+    mocks.repositoryInfo.mockResolvedValueOnce({
+      root: testRoot,
+      gitCommonDir: join(testRoot, '.git'),
+      repositoryRoot: testRoot,
+    })
+    mocks.list.mockResolvedValueOnce([
+      {
+        ...state,
+        path: join(testRoot, 'feature'),
+      },
+    ])
+    await expect(resolveEnvironmentName(undefined, testRoot)).rejects.toThrow('not inside a managed worktree')
+  })
+
   it('refuses removal from inside the target worktree', async () => {
     await expect(removeEnvironment('feature', state.path, true)).rejects.toThrow('Current directory is inside')
     expect(mocks.lock).not.toHaveBeenCalled()
@@ -165,6 +221,27 @@ describe('environment management', () => {
       state.path,
     ], testRoot)
     expect(mocks.lock).toHaveBeenCalledWith('feature')
+    expect(mocks.remove).toHaveBeenCalledWith('feature')
+  })
+
+  it('removes metadata for slash-separated worktree names through the state store', async () => {
+    state.name = 'feat/foo'
+    state.branch = 'feat/foo'
+    state.volumes = {}
+    await expect(removeEnvironment('feat/foo', testRoot, true)).resolves.toBe(true)
+    expect(mocks.remove).toHaveBeenCalledWith('feat/foo')
+  })
+
+  it('finishes removing metadata when the worktree was removed by a prior partial attempt', async () => {
+    state.name = 'feat/foo'
+    state.branch = 'feat/foo'
+    state.volumes = {}
+    await rm(state.path, { recursive: true, force: true })
+    await rm(state.overridePath, { force: true })
+    mocks.git.mockResolvedValueOnce('')
+    await expect(removeEnvironment('feat/foo', testRoot, true)).resolves.toBe(true)
+    expect(mocks.run).not.toHaveBeenCalledWith('git', expect.arrayContaining(['worktree', 'remove']), testRoot)
+    expect(mocks.remove).toHaveBeenCalledWith('feat/foo')
   })
 
   it('removes a partially created worktree without an override file or source volume', async () => {
@@ -329,7 +406,7 @@ describe('environment management', () => {
     expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith(state.sourceProject, state.repositoryId, state.name, canonicalSource, state.composeFiles, {
       onVolume: expect.any(Function),
     })
-    expect(mocks.run).toHaveBeenCalledWith('docker', ['compose', 'up', '-d'], state.path, expect.objectContaining({ COMPOSE_PROJECT_NAME: state.projectName }), true)
+    expect(mocks.run).toHaveBeenCalledWith('docker', ['compose', 'up', '-d'], state.path, expect.objectContaining({ COMPOSE_PROJECT_NAME: state.projectName }), true, undefined)
     expect(mocks.save).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'ready', volumes: state.volumes }))
   })
 
@@ -353,20 +430,31 @@ describe('environment management', () => {
       hooks: { before_start: 'scripts/before.sh', after_start: 'scripts/after.sh' },
     })
     mocks.docker.mockResolvedValueOnce(JSON.stringify({ 'com.wt.repository': state.repositoryId, 'com.wt.worktree': state.name }))
-    await expect(resetEnvironment('feature', testRoot, true)).resolves.toBe(true)
+    const progressEvents: Array<{ label: string, status: 'started' | 'completed' | 'failed' }> = []
+    await expect(resetEnvironment('feature', testRoot, true, undefined, undefined, event => progressEvents.push(event))).resolves.toBe(true)
     const calls = mocks.run.mock.calls
     const beforeIndex = calls.findIndex(call => call[0] === before)
     const startupIndex = calls.findIndex(call => call[0] === 'docker' && Array.isArray(call[1]) && call[1].includes('up'))
     const afterIndex = calls.findIndex(call => call[0] === after)
     expect(beforeIndex).toBeLessThan(startupIndex)
     expect(startupIndex).toBeLessThan(afterIndex)
+    expect(calls[startupIndex]).toMatchObject([
+      'docker',
+      expect.any(Array),
+      state.path,
+      expect.any(Object),
+      false,
+      expect.any(Function),
+    ])
+    expect(progressEvents).toContainEqual({ label: 'Running before_start hook (scripts/before.sh)', status: 'started' })
+    expect(progressEvents).toContainEqual({ label: 'Running after_start hook (scripts/after.sh)', status: 'started' })
     expect(mocks.copyConfiguredPaths).toHaveBeenCalledWith(await realpath(testRoot), state.path, ['scripts'], true)
     expect(mocks.run).toHaveBeenCalledWith(before, [], state.path, expect.objectContaining({
       WORKTREE_NAME: state.name,
       WORKTREE_PATH: state.path,
       COMPOSE_PROJECT_NAME: state.projectName,
       SOURCE_WORKTREE_PATH: await realpath(testRoot),
-    }), true)
+    }), false, expect.any(Function))
   })
 
   it('uses an existing target hook when it is outside configured copy paths', async () => {

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -67,8 +67,8 @@ describe.skipIf(!enabled)('macOS OrbStack lifecycle integration', () => {
     await writeFile(join(root, 'integration-data', 'seed.txt'), 'copied file\n')
     const before = join(root, 'scripts', 'before-start.sh')
     const after = join(root, 'scripts', 'after-start.sh')
-    await writeFile(before, `#!/bin/sh\nset -eu\nmkdir -p runtime\nprintf before > runtime/before\nsed 's/REQUIRE_BEFORE=no/REQUIRE_BEFORE=yes/' .env > .env.tmp\nmv .env.tmp .env\nsed -i '' "s/TEST_DOMAIN/$WORKTREE_NAME/g; s/CONFIG_MARKER: .*/CONFIG_MARKER: $WORKTREE_NAME/" compose.override.yml\n`)
-    await writeFile(after, `#!/bin/sh\nset -eu\ndocker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter status=running --format '{{.Names}}' | grep -q .\nprintf after > runtime/after\n`)
+    await writeFile(before, `#!/bin/sh\nset -eu\nprintf 'before hook log\\n'\nmkdir -p runtime\nprintf before > runtime/before\nsed 's/REQUIRE_BEFORE=no/REQUIRE_BEFORE=yes/' .env > .env.tmp\nmv .env.tmp .env\nsed -i '' "s/TEST_DOMAIN/$WORKTREE_NAME/g; s/CONFIG_MARKER: .*/CONFIG_MARKER: $WORKTREE_NAME/" compose.override.yml\n`)
+    await writeFile(after, `#!/bin/sh\nset -eu\ndocker ps --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" --filter status=running --format '{{.Names}}' | grep -q .\nprintf 'after hook log\\n'\nprintf after > runtime/after\n`)
     await chmod(before, 0o755)
     await chmod(after, 0o755)
     await command('git', ['init', '-b', 'main'], root)
@@ -90,6 +90,7 @@ describe.skipIf(!enabled)('macOS OrbStack lifecycle integration', () => {
   afterAll(async () => {
     if (!root)
       return
+    await wt(['rm', 'feat/foo', '--force']).catch(() => undefined)
     await wt(['rm', 'second', '--force']).catch(() => undefined)
     await wt(['rm', 'feature', '--force']).catch(() => undefined)
     if (sourceProject) {
@@ -320,4 +321,58 @@ describe.skipIf(!enabled)('macOS OrbStack lifecycle integration', () => {
       process.stderr.write('OrbStack domain check could not resolve its host; set WT_ORBSTACK_REQUIRE_DOMAINS=1 to require this assertion.\n')
     }
   }, 240_000)
+
+  it('uses flat slugs for slash-separated branch names and can restart and remove them', async () => {
+    const worktreePath = join(worktrees, 'feat--foo')
+    const createOutput = await wt(['create', 'feat/foo'])
+    expect(createOutput).toContain('Container')
+    expect(createOutput).toContain('after hook log')
+    const state = JSON.parse(await readFile(join(root, '.git', 'wt', 'feat%2Ffoo.json'), 'utf8')) as {
+      name: string
+      branch: string
+      path: string
+      projectName: string
+    }
+    expect(state).toMatchObject({ name: 'feat/foo', branch: 'feat/foo' })
+    expect(state.path).toBe(await realpath(worktreePath))
+    expect(state.projectName).toMatch(/-feat--foo$/)
+    await expect(access(join(worktrees, 'feat', 'foo'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(worktreePath, 'runtime', 'before'), 'utf8')).toBe('before')
+    const appContainer = await command('docker', [
+      'ps',
+      '-q',
+      '--filter',
+      `label=com.docker.compose.project=${state.projectName}`,
+      '--filter',
+      'label=com.docker.compose.service=app',
+    ], worktreePath)
+    expect(await command('docker', [
+      'inspect',
+      '--format',
+      '{{ index .Config.Labels "dev.orbstack.domains" }}',
+      appContainer,
+    ], worktreePath)).toBe('app.feat--foo.orb.local,de.feat--foo.orb.local')
+    expect(await command('docker', [
+      'compose',
+      '--project-directory',
+      worktreePath,
+      '-f',
+      join(worktreePath, 'compose.yml'),
+      '-f',
+      join(worktreePath, 'compose.override.yml'),
+      '-f',
+      join(root, '.git', 'wt', 'feat%2Ffoo.compose.yml'),
+      '-p',
+      state.projectName,
+      'exec',
+      '-T',
+      'app',
+      'printenv',
+      'CONFIG_MARKER',
+    ], worktreePath)).toBe('feat--foo')
+    expect(await wt(['stop', 'feat/foo'])).toContain('Stopped feat/foo')
+    expect(await wt(['start', 'feat/foo'])).toContain('Started feat/foo')
+    expect(await wt(['rm', 'feat/foo', '--force'])).toContain('Removed feat/foo')
+    await expect(readFile(join(root, '.git', 'wt', 'feat%2Ffoo.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  }, 180_000)
 })

@@ -1,28 +1,39 @@
 import process from 'node:process'
-import { Text, useApp } from 'ink'
+import { useApp } from 'ink'
 import React from 'react'
 import { z } from 'zod'
-import { resetEnvironment } from '../operations/manage.js'
+import { resetEnvironment, resolveEnvironmentName } from '../operations/manage.js'
 import { runAndExit } from '../ui/finish-operation.js'
+import { ConfirmationPrompt, ProgressView } from '../ui/progress.js'
 import { useConfirmation } from '../ui/use-confirmation.js'
+import { useProgress } from '../ui/use-progress.js'
 
 export const args = z.tuple([
-  z.string().describe('worktree name'),
+  z.string().optional().describe('worktree name'),
 ])
 export const options = z.object({
   force: z.boolean().default(false).describe('skip confirmation'),
 })
-interface Props { args: [string], options: z.infer<typeof options> }
+interface Props { args: [string?], options: z.infer<typeof options> }
 export default function Reset({ args: [name], options }: Props) {
   const app = useApp()
-  const { confirm, prompt } = useConfirmation()
+  const { confirm, prompt, respond } = useConfirmation()
+  const { progress, report } = useProgress()
   React.useEffect(() => {
-    void runAndExit(app, async () => resetEnvironment(name, process.cwd(), options.force, confirm, async () => {
-      await app.waitUntilRenderFlush()
-      app.exit()
-    }), ok => ok
-      ? `Reset ${name}`
-      : 'Reset cancelled', 'Reset failed')
-  }, [app, confirm, name, options.force])
-  return <Text>{prompt ?? 'Resetting…'}</Text>
+    void runAndExit(app, async (onProgress) => {
+      const target = await resolveEnvironmentName(name, process.cwd())
+      return { target, ok: await resetEnvironment(target, process.cwd(), options.force, confirm, undefined, onProgress) }
+    }, ({ target, ok }) => ok
+      ? `Reset ${target}`
+      : { message: 'Reset cancelled', variant: 'info' }, 'Reset failed', report)
+  }, [
+    app,
+    confirm,
+    name,
+    options.force,
+    report,
+  ])
+  return prompt !== undefined
+    ? <ConfirmationPrompt summary={prompt} onConfirm={() => respond(true)} onCancel={() => respond(false)} />
+    : <ProgressView progress={progress} fallback={`Resetting ${name ?? 'current worktree'}`} />
 }

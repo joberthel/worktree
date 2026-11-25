@@ -58,12 +58,12 @@ describe('wt CLI', () => {
       })
   })
 
-  it('requires a worktree name before the docker separator', async () => {
+  it('requires a worktree name before the docker separator outside a managed worktree', async () => {
     await expect(execFileAsync(process.execPath, [executable, 'docker', '--', 'ps']))
       .rejects
       .toMatchObject({
-        code: 2,
-        stderr: expect.stringContaining('Usage: wt docker'),
+        code: 1,
+        stderr: expect.stringContaining('not inside a managed worktree'),
       })
   })
 })
