@@ -12,14 +12,19 @@ const hook = z.union([
   }).strict(),
 ])
 
+const hookGroup = z.object({
+  before_create: hook.optional(),
+  after_create: hook.optional(),
+}).strict().optional()
+
 export const configSchema = z.object({
   worktrees: z.object({
     directory: z.string().min(1).default('../worktrees'),
   }).strict().default({ directory: '../worktrees' }),
   copy: z.array(relativePath).default([]),
   hooks: z.object({
-    before_start: hook.optional(),
-    after_start: hook.optional(),
+    worktree: hookGroup,
+    source: hookGroup,
   }).strict().default({}),
 }).strict().superRefine((config, ctx) => {
   const paths = [...config.copy].sort()

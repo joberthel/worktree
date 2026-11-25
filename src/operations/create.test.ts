@@ -161,7 +161,9 @@ describe('create operation', () => {
     mocks.loadConfig.mockResolvedValue({
       worktrees: { directory: '../worktrees' },
       copy: ['seed.txt'],
-      hooks: { before_start: hookNames[0], after_start: hookNames[1] },
+      hooks: {
+        worktree: { before_create: hookNames[0], after_create: hookNames[1] },
+      },
     })
     const result = await createEnvironment('feature', {}, root)
     expect(result).toEqual({ path: target, projectName: 'wt-repo-id-feature' })
@@ -204,8 +206,10 @@ describe('create operation', () => {
       worktrees: { directory: '../worktrees' },
       copy: [],
       hooks: {
-        before_start: { script: before },
-        after_start: { script: after },
+        worktree: {
+          before_create: { script: before },
+          after_create: { script: after },
+        },
       },
     })
     const progressEvents: ProgressEvent[] = []
@@ -233,9 +237,9 @@ describe('create operation', () => {
       text: 'Container started\n',
       stream: 'stdout',
     })
-    expect(progressEvents).toContainEqual({ label: 'Running before_start hook (inline script)', status: 'started' })
-    expect(progressEvents).toContainEqual({ label: 'Running before_start hook (inline script)', status: 'completed' })
-    expect(progressEvents).toContainEqual({ label: 'Running after_start hook (inline script)', status: 'started' })
+    expect(progressEvents).toContainEqual({ label: 'Running worktree.before_create hook (inline script)', status: 'started' })
+    expect(progressEvents).toContainEqual({ label: 'Running worktree.before_create hook (inline script)', status: 'completed' })
+    expect(progressEvents).toContainEqual({ label: 'Running worktree.after_create hook (inline script)', status: 'started' })
     expect(calls[beforeIndex]).toMatchObject([
       '/bin/sh',
       ['-c', before],
@@ -244,6 +248,63 @@ describe('create operation', () => {
       false,
       expect.any(Function),
     ])
+  })
+
+  it('runs source hooks in the originating checkout around the worktree hooks', async () => {
+    await writeFile(resolve(root, 'source-before.sh'), '#!/bin/sh\n')
+    await chmod(resolve(root, 'source-before.sh'), 0o755)
+    mocks.loadConfig.mockResolvedValue({
+      worktrees: { directory: '../worktrees' },
+      copy: [],
+      hooks: {
+        worktree: {
+          before_create: hookNames[0],
+          after_create: hookNames[1],
+        },
+        source: {
+          before_create: 'source-before.sh',
+          after_create: { script: 'printf source-after' },
+        },
+      },
+    })
+    await createEnvironment('feature', {}, root)
+    expect(mocks.run.mock.calls.slice(2).map(call => [call[0], call[2]])).toEqual([
+      [
+        resolve(root, 'source-before.sh'),
+        root,
+      ],
+      [
+        resolve(target, hookNames[0]),
+        target,
+      ],
+      ['docker', target],
+      [
+        resolve(target, hookNames[1]),
+        target,
+      ],
+      ['/bin/sh', root],
+    ])
+    expect(mocks.run).toHaveBeenLastCalledWith('/bin/sh', ['-c', 'printf source-after'], root, expect.objectContaining({
+      WORKTREE_NAME: 'feature',
+      WORKTREE_PATH: target,
+      WORKTREE_COMPOSE_PROJECT_NAME: 'wt-repo-id-feature',
+      COMPOSE_PROJECT_NAME: 'source-project',
+      SOURCE_COMPOSE_PROJECT_NAME: 'source-project',
+      SOURCE_WORKTREE_PATH: root,
+    }), true)
+  })
+
+  it('rejects a missing source hook before creating the worktree', async () => {
+    mocks.loadConfig.mockResolvedValue({
+      worktrees: { directory: '../worktrees' },
+      copy: [],
+      hooks: {
+        source: { before_create: 'missing.sh' },
+      },
+    })
+    await expect(createEnvironment('feature', {}, root)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(mocks.lock).not.toHaveBeenCalled()
+    expect(mocks.run).not.toHaveBeenCalled()
   })
 
   it('uses an existing local branch and refuses to create an already existing branch', async () => {

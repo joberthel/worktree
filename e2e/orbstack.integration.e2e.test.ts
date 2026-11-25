@@ -56,9 +56,9 @@ describe.skipIf(!enabled)('macOS OrbStack lifecycle integration', () => {
     sourceProject = `wt-it-${suffix}`
     featurePath = join(worktrees, 'feature')
     secondPath = join(worktrees, 'second')
-    await writeFile(join(root, '.gitignore'), 'runtime/\n')
+    await writeFile(join(root, '.gitignore'), 'runtime/\nsource-after-*\n')
     await writeFile(join(root, '.env'), 'REQUIRE_BEFORE=no\n')
-    await writeFile(join(root, '.wt.yml'), `worktrees:\n  directory: ../${basename(worktrees)}\ncopy:\n  - integration-data\n  - .env\n  - compose.override.yml\nhooks:\n  before_start: ./scripts/before-start.sh\n  after_start: ./scripts/after-start.sh\n`)
+    await writeFile(join(root, '.wt.yml'), `worktrees:\n  directory: ../${basename(worktrees)}\ncopy:\n  - integration-data\n  - .env\n  - compose.override.yml\nhooks:\n  worktree:\n    before_create: ./scripts/before-start.sh\n    after_create: ./scripts/after-start.sh\n  source:\n    after_create:\n      script: |\n        set -eu\n        test -f "$WORKTREE_PATH/runtime/after"\n        docker compose exec -T app true\n        test "$COMPOSE_PROJECT_NAME" = "$SOURCE_COMPOSE_PROJECT_NAME"\n        printf '%s' "$WORKTREE_NAME" > "source-after-$WORKTREE_NAME"\n`)
     await writeFile(join(root, 'compose.yml'), `services:\n  app:\n    image: nginx:1.27-alpine\n    command: ["/bin/sh", "-c", 'if [ "$REQUIRE_BEFORE" = yes ]; then test -f /runtime/before; fi; exec nginx -g "daemon off;"']\n    environment:\n      REQUIRE_BEFORE: \${REQUIRE_BEFORE:-no}\n    volumes:\n      - dbdata:/data\n      - shared:/shared\n      - ./runtime:/runtime\n    ports:\n      - "80"\n  worker:\n    image: alpine:3.20\n    command: ["sh", "-c", "sleep 3600"]\n    volumes:\n      - shared:/shared\nvolumes:\n  dbdata:\n  shared:\n`)
     await writeFile(join(root, 'compose.override.yml'), `services:\n  app:\n    environment:\n      CONFIG_MARKER: source\n    labels:\n      - dev.orbstack.domains=app.TEST_DOMAIN.orb.local,de.TEST_DOMAIN.orb.local\n`)
     await writeFile(join(root, 'placeholder'), 'tracked')
@@ -338,6 +338,8 @@ describe.skipIf(!enabled)('macOS OrbStack lifecycle integration', () => {
     expect(state.projectName).toMatch(/-feat--foo$/)
     await expect(access(join(worktrees, 'feat', 'foo'))).rejects.toMatchObject({ code: 'ENOENT' })
     expect(await readFile(join(worktreePath, 'runtime', 'before'), 'utf8')).toBe('before')
+    expect(await readFile(join(root, 'source-after-feat--foo'), 'utf8')).toBe('feat--foo')
+    await expect(access(join(worktreePath, 'source-after-feat--foo'))).rejects.toMatchObject({ code: 'ENOENT' })
     const appContainer = await command('docker', [
       'ps',
       '-q',

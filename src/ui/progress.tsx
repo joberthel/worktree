@@ -1,6 +1,6 @@
 import type { ProgressState } from './use-progress.js'
 import process from 'node:process'
-import { ConfirmInput, Spinner, StatusMessage } from '@inkjs/ui'
+import { Spinner, StatusMessage } from '@inkjs/ui'
 import { Box, Text } from 'ink'
 import React from 'react'
 import { HookLogPanel } from './hook-log-panel.js'
@@ -43,15 +43,6 @@ export function ProgressView({ progress, fallback }: { progress: ProgressState, 
               )
           : null}
       {progress.hook.label.length > 0 && <HookLogPanel hook={progress.hook} />}
-    </Box>
-  )
-}
-
-export function ConfirmationPrompt({ summary, onConfirm, onCancel }: { summary: string, onConfirm: () => void, onCancel: () => void }) {
-  return (
-    <Box flexDirection="column" gap={1}>
-      <StatusMessage variant="warning">{summary}</StatusMessage>
-      <ConfirmInput defaultChoice="cancel" onConfirm={onConfirm} onCancel={onCancel} />
     </Box>
   )
 }

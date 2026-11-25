@@ -1,17 +1,18 @@
+import type { ConfirmationHandler, ConfirmationRequest } from './confirmation.js'
 import type { ProgressReporter } from './progress.js'
 import { access, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { loadConfig } from '../config/load.js'
-import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, docker, worktreeResourceName, writeVolumeOverride } from '../docker/compose.js'
+import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, docker, writeVolumeOverride } from '../docker/compose.js'
 import { git, repositoryInfo } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
+import { formatConfirmation } from './confirmation.js'
 import { copyConfiguredPaths } from './copy-paths.js'
-import { runHook, validateHook } from './hooks.js'
+import { runCreateHooks, validateHook, validateSourceHooks } from './hooks.js'
 import { run } from './process.js'
-import { hookLabel, outputReporter, runStep } from './progress.js'
+import { outputReporter, runStep } from './progress.js'
 
-export type ConfirmationHandler = (summary: string) => Promise<boolean>
 export type TerminalHandoff = () => Promise<void>
 
 async function context(cwd: string) {
@@ -131,8 +132,17 @@ export async function removeEnvironment(name: string, cwd: string, force = false
   if (!force && !process.stdin.isTTY)
     throw new Error('wt rm requires an interactive terminal or --force.')
   if (!force) {
-    const summary = `Remove ${name} at ${target}, project ${state.projectName}, and volumes ${Object.values(state.volumes).join(', ')}?`
-    if (!await requestConfirmation(summary, confirm))
+    const request = {
+      title: `Remove worktree ${name}?`,
+      details: [
+        { label: 'Directory', value: target },
+        { label: 'Compose project', value: state.projectName },
+        { label: 'Volumes', value: Object.values(state.volumes).join(', ') || 'none' },
+      ],
+      note: `Uncommitted changes in the worktree and all data in its volumes will be lost. The branch ${state.branch} is kept.`,
+      action: 'Remove',
+    }
+    if (!await requestConfirmation(request, confirm))
       return false
   }
   await handoff?.()
@@ -173,7 +183,7 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
   const sourceRoot = await realpath(state.sourceWorktreePath)
   const config = await loadConfig(sourceRoot)
   for (const path of config.copy) await access(resolve(sourceRoot, path))
-  for (const hook of [config.hooks.before_start, config.hooks.after_start]) {
+  for (const hook of [config.hooks.worktree?.before_create, config.hooks.worktree?.after_create]) {
     if (hook !== undefined) {
       const hookPath = typeof hook === 'string'
         ? hook
@@ -182,11 +192,21 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
       await validateHook(hook, copiedByReset ? sourceRoot : state.path)
     }
   }
+  await validateSourceHooks(config.hooks, sourceRoot)
   if (!force && !process.stdin.isTTY)
     throw new Error('wt reset requires an interactive terminal or --force.')
   if (!force) {
-    const summary = `Reset ${name} at ${state.path}: replace ${config.copy.join(', ') || 'no configured paths'} and ${Object.keys(state.volumes).length} volumes?`
-    if (!await requestConfirmation(summary, confirm))
+    const request = {
+      title: `Reset worktree ${name}?`,
+      details: [
+        { label: 'Directory', value: state.path },
+        { label: 'Replaced paths', value: config.copy.join(', ') || 'none' },
+        { label: 'Recreated volumes', value: Object.values(state.volumes).join(', ') || 'none' },
+      ],
+      note: `These paths and volumes are overwritten with fresh copies from ${sourceRoot}. Other files in the worktree are left alone.`,
+      action: 'Reset',
+    }
+    if (!await requestConfirmation(request, confirm))
       return false
   }
   await handoff?.()
@@ -199,7 +219,7 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
       await runStep(progress, 'Refreshing configured files', async () => copyConfiguredPaths(sourceRoot, state.path, config.copy, true))
     else
       await copyConfiguredPaths(sourceRoot, state.path, config.copy, true)
-    for (const hook of [config.hooks.before_start, config.hooks.after_start]) {
+    for (const hook of [config.hooks.worktree?.before_create, config.hooks.worktree?.after_create]) {
       if (hook !== undefined)
         await validateHook(hook, state.path)
     }
@@ -216,25 +236,11 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
     await writeVolumeOverride(state.overridePath, volumes)
     await run('chmod', ['600', state.overridePath], cwd)
     const targetComposeFiles = await composeFilesForWorktree(state.composeFiles, sourceRoot, state.path)
-    const hookEnv = {
-      ...process.env,
-      WORKTREE_NAME: worktreeResourceName(state.name),
-      WORKTREE_PATH: state.path,
-      COMPOSE_PROJECT_NAME: state.projectName,
-      SOURCE_WORKTREE_PATH: sourceRoot,
-    }
-    if (config.hooks.before_start !== undefined) {
-      const hook = config.hooks.before_start
-      const label = hookLabel('before_start', hook)
-      await runStep(progress, label, async () => runHook(hook, state.path, hookEnv, outputReporter(progress, label)))
-    }
+    const hookEnvironment = { ...state, sourceWorktreePath: sourceRoot }
+    await runCreateHooks('before_create', config.hooks, hookEnvironment, progress)
     const composeLabel = 'Starting Docker Compose services'
     await runStep(progress, composeLabel, async () => run('docker', composeArgs(targetComposeFiles, state.overridePath, state.projectName, state.path, ['up', '-d']), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, progress === undefined, outputReporter(progress, composeLabel)))
-    if (config.hooks.after_start !== undefined) {
-      const hook = config.hooks.after_start
-      const label = hookLabel('after_start', hook)
-      await runStep(progress, label, async () => runHook(hook, state.path, hookEnv, outputReporter(progress, label)))
-    }
+    await runCreateHooks('after_create', config.hooks, hookEnvironment, progress)
     await store.save({ ...state, volumes, status: 'ready' })
     return true
   }
@@ -245,10 +251,10 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
   finally { await unlock() }
 }
 
-async function requestConfirmation(summary: string, confirm?: ConfirmationHandler) {
+async function requestConfirmation(request: ConfirmationRequest, confirm?: ConfirmationHandler) {
   if (confirm)
-    return confirm(summary)
-  process.stderr.write(`${summary} [y/N] `)
+    return confirm(request)
+  process.stderr.write(formatConfirmation(request))
   const answer = await new Promise<string>(resolveAnswer => process.stdin.once('data', data => resolveAnswer(String(data).trim())))
   return /^y(?:es)?$/i.test(answer)
 }

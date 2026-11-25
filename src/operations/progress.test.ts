@@ -17,11 +17,11 @@ describe('operation progress reporting', () => {
 
   it('reports a failed step and rethrows its error', async () => {
     const report = vi.fn()
-    await expect(runStep(report, 'Running before_start hook (inline script)', async () => {
+    await expect(runStep(report, 'Running worktree.before_create hook (inline script)', async () => {
       throw new Error('script failed')
     })).rejects.toThrow('script failed')
     expect(report.mock.calls.at(-1)?.[0]).toEqual({
-      label: 'Running before_start hook (inline script)',
+      label: 'Running worktree.before_create hook (inline script)',
       status: 'failed',
     })
   })
@@ -31,20 +31,21 @@ describe('operation progress reporting', () => {
   })
 
   it('names executable and inline hooks in progress messages', () => {
-    expect(hookLabel('before_start', 'scripts/before.sh')).toBe('Running before_start hook (scripts/before.sh)')
-    expect(hookLabel('after_start', { script: 'echo ready' })).toBe('Running after_start hook (inline script)')
+    expect(hookLabel('worktree.before_create', 'scripts/before.sh')).toBe('Running worktree.before_create hook (scripts/before.sh)')
+    expect(hookLabel('worktree.after_create', { script: 'echo ready' })).toBe('Running worktree.after_create hook (inline script)')
+    expect(hookLabel('source.after_create', 'scripts/notify.sh')).toBe('Running source.after_create hook (scripts/notify.sh)')
   })
 
   it('forwards hook output through progress and omits the handler without a reporter', () => {
     const report = vi.fn()
-    const output = outputReporter(report, 'Running before_start hook (inline script)')
+    const output = outputReporter(report, 'Running worktree.before_create hook (inline script)')
     output?.('warning\n', 'stderr')
     expect(report).toHaveBeenCalledWith({
-      label: 'Running before_start hook (inline script)',
+      label: 'Running worktree.before_create hook (inline script)',
       status: 'log',
       text: 'warning\n',
       stream: 'stderr',
     })
-    expect(outputReporter(undefined, 'Running before_start hook (inline script)')).toBeUndefined()
+    expect(outputReporter(undefined, 'Running worktree.before_create hook (inline script)')).toBeUndefined()
   })
 })

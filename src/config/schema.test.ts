@@ -17,6 +17,9 @@ describe('worktree configuration', () => {
   it('rejects unknown keys and unsafe paths', () => {
     expect(() => parseConfig({ surprise: true })).toThrow()
     expect(() => parseConfig({
+      hooks: { before_create: 'scripts/before.sh' },
+    })).toThrow()
+    expect(() => parseConfig({
       copy: ['../outside'],
     })).toThrow()
     expect(() => parseConfig({
@@ -33,11 +36,15 @@ describe('worktree configuration', () => {
   it('accepts independent relative paths and hooks', () => {
     expect(parseConfig({
       copy: ['vendor', 'public/uploads'],
-      hooks: { before_start: './scripts/before.sh' },
+      hooks: {
+        worktree: { before_create: './scripts/before.sh' },
+      },
     })).toEqual({
       worktrees: { directory: '../worktrees' },
       copy: ['vendor', 'public/uploads'],
-      hooks: { before_start: 'scripts/before.sh' },
+      hooks: {
+        worktree: { before_create: 'scripts/before.sh' },
+      },
     })
     expect(() => parseConfig({
       copy: ['vendor', './vendor'],
@@ -48,21 +55,61 @@ describe('worktree configuration', () => {
     const script = 'set -eu\nprintf "ready\\n"'
     expect(parseConfig({
       hooks: {
-        before_start: { script },
-        after_start: { script: 'echo done' },
+        worktree: {
+          before_create: { script },
+          after_create: { script: 'echo done' },
+        },
       },
     }).hooks).toEqual({
-      before_start: { script },
-      after_start: { script: 'echo done' },
+      worktree: {
+        before_create: { script },
+        after_create: { script: 'echo done' },
+      },
     })
     expect(() => parseConfig({
       hooks: {
-        before_start: { script: '  ' },
+        worktree: {
+          before_create: { script: '  ' },
+        },
       },
     })).toThrow(/must not be empty/)
     expect(() => parseConfig({
       hooks: {
-        after_start: { command: 'echo done' },
+        worktree: {
+          after_create: { command: 'echo done' },
+        },
+      },
+    })).toThrow()
+  })
+
+  it('accepts source checkout hooks alongside worktree hooks', () => {
+    expect(parseConfig({
+      hooks: {
+        worktree: {
+          before_create: 'scripts/before.sh',
+        },
+        source: {
+          before_create: './scripts/source-before.sh',
+          after_create: { script: 'echo registered' },
+        },
+      },
+    }).hooks).toEqual({
+      worktree: {
+        before_create: 'scripts/before.sh',
+      },
+      source: {
+        before_create: 'scripts/source-before.sh',
+        after_create: { script: 'echo registered' },
+      },
+    })
+    expect(() => parseConfig({
+      hooks: {
+        source: { before_stop: 'scripts/stop.sh' },
+      },
+    })).toThrow()
+    expect(() => parseConfig({
+      hooks: {
+        source: { before_create: '../outside.sh' },
       },
     })).toThrow()
   })
@@ -70,11 +117,13 @@ describe('worktree configuration', () => {
   it('loads YAML configuration from .wt.yml', async () => {
     const root = await mkdtemp(join(tmpdir(), 'wt-config-'))
     try {
-      await writeFile(join(root, '.wt.yml'), 'worktrees:\n  directory: ../trees\ncopy:\n  - vendor\nhooks:\n  before_start: scripts/setup.sh\n')
+      await writeFile(join(root, '.wt.yml'), 'worktrees:\n  directory: ../trees\ncopy:\n  - vendor\nhooks:\n  worktree:\n    before_create: scripts/setup.sh\n')
       expect(await loadConfig(root)).toEqual({
         worktrees: { directory: '../trees' },
         copy: ['vendor'],
-        hooks: { before_start: 'scripts/setup.sh' },
+        hooks: {
+          worktree: { before_create: 'scripts/setup.sh' },
+        },
       })
     }
     finally {

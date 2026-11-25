@@ -20,8 +20,8 @@ describe('ink operation completion', () => {
     const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
     try {
       await finishOperation(app as never, async (progress) => {
-        progress({ label: 'Running before_start hook (inline script)', status: 'started' })
-        progress({ label: 'Running before_start hook (inline script)', status: 'completed' })
+        progress({ label: 'Running worktree.before_create hook (inline script)', status: 'started' })
+        progress({ label: 'Running worktree.before_create hook (inline script)', status: 'completed' })
         return 'value'
       }, value => `done ${value}`, 'failed', report)
       expect(report).toHaveBeenCalledTimes(2)

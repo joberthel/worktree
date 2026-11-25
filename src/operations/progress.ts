@@ -23,7 +23,7 @@ export async function runStep<T>(progress: ProgressReporter | undefined, label: 
   }
 }
 
-export function hookLabel(name: 'before_start' | 'after_start', hook: { script: string } | string) {
+export function hookLabel(name: `${'worktree' | 'source'}.${'before_create' | 'after_create'}`, hook: { script: string } | string) {
   const detail = typeof hook === 'string'
     ? hook
     : 'inline script'

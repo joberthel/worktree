@@ -30,7 +30,7 @@ const emptyHook: HookLogState = {
 const maxStoredHookLines = 500
 
 function isHookLabel(label: string) {
-  return label.startsWith('Running before_start hook') || label.startsWith('Running after_start hook')
+  return /^Running (?:worktree|source)\.(?:before|after)_create hook/.test(label)
 }
 
 function appendHookOutput(hook: HookLogState, event: Extract<ProgressEvent, { status: 'log' }>): HookLogState {

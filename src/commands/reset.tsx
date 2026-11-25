@@ -3,8 +3,9 @@ import { useApp } from 'ink'
 import React from 'react'
 import { z } from 'zod'
 import { resetEnvironment, resolveEnvironmentName } from '../operations/manage.js'
+import { ConfirmationPrompt } from '../ui/confirmation-prompt.js'
 import { runAndExit } from '../ui/finish-operation.js'
-import { ConfirmationPrompt, ProgressView } from '../ui/progress.js'
+import { ProgressView } from '../ui/progress.js'
 import { useConfirmation } from '../ui/use-confirmation.js'
 import { useProgress } from '../ui/use-progress.js'
 
@@ -34,6 +35,6 @@ export default function Reset({ args: [name], options }: Props) {
     report,
   ])
   return prompt !== undefined
-    ? <ConfirmationPrompt summary={prompt} onConfirm={() => respond(true)} onCancel={() => respond(false)} />
+    ? <ConfirmationPrompt request={prompt} onConfirm={() => respond(true)} onCancel={() => respond(false)} />
     : <ProgressView progress={progress} fallback={`Resetting ${name ?? 'current worktree'}`} />
 }

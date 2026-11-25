@@ -373,7 +373,16 @@ describe('environment management', () => {
     const handoff = vi.fn().mockResolvedValue(undefined)
     try {
       await expect(removeEnvironment('feature', testRoot, false, confirm, handoff)).resolves.toBe(true)
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining(state.projectName))
+      expect(confirm).toHaveBeenCalledWith({
+        title: 'Remove worktree feature?',
+        details: [
+          { label: 'Directory', value: await realpath(state.path) },
+          { label: 'Compose project', value: state.projectName },
+          { label: 'Volumes', value: 'none' },
+        ],
+        note: 'Uncommitted changes in the worktree and all data in its volumes will be lost. The branch feature is kept.',
+        action: 'Remove',
+      })
       expect(handoff).toHaveBeenCalledOnce()
     }
     finally {
@@ -388,7 +397,16 @@ describe('environment management', () => {
     const handoff = vi.fn().mockResolvedValue(undefined)
     try {
       await expect(resetEnvironment('feature', testRoot, false, confirm, handoff)).resolves.toBe(true)
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining(state.path))
+      expect(confirm).toHaveBeenCalledWith({
+        title: 'Reset worktree feature?',
+        details: [
+          { label: 'Directory', value: state.path },
+          { label: 'Replaced paths', value: 'none' },
+          { label: 'Recreated volumes', value: 'none' },
+        ],
+        note: `These paths and volumes are overwritten with fresh copies from ${await realpath(testRoot)}. Other files in the worktree are left alone.`,
+        action: 'Reset',
+      })
       expect(handoff).toHaveBeenCalledOnce()
       expect(mocks.run).toHaveBeenCalledWith('docker', ['compose', 'down'], state.path, process.env)
     }
@@ -427,7 +445,9 @@ describe('environment management', () => {
     await chmod(after, 0o755)
     mocks.loadConfig.mockResolvedValue({
       copy: ['scripts'],
-      hooks: { before_start: 'scripts/before.sh', after_start: 'scripts/after.sh' },
+      hooks: {
+        worktree: { before_create: 'scripts/before.sh', after_create: 'scripts/after.sh' },
+      },
     })
     mocks.docker.mockResolvedValueOnce(JSON.stringify({ 'com.wt.repository': state.repositoryId, 'com.wt.worktree': state.name }))
     const progressEvents: Array<{ label: string, status: 'started' | 'completed' | 'failed' }> = []
@@ -446,8 +466,8 @@ describe('environment management', () => {
       false,
       expect.any(Function),
     ])
-    expect(progressEvents).toContainEqual({ label: 'Running before_start hook (scripts/before.sh)', status: 'started' })
-    expect(progressEvents).toContainEqual({ label: 'Running after_start hook (scripts/after.sh)', status: 'started' })
+    expect(progressEvents).toContainEqual({ label: 'Running worktree.before_create hook (scripts/before.sh)', status: 'started' })
+    expect(progressEvents).toContainEqual({ label: 'Running worktree.after_create hook (scripts/after.sh)', status: 'started' })
     expect(mocks.copyConfiguredPaths).toHaveBeenCalledWith(await realpath(testRoot), state.path, ['scripts'], true)
     expect(mocks.run).toHaveBeenCalledWith(before, [], state.path, expect.objectContaining({
       WORKTREE_NAME: state.name,
@@ -465,7 +485,9 @@ describe('environment management', () => {
     mocks.docker.mockResolvedValueOnce(JSON.stringify({ 'com.wt.repository': state.repositoryId, 'com.wt.worktree': state.name }))
     mocks.loadConfig.mockResolvedValue({
       copy: ['vendor'],
-      hooks: { before_start: 'loose.sh' },
+      hooks: {
+        worktree: { before_create: 'loose.sh' },
+      },
     })
     await expect(resetEnvironment('feature', testRoot, true)).resolves.toBe(true)
     expect(mocks.run).toHaveBeenCalledWith(hook, [], state.path, expect.objectContaining({ WORKTREE_NAME: state.name }), true)
@@ -478,8 +500,10 @@ describe('environment management', () => {
     mocks.loadConfig.mockResolvedValue({
       copy: [],
       hooks: {
-        before_start: { script: before },
-        after_start: { script: after },
+        worktree: {
+          before_create: { script: before },
+          after_create: { script: after },
+        },
       },
     })
     await expect(resetEnvironment('feature', testRoot, true)).resolves.toBe(true)
@@ -490,6 +514,51 @@ describe('environment management', () => {
     expect(beforeIndex).toBeGreaterThan(-1)
     expect(beforeIndex).toBeLessThan(startupIndex)
     expect(startupIndex).toBeLessThan(afterIndex)
+  })
+
+  it('runs source reset hooks in the originating checkout around the worktree hooks', async () => {
+    const sourceRoot = await realpath(testRoot)
+    const sourceHook = join(sourceRoot, 'source-before.sh')
+    await writeFile(sourceHook, '#!/bin/sh\n')
+    await chmod(sourceHook, 0o755)
+    mocks.docker.mockResolvedValueOnce(JSON.stringify({ 'com.wt.repository': state.repositoryId, 'com.wt.worktree': state.name }))
+    mocks.loadConfig.mockResolvedValue({
+      copy: [],
+      hooks: {
+        worktree: {
+          before_create: { script: 'echo before' },
+        },
+        source: {
+          before_create: 'source-before.sh',
+          after_create: { script: 'echo source after' },
+        },
+      },
+    })
+    await expect(resetEnvironment('feature', testRoot, true)).resolves.toBe(true)
+    expect(mocks.run.mock.calls.slice(2).map(call => [call[0], call[2]])).toEqual([
+      [sourceHook, sourceRoot],
+      ['/bin/sh', state.path],
+      ['docker', state.path],
+      ['/bin/sh', sourceRoot],
+    ])
+    expect(mocks.run).toHaveBeenLastCalledWith('/bin/sh', ['-c', 'echo source after'], sourceRoot, expect.objectContaining({
+      WORKTREE_PATH: state.path,
+      WORKTREE_COMPOSE_PROJECT_NAME: state.projectName,
+      COMPOSE_PROJECT_NAME: state.sourceProject,
+      SOURCE_WORKTREE_PATH: sourceRoot,
+    }), true)
+  })
+
+  it('rejects a missing source hook before resetting anything', async () => {
+    mocks.loadConfig.mockResolvedValue({
+      copy: [],
+      hooks: {
+        source: { after_create: 'missing.sh' },
+      },
+    })
+    await expect(resetEnvironment('feature', testRoot, true)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(mocks.lock).not.toHaveBeenCalled()
+    expect(mocks.run).not.toHaveBeenCalled()
   })
 
   it('validates sources and marks failed resets in metadata', async () => {

@@ -7,9 +7,9 @@ import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverCompos
 import { git, repositoryInfo, resolveWorktreeDirectory } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
-import { runHook, validateHook } from './hooks.js'
+import { runCreateHooks, validateHook, validateSourceHooks } from './hooks.js'
 import { run } from './process.js'
-import { hookLabel, outputReporter, runStep } from './progress.js'
+import { outputReporter, runStep } from './progress.js'
 
 export interface CreateOptions { branch?: string, from?: string }
 const namePattern = /^\w[\w.-]*(?:\/\w[\w.-]*)*$/
@@ -53,6 +53,7 @@ export async function createEnvironment(name: string, options: CreateOptions, cw
       throw error
   }
   for (const path of config.copy) await access(resolve(root, path))
+  await validateSourceHooks(config.hooks, root)
   const branch = options.branch ?? name
   const existingWorktrees = await git(['worktree', 'list', '--porcelain'], root)
   if (existingWorktrees.split('\n').some(line => line.startsWith(`worktree ${target}`)))
@@ -104,7 +105,7 @@ export async function createEnvironment(name: string, options: CreateOptions, cw
     else
       await copyConfiguredPaths(root, target, config.copy, true)
     const targetComposeFiles = await composeFilesForWorktree(source.files, source.workingDir, target)
-    for (const hook of [config.hooks.before_start, config.hooks.after_start]) {
+    for (const hook of [config.hooks.worktree?.before_create, config.hooks.worktree?.after_create]) {
       if (hook !== undefined)
         await validateHook(hook, target)
     }
@@ -120,18 +121,10 @@ export async function createEnvironment(name: string, options: CreateOptions, cw
     await mkdir(resolve(gitCommonDir, 'wt'), { recursive: true })
     await writeVolumeOverride(override, state.volumes)
     await run('chmod', ['600', override], root)
-    if (config.hooks.before_start !== undefined) {
-      const hook = config.hooks.before_start
-      const label = hookLabel('before_start', hook)
-      await runStep(progress, label, async () => runHook(hook, target, hookEnv(state), outputReporter(progress, label)))
-    }
+    await runCreateHooks('before_create', config.hooks, state, progress)
     const composeLabel = 'Starting Docker Compose services'
     await runStep(progress, composeLabel, async () => run('docker', composeArgs(targetComposeFiles, override, projectName, target, ['up', '-d']), target, { ...process.env, COMPOSE_PROJECT_NAME: projectName }, progress === undefined, outputReporter(progress, composeLabel)))
-    if (config.hooks.after_start !== undefined) {
-      const hook = config.hooks.after_start
-      const label = hookLabel('after_start', hook)
-      await runStep(progress, label, async () => runHook(hook, target, hookEnv(state), outputReporter(progress, label)))
-    }
+    await runCreateHooks('after_create', config.hooks, state, progress)
     await store.save({ ...state, status: 'ready' })
     return { path: target, projectName }
   }
@@ -141,14 +134,4 @@ export async function createEnvironment(name: string, options: CreateOptions, cw
     throw error
   }
   finally { await unlock() }
-}
-
-function hookEnv(state: { name: string, path: string, projectName: string, sourceWorktreePath: string }) {
-  return {
-    ...process.env,
-    WORKTREE_NAME: worktreeResourceName(state.name),
-    WORKTREE_PATH: state.path,
-    COMPOSE_PROJECT_NAME: state.projectName,
-    SOURCE_WORKTREE_PATH: state.sourceWorktreePath,
-  }
 }

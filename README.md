@@ -85,7 +85,7 @@ wt reset feature/login --force
 wt rm feature/login --force
 ```
 
-Long-running commands show the current step and completed steps, including when each configured hook starts and finishes. For example, the progress view identifies `before_start` and `after_start` hooks by their executable path or as an inline script. Confirmations accept `y` or `n`; Enter cancels by default.
+Long-running commands show the current step and completed steps, including when each configured hook starts and finishes. For example, the progress view identifies `worktree.before_create` and `source.after_create` hooks by their executable path or as an inline script. Confirmation prompts list the directory, Compose project, paths, and volumes that are affected. Cancel is preselected, so Enter alone changes nothing: choose with the arrow keys and Enter, or answer directly with `y` or `n`. Esc cancels.
 
 ## Configuration
 
@@ -100,15 +100,18 @@ copy:
   - storage
 
 hooks:
-  before_start:
-    script: |
-      set -eu
-      echo "Preparing $WORKTREE_NAME at $WORKTREE_PATH"
-      # Add any per-worktree setup here.
-  after_start:
-    script: |
-      set -eu
-      echo "Started $COMPOSE_PROJECT_NAME"
+  worktree:
+    before_create:
+      script: |
+        set -eu
+        echo "Preparing $WORKTREE_NAME at $WORKTREE_PATH"
+        # Add any per-worktree setup here.
+    after_create:
+      script: |
+        set -eu
+        echo "Started $COMPOSE_PROJECT_NAME"
+  source:
+    after_create: scripts/register-worktree.sh
 ```
 
 ### `worktrees.directory`
@@ -121,22 +124,49 @@ Relative files and directories copied from the source checkout into each new wor
 
 ### `hooks`
 
-`before_start` and `after_start` run around Docker Compose startup when creating or resetting an environment. A hook can be an executable path relative to the worktree, or an inline shell script:
+Hooks run while an environment is created by `wt create` and again when it is rebuilt by `wt reset`. They do not run for `wt start`, `wt stop`, or `wt restart`. There are two events:
+
+- `before_create`: after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.
+- `after_create`: after Docker Compose has started the services.
+
+Hooks are grouped by where they run:
+
+- `hooks.worktree`: in the new worktree directory. Use these for per-worktree setup.
+- `hooks.source`: in the source checkout, which is the checkout `wt create` was run from and the same directory as `SOURCE_WORKTREE_PATH`. Use these for work that belongs to the originating repository, such as dumping data or registering the new environment in a shared proxy config.
+
+A hook can be an executable path or an inline shell script:
 
 ```yaml
 hooks:
-  before_start: scripts/before-start.sh
-  after_start:
-    script: |
-      ./bin/clear-cache
+  worktree:
+    before_create: scripts/before-create.sh
+    after_create:
+      script: |
+        ./bin/clear-cache
+  source:
+    after_create:
+      script: |
+        echo "$WORKTREE_NAME is up at $WORKTREE_PATH" >> .wt-environments.log
 ```
 
-Inline scripts run with `/bin/sh` in the worktree directory. Both hook styles receive these environment variables:
+Executable paths are relative to the directory the hook runs in, and inline scripts run there with `/bin/sh`. Source hooks wrap the worktree hooks, so the order is:
+
+1. `source.before_create`
+2. `worktree.before_create`
+3. Docker Compose startup
+4. `worktree.after_create`
+5. `source.after_create`
+
+Because `wt reset` runs every hook again, keep them safe to repeat. Executable source hooks are checked before anything is created or reset.
+
+All hooks receive these environment variables:
 
 - `WORKTREE_NAME`: a Docker-safe slug derived from the worktree name (for example, `feature/login` becomes `feature--login`).
 - `WORKTREE_PATH`: absolute path to the worktree.
-- `COMPOSE_PROJECT_NAME`: Compose project name for this environment.
+- `WORKTREE_COMPOSE_PROJECT_NAME`: Compose project name of the new environment.
 - `SOURCE_WORKTREE_PATH`: absolute path to the source checkout.
+- `SOURCE_COMPOSE_PROJECT_NAME`: Compose project name of the running source environment.
+- `COMPOSE_PROJECT_NAME`: the Compose project of the directory the hook runs in. It is the new environment's project in `hooks.worktree` and the source project in `hooks.source`, so a plain `docker compose exec ...` reaches the services that live next to the hook. To reach the other project, pass `-p "$WORKTREE_COMPOSE_PROJECT_NAME"` or `-p "$SOURCE_COMPOSE_PROJECT_NAME"`.
 
 The slug is useful in hostnames and resource names. The original branch and worktree name remain unchanged and are shown by `wt ls`.
 

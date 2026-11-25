@@ -1,13 +1,23 @@
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runHook, validateHook } from './hooks.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runCreateHooks, runHook, validateHook, validateSourceHooks } from './hooks.js'
 
 const run = vi.hoisted(() => vi.fn())
 vi.mock('./process.js', () => ({ run }))
 
 const directories: string[] = []
+const environment = {
+  name: 'feature/login',
+  path: '/repo/feature',
+  projectName: 'wt-repo-feature--login',
+  sourceWorktreePath: '/repo/main',
+  sourceProject: 'main-project',
+}
+beforeEach(() => {
+  run.mockReset()
+})
 afterEach(async () => {
   await Promise.all(directories.splice(0).map(async path => rm(path, { recursive: true, force: true })))
 })
@@ -42,5 +52,92 @@ describe('startup hooks', () => {
     expect(run).toHaveBeenCalledWith(resolve('/repo/feature', 'scripts/before.sh'), [], '/repo/feature', env, false, onOutput)
     await runHook({ script: 'echo inline' }, '/repo/feature', env, onOutput)
     expect(run).toHaveBeenCalledWith('/bin/sh', ['-c', 'echo inline'], '/repo/feature', env, false, onOutput)
+  })
+
+  it('validates source hooks against the source checkout', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wt-source-hooks-'))
+    directories.push(root)
+    await writeFile(join(root, 'notify.sh'), '#!/bin/sh\n')
+    await chmod(join(root, 'notify.sh'), 0o755)
+    await expect(validateSourceHooks({}, root)).resolves.toBeUndefined()
+    await expect(validateSourceHooks({
+      worktree: { before_create: 'missing.sh' },
+      source: {},
+    }, root)).resolves.toBeUndefined()
+    await expect(validateSourceHooks({
+      source: {
+        before_create: 'notify.sh',
+        after_create: { script: 'echo done' },
+      },
+    }, root)).resolves.toBeUndefined()
+    await expect(validateSourceHooks({
+      source: { after_create: 'missing.sh' },
+    }, root)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('runs source hooks in the source checkout around the worktree hooks', async () => {
+    const hooks = {
+      worktree: {
+        before_create: 'before.sh',
+        after_create: { script: 'echo worktree after' },
+      },
+      source: {
+        before_create: { script: 'echo source before' },
+        after_create: 'scripts/source-after.sh',
+      },
+    }
+    const events: Array<{ label: string, status: string }> = []
+    run.mockResolvedValue('')
+    await runCreateHooks('before_create', hooks, environment, event => events.push(event))
+    await runCreateHooks('after_create', hooks, environment)
+    expect(run.mock.calls.map(call => [call[0], call[1], call[2]])).toEqual([
+      [
+        '/bin/sh',
+        ['-c', 'echo source before'],
+        '/repo/main',
+      ],
+      [
+        resolve('/repo/feature', 'before.sh'),
+        [],
+        '/repo/feature',
+      ],
+      [
+        '/bin/sh',
+        ['-c', 'echo worktree after'],
+        '/repo/feature',
+      ],
+      [
+        resolve('/repo/main', 'scripts/source-after.sh'),
+        [],
+        '/repo/main',
+      ],
+    ])
+    const shared = {
+      WORKTREE_NAME: 'feature--login',
+      WORKTREE_PATH: '/repo/feature',
+      WORKTREE_COMPOSE_PROJECT_NAME: 'wt-repo-feature--login',
+      SOURCE_WORKTREE_PATH: '/repo/main',
+      SOURCE_COMPOSE_PROJECT_NAME: 'main-project',
+    }
+    expect(run.mock.calls.map(call => call[3])).toEqual([
+      expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'main-project' }),
+      expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'wt-repo-feature--login' }),
+      expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'wt-repo-feature--login' }),
+      expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'main-project' }),
+    ])
+    expect(events).toEqual([
+      { label: 'Running source.before_create hook (inline script)', status: 'started' },
+      { label: 'Running source.before_create hook (inline script)', status: 'completed' },
+      { label: 'Running worktree.before_create hook (before.sh)', status: 'started' },
+      { label: 'Running worktree.before_create hook (before.sh)', status: 'completed' },
+    ])
+  })
+
+  it('skips startup phases without configured hooks', async () => {
+    await runCreateHooks('before_create', {}, environment)
+    await runCreateHooks('after_create', {
+      source: { before_create: 'only-before.sh' },
+    }, environment)
+    expect(run).not.toHaveBeenCalled()
   })
 })
