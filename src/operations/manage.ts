@@ -1,6 +1,7 @@
 import type { WtConfig } from '../config/schema.js'
 import type { EnvironmentState } from '../state/store.js'
 import type { ConfirmationHandler, ConfirmationRequest } from './confirmation.js'
+import type { HookLayer } from './hooks.js'
 import type { ProgressReporter } from './progress.js'
 import { once } from 'node:events'
 import { access, realpath, unlink } from 'node:fs/promises'
@@ -10,7 +11,7 @@ import { createInterface } from 'node:readline/promises'
 import { configPath, loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeFilesForWorktree, docker, prepareVolumeCopy, resolveSourceVolumes, runCompose, writeVolumeOverride } from '../docker/compose.js'
 import { git, repositoryInfo } from '../git/repository.js'
-import { StateStore } from '../state/store.js'
+import { AttachedStore, StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
 import { copyConfiguredPaths } from './copy-paths.js'
 import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
@@ -80,6 +81,15 @@ export async function listEnvironments(cwd: string) {
   const states = await store.list()
   if (states.length === 0)
     return []
+  const dockerStatus = await dockerStatuses(cwd)
+  return states.map(state => ({
+    ...state,
+    dockerStatus: dockerStatus(state.projectName),
+  }))
+}
+
+/** Reads all Compose containers once and returns a summary lookup by project name. */
+export async function dockerStatuses(cwd: string) {
   const output = await docker([
     'ps',
     '-a',
@@ -88,23 +98,27 @@ export async function listEnvironments(cwd: string) {
     '--format',
     '{{.Label "com.docker.compose.project"}}\t{{.State}}\t{{.Status}}',
   ], cwd)
-  return states.map((state) => {
-    const statuses = output.split('\n').map(row => row.split('\t')).filter(([project]) => project === state.projectName)
+  const rows = output.split('\n').map(row => row.split('\t'))
+  return (projectName: string) => {
+    const statuses = rows.filter(([project]) => project === projectName)
     const finished = statuses.filter(([, status, detail]) => status === 'exited' && detail?.startsWith('Exited (0)')).length
     const running = statuses.some(([, status]) => status === 'running')
-    const dockerStatus = statuses.length === 0
+    return statuses.length === 0
       ? 'missing'
       : finished === statuses.length
         ? 'finished'
         : running && finished
           ? `running (${finished} exited)`
           : running ? 'running' : 'stopped'
-    return { ...state, dockerStatus }
-  })
+  }
 }
 
 export async function inspectEnvironment(name: string, cwd: string) {
   const { state } = await managed(name, cwd)
+  return inspectState(state, cwd)
+}
+
+export async function inspectState(state: EnvironmentState, cwd: string) {
   const containers = await docker([
     'ps',
     '-a',
@@ -144,7 +158,7 @@ export async function composeOperation(name: string, action: 'start' | 'stop' | 
   finally { await unlock?.() }
 }
 
-async function runManagedCompose(state: EnvironmentState, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], progress?: ProgressReporter) {
+export async function runManagedCompose(state: EnvironmentState, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], progress?: ProgressReporter) {
   const { name } = state
   if (!await exists(state.path))
     throw new Error(`Worktree directory is missing: ${state.path}`)
@@ -171,8 +185,21 @@ async function runManagedCompose(state: EnvironmentState, action: 'start' | 'sto
   }))
 }
 
+/**
+ * Refuses to change an environment that hosts a worktree of another
+ * repository. That worktree is removed or reset from its own repository so its
+ * changes are checked and its hooks run.
+ */
+export async function checkNotHosting(state: EnvironmentState, command: 'rm' | 'reset') {
+  const { attachment } = state
+  if (attachment === undefined || await new AttachedStore(attachment.gitCommonDir).find(attachment.name) === undefined)
+    return
+  throw new Error(`Worktree ${state.name} hosts ${attachment.path}. Run wt ${command} ${attachment.name} from that repository instead.`)
+}
+
 export async function removeEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, progress?: ProgressReporter) {
   const { store, state } = await managed(name, cwd)
+  await checkNotHosting(state, 'rm')
   const here = await realpath(cwd)
   const target = await realpath(state.path).catch(() => resolve(state.path))
   const rel = relative(target, here)
@@ -190,7 +217,9 @@ export async function removeEnvironment(name: string, cwd: string, force = false
         { label: 'Volumes', value: Object.values(state.volumes).join(', ') || 'none' },
         ...dependents.map(item => ({ label: 'Dependent worktree (reset will fail)', value: item.name })),
       ],
-      note: `Uncommitted changes in the worktree and all data in its volumes will be lost. The branch ${state.branch} is kept.`,
+      note: `Uncommitted changes in the worktree and all data in its volumes will be lost.${state.branch === ''
+        ? ''
+        : ` The branch ${state.branch} is kept.`}`,
       action: 'Remove',
     }
     if (!await requestConfirmation(request, confirm))
@@ -200,51 +229,47 @@ export async function removeEnvironment(name: string, cwd: string, force = false
   try {
     checkInterrupted()
     await checkUnchanged(store, state)
-    await store.save({ ...state, status: 'removing' })
-    await runStep(progress, 'Stopping and removing Compose containers', async () => downEnvironment(state, cwd, true))
-    await runStep(progress, 'Removing cloned Docker volumes', async () => removeClonedVolumes(state, cwd))
-    const registeredWorktrees = await git([
-      'worktree',
-      'list',
-      '--porcelain',
-      '-z',
-    ], cwd)
-    if (registeredWorktrees.split('\0').includes(`worktree ${target}`)) {
-      await runStep(progress, 'Removing Git worktree', async () => git([
-        'worktree',
-        'remove',
-        '--force',
-        state.path,
-      ], cwd))
-    }
-    if (await exists(target))
-      throw new Error(`Unregistered worktree directory still exists at ${target}. Move it out of the way and retry wt rm ${name}.`)
-    if (await exists(state.overridePath))
-      await unlink(state.overridePath)
-    await store.remove(name)
+    await removeLocked(state, store, cwd, progress)
     return true
   }
   finally { await unlock() }
 }
 
+/**
+ * Removes the environment's containers, cloned volumes, Git worktree, and
+ * state while the repository lock is held. `cwd` must be inside the
+ * environment's repository. `retryName` is shown when the directory remains.
+ */
+export async function removeLocked(state: EnvironmentState, store: StateStore, cwd: string, progress?: ProgressReporter, retryName = state.name) {
+  const target = await realpath(state.path).catch(() => resolve(state.path))
+  await store.save({ ...state, status: 'removing' })
+  await runStep(progress, 'Stopping and removing Compose containers', async () => downEnvironment(state, cwd, true))
+  await runStep(progress, 'Removing cloned Docker volumes', async () => removeClonedVolumes(state, cwd))
+  const registeredWorktrees = await git([
+    'worktree',
+    'list',
+    '--porcelain',
+    '-z',
+  ], cwd)
+  if (registeredWorktrees.split('\0').includes(`worktree ${target}`)) {
+    await runStep(progress, 'Removing Git worktree', async () => git([
+      'worktree',
+      'remove',
+      '--force',
+      state.path,
+    ], cwd))
+  }
+  if (await exists(target))
+    throw new Error(`Unregistered worktree directory still exists at ${target}. Move it out of the way and retry wt rm ${retryName}.`)
+  if (await exists(state.overridePath))
+    await unlink(state.overridePath)
+  await store.remove(state.name)
+}
+
 export async function resetEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, progress?: ProgressReporter) {
   const { store, state } = await managed(name, cwd)
-  if (!await exists(state.path))
-    throw new Error(`Worktree directory is missing: ${state.path}. Run wt rm ${name} to clean up its resources.`)
-  const sourceRoot = await realpath(state.sourceWorktreePath).catch((error: unknown) => {
-    throw new Error(`Source worktree ${state.sourceWorktreePath} is unavailable. Restore it before resetting ${name}.`, { cause: error })
-  })
-  const fallback = state.configurationPath === undefined
-    ? (await context(cwd)).repositoryRoot
-    : sourceRoot
-  const config = await loadConfig(sourceRoot, state.configurationPath === undefined
-    ? await configPath(sourceRoot, fallback)
-    : state.configurationPath)
-  for (const path of config.copy) await access(resolve(sourceRoot, path))
-  await validateWorktreeHooks(config.hooks, state.path, path => config.copy.some(entry => path === entry || path.startsWith(`${entry}/`))
-    ? sourceRoot
-    : state.path)
-  await validateSourceHooks(config.hooks, sourceRoot)
+  await checkNotHosting(state, 'reset')
+  const { sourceRoot, config } = await prepareReset(state, cwd)
   if (!force && !process.stdin.isTTY)
     throw new Error('wt reset requires an interactive terminal or --force.')
   if (!force) {
@@ -267,13 +292,47 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
     await checkUnchanged(store, state)
     if (state.status === 'removing')
       throw new Error(`Removal of ${name} is incomplete. Retry wt rm ${name}.`)
-    await resetLocked({ ...state, sourceWorktreePath: sourceRoot }, store, config, cwd, progress)
+    await resetLocked({ ...state, sourceWorktreePath: sourceRoot }, store, config, cwd, { progress })
     return true
   }
   finally { await unlock() }
 }
 
-async function resetLocked(state: EnvironmentState, store: StateStore, config: WtConfig, cwd: string, progress?: ProgressReporter) {
+/**
+ * Loads the configuration an environment was created with and checks that
+ * its copy paths and hooks are available before a reset.
+ */
+export async function prepareReset(state: EnvironmentState, cwd: string, retryName = state.name) {
+  if (!await exists(state.path))
+    throw new Error(`Worktree directory is missing: ${state.path}. Run wt rm ${retryName} to clean up its resources.`)
+  const sourceRoot = await realpath(state.sourceWorktreePath).catch((error: unknown) => {
+    throw new Error(`Source worktree ${state.sourceWorktreePath} is unavailable. Restore it before resetting ${retryName}.`, { cause: error })
+  })
+  const fallback = state.configurationPath === undefined
+    ? (await context(cwd)).repositoryRoot
+    : sourceRoot
+  const config = await loadConfig(sourceRoot, state.configurationPath === undefined
+    ? await configPath(sourceRoot, fallback)
+    : state.configurationPath)
+  await validateCopyAndHooks(config, sourceRoot, state.path)
+  return { sourceRoot, config }
+}
+
+/** Checks a configuration's copy paths and executable hooks for a reset. */
+export async function validateCopyAndHooks(config: WtConfig, sourceRoot: string, path: string) {
+  for (const entry of config.copy) await access(resolve(sourceRoot, entry))
+  await validateWorktreeHooks(config.hooks, path, hook => config.copy.some(entry => hook === entry || hook.startsWith(`${entry}/`))
+    ? sourceRoot
+    : path)
+  await validateSourceHooks(config.hooks, sourceRoot)
+}
+
+/**
+ * Refreshes the environment's volumes and copied files and runs its hooks
+ * again while the repository lock is held. `nested` adds hook layers for a
+ * checkout of another repository inside the environment.
+ */
+export async function resetLocked(state: EnvironmentState, store: StateStore, config: WtConfig, cwd: string, { progress, nested }: { progress?: ProgressReporter, nested?: (environment: Parameters<typeof startWithHooks>[1]) => HookLayer[] } = {}) {
   const { sourceWorktreePath: sourceRoot } = state
   const current = {
     ...state,
@@ -305,7 +364,7 @@ async function resetLocked(state: EnvironmentState, store: StateStore, config: W
     current.volumes = volumes
     await store.save({ ...current, status: 'resetting' })
     const targetComposeFiles = await composeFilesForWorktree(state.composeFiles, sourceRoot, state.path)
-    await startWithHooks(config.hooks, {
+    const environment = {
       ...current,
       targetComposeFiles,
       sourceComposeFiles: [
@@ -314,7 +373,8 @@ async function resetLocked(state: EnvironmentState, store: StateStore, config: W
           ? [source.overridePath]
           : []),
       ],
-    }, progress)
+    }
+    await startWithHooks(config.hooks, environment, progress, nested?.(environment))
     await runStep(progress, 'Removing old cloned Docker volumes', async () => removeClonedVolumes(current, cwd, Object.values(volumes)))
     const { error: _error, retiredVolumes: _retired, ...ready } = current
     await store.save({ ...ready, status: 'ready' })
@@ -325,7 +385,7 @@ async function resetLocked(state: EnvironmentState, store: StateStore, config: W
   }
 }
 
-async function exists(path: string) {
+export async function exists(path: string) {
   try {
     await access(path)
     return true
@@ -337,7 +397,7 @@ async function exists(path: string) {
   }
 }
 
-async function checkUnchanged(store: StateStore, state: EnvironmentState) {
+export async function checkUnchanged<T extends { name: string }>(store: { get: (name: string) => Promise<T> }, state: T) {
   if (JSON.stringify(await store.get(state.name)) !== JSON.stringify(state))
     throw new Error(`Worktree ${state.name} changed while waiting. Retry the command.`)
 }
@@ -375,7 +435,7 @@ async function downEnvironment(state: EnvironmentState, cwd: string, removeImage
   }
 }
 
-async function requestConfirmation(request: ConfirmationRequest, confirm?: ConfirmationHandler) {
+export async function requestConfirmation(request: ConfirmationRequest, confirm?: ConfirmationHandler) {
   checkInterrupted()
   if (confirm)
     return confirm(request)

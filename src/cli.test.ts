@@ -12,8 +12,7 @@ const mocks = vi.hoisted(() => ({
   resolveEnvironmentName: vi.fn(),
 }))
 
-vi.mock('./operations/manage.js', () => mocks)
-vi.mock('./operations/create.js', () => ({ createEnvironment: mocks.createEnvironment }))
+vi.mock('./operations/commands.js', () => mocks)
 
 describe('cLI dispatch', () => {
   const originalArgv = process.argv

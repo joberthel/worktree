@@ -4,8 +4,7 @@ import type { ProgressReporter } from './operations/progress.js'
 import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
-import { createEnvironment } from './operations/create.js'
-import { composeOperation, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/manage.js'
+import { composeOperation, createEnvironment, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/commands.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
@@ -45,9 +44,12 @@ function usage(command?: Command) {
 function formatInfo(state: Awaited<ReturnType<typeof inspectEnvironment>>) {
   return [
     `Worktree: ${state.name}`,
-    `Branch:   ${state.branch}`,
+    `Branch:   ${state.branch || '(detached)'}`,
     `Status:   ${state.status}`,
     `Path:     ${state.path}`,
+    ...('host' in state
+      ? [`Host:     ${state.host.name} (${state.host.path})`]
+      : []),
     `Compose:  ${state.projectName}`,
     ...(state.error !== undefined
       ? [`Error:    ${state.error}`]

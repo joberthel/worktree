@@ -23,7 +23,13 @@ const hookGroup = z.preprocess(emptySection, z.object({
   after_create: hook.optional(),
 }).strict().optional())
 
+const host = z.object({
+  path: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to this checkout'),
+  from: z.string().min(1).optional(),
+}).strict()
+
 export const configSchema = z.object({
+  host: host.optional(),
   worktrees: z.preprocess(emptySection, z.object({
     directory: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to the main checkout').default('../worktrees'),
   }).strict().default({ directory: '../worktrees' })),
@@ -51,6 +57,8 @@ export type WtConfig = z.infer<typeof configSchema>
 export type Hook = z.infer<typeof hook>
 
 export function parseConfig(input: unknown): WtConfig {
+  if (typeof input === 'object' && input !== null && 'host' in input && 'worktrees' in input)
+    throw new Error('worktrees: cannot be combined with host; the host checkout\'s .wt.yml sets the worktree directory')
   const result = configSchema.safeParse(input ?? {})
   if (!result.success)
     throw new Error(z.prettifyError(result.error))

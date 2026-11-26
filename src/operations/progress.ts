@@ -27,11 +27,13 @@ export async function runStep<T>(progress: ProgressReporter | undefined, label: 
   }
 }
 
-export function hookLabel(name: `${'worktree' | 'source'}.${'before_create' | 'after_create'}`, hook: { script: string } | string) {
+export function hookLabel(name: `${'worktree' | 'source'}.${'before_create' | 'after_create'}`, hook: { script: string } | string, scope?: string) {
   const detail = typeof hook === 'string'
     ? hook
     : 'inline script'
-  return `Running ${name} hook (${detail})`
+  return `Running ${scope === undefined
+    ? ''
+    : `${scope} `}${name} hook (${detail})`
 }
 
 export function outputReporter(progress: ProgressReporter | undefined, label: string) {

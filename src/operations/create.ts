@@ -1,5 +1,6 @@
 import type { WtConfig } from '../config/schema.js'
 import type { EnvironmentState } from '../state/store.js'
+import type { HookEnvironment, HookLayer } from './hooks.js'
 import type { ProgressReporter } from './progress.js'
 import { access, lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -13,6 +14,30 @@ import { checkInterrupted, withoutOperationSignal } from './process.js'
 import { runStep } from './progress.js'
 
 export interface CreateOptions { branch?: string, from?: string }
+
+/**
+ * A checkout of another repository that is nested in the environment while
+ * it is created, such as a plugin inside a Shopware checkout.
+ */
+export interface NestedCheckout {
+  /** Name to pass to wt reset or wt rm when setup fails. */
+  retryName: string
+  /** Records the nested checkout once the environment's directory is known, before anything is created. */
+  planned: (target: string) => Promise<NonNullable<EnvironmentState['attachment']>>
+  /** Adds the nested checkout after the environment's worktree and copied files exist. */
+  checkedOut: (target: string) => Promise<void>
+  /** Hook layers that run after the environment's own hooks. */
+  layers: (environment: HookEnvironment) => HookLayer[]
+}
+
+type RepositoryInfo = Awaited<ReturnType<typeof repositoryInfo>>
+
+export interface CreateSettings {
+  config: WtConfig
+  configurationPath: string | null
+  nested?: NestedCheckout
+  progress?: ProgressReporter
+}
 const namePattern = /^\w[\w.-]*(?:\/\w[\w.-]*)*$/
 
 export function validateCreateInput(name: string, options: CreateOptions): void {
@@ -25,34 +50,57 @@ export function validateCreateInput(name: string, options: CreateOptions): void 
 }
 
 export async function createEnvironment(name: string, options: CreateOptions, cwd: string, progress?: ProgressReporter) {
+  return withCreateContext(name, options, cwd, progress, async (repository, store, loaded) => createEnvironmentLocked(name, options, repository, store, { ...loaded, progress }))
+}
+
+/**
+ * Validates the input, locks the repository that contains `cwd`, loads its
+ * configuration, and runs `create` while the lock is held.
+ */
+export async function withCreateContext<T>(
+  name: string,
+  options: CreateOptions,
+  cwd: string,
+  progress: ProgressReporter | undefined,
+  create: (repository: RepositoryInfo, store: StateStore, loaded: Awaited<ReturnType<typeof loadCreateConfig>>) => Promise<T>,
+) {
   validateCreateInput(name, options)
-  const { root, gitCommonDir, repositoryRoot } = await runStep(progress, 'Locating Git repository', async () => repositoryInfo(cwd))
-  const store = new StateStore(gitCommonDir)
+  const repository = await runStep(progress, 'Locating Git repository', async () => repositoryInfo(cwd))
+  const store = new StateStore(repository.gitCommonDir)
   const unlock = await store.lock('repository')
   try {
-    return await createLocked(name, options, { root, gitCommonDir, repositoryRoot }, store, progress)
+    return await create(repository, store, await loadCreateConfig(repository, progress))
   }
   finally { await unlock() }
 }
 
-async function createLocked(name: string, options: CreateOptions, { root, gitCommonDir, repositoryRoot }: Awaited<ReturnType<typeof repositoryInfo>>, store: StateStore, progress?: ProgressReporter) {
+export async function loadCreateConfig({ root, repositoryRoot }: RepositoryInfo, progress?: ProgressReporter) {
   const configurationPath = (await configPath(root, repositoryRoot)) ?? null
   const config = await runStep(progress, configurationPath !== null
     ? `Loading ${configurationPath}`
     : 'No .wt.yml found, using defaults', async () => loadConfig(root, configurationPath))
+  return { config, configurationPath }
+}
+
+/**
+ * Creates the worktree and its Docker environment while the repository lock
+ * is held. A detached environment checks out `options.from` without creating
+ * a branch. A nested checkout is added inside it before its hooks run.
+ */
+export async function createEnvironmentLocked(
+  name: string,
+  options: CreateOptions & { detach?: boolean },
+  { root, gitCommonDir, repositoryRoot }: RepositoryInfo,
+  store: StateStore,
+  { config, configurationPath, nested, progress }: CreateSettings,
+) {
   const source = await runStep(progress, 'Inspecting running Docker Compose project', async () => discoverComposeSource(root))
-  const worktreesDir = resolveWorktreeDirectory(config.worktrees.directory, repositoryRoot)
-  const resourceName = worktreeResourceName(name)
-  if (!resourceName)
-    throw new Error('Worktree name must contain a letter, digit, or underscore.')
-  const directory = await canonicalDirectory(worktreesDir)
-  const target = resolve(directory, resourceName)
-  const repoId = repositoryIdentifier(gitCommonDir, repositoryRoot)
-  const projectName = `wt-${repoId}-${resourceName}`
+  const { directory, target, repoId, projectName } = await planTarget(name, config, gitCommonDir, repositoryRoot)
   await validateTarget(gitCommonDir, target, name, projectName, await store.list())
   for (const path of config.copy) await access(resolve(root, path))
   await validateSourceHooks(config.hooks, root)
   const { branch, revision, args: add } = await worktreeAdd(name, options, root, target, progress)
+  const attachment = await nested?.planned(target)
   await validateHookRevision(config, root, revision)
   const sources = await resolveSourceVolumes(source.project, root, source.files, source.sourceVolumes)
   const image = Object.keys(sources).length
@@ -73,6 +121,7 @@ async function createLocked(name: string, options: CreateOptions, { root, gitCom
     overridePath: overridePath(gitCommonDir, name),
     projectName,
     volumes: {},
+    attachment,
     status: 'creating',
   }
   let worktreeMade = false
@@ -82,6 +131,7 @@ async function createLocked(name: string, options: CreateOptions, { root, gitCom
     await store.save(state)
     if (config.copy.length > 0)
       await runStep(progress, 'Copying configured files', async () => copyConfiguredPaths(root, target, config.copy))
+    await nested?.checkedOut(target)
     const targetComposeFiles = await composeFilesForWorktree(source.files, source.workingDir, target)
     await validateWorktreeHooks(config.hooks, target)
     state.volumes = await runStep(progress, 'Cloning named Docker volumes (live writes may cause inconsistent data)', async () => cloneNamedVolumes(sources, state, root, image, async (_volume, volumes) => {
@@ -89,7 +139,7 @@ async function createLocked(name: string, options: CreateOptions, { root, gitCom
       await store.save(state)
     }))
     await writeVolumeOverride(state.overridePath, state.volumes)
-    await startWithHooks(config.hooks, {
+    const environment = {
       ...state,
       targetComposeFiles,
       sourceComposeFiles: [
@@ -98,26 +148,43 @@ async function createLocked(name: string, options: CreateOptions, { root, gitCom
           ? [source.sourceOverride]
           : []),
       ],
-    }, progress)
+    }
+    await startWithHooks(config.hooks, environment, progress, nested?.layers(environment))
     await store.save({ ...state, status: 'ready' })
     return { path: target, projectName }
   }
   catch (error) {
-    if (!worktreeMade) {
-      const registered = await withoutOperationSignal(async () => git([
-        'worktree',
-        'list',
-        '--porcelain',
-        '-z',
-      ], root)).catch(() => '')
-      worktreeMade = registered.split('\0').includes(`worktree ${target}`)
-    }
-    if (worktreeMade) {
+    if (worktreeMade || await isRegistered(target, root)) {
       await store.save({ ...state, status: 'failed', error: (error as Error).message })
-      throw new Error(`${(error as Error).message}\nRun wt reset ${name} to retry setup or wt rm ${name} to discard the worktree.`, { cause: error })
+      const retry = nested?.retryName ?? name
+      throw new Error(`${(error as Error).message}\nRun wt reset ${retry} to retry setup or wt rm ${retry} to discard the worktree.`, { cause: error })
     }
     throw error
   }
+}
+
+async function planTarget(name: string, config: WtConfig, gitCommonDir: string, repositoryRoot: string) {
+  const resourceName = worktreeResourceName(name)
+  if (!resourceName)
+    throw new Error('Worktree name must contain a letter, digit, or underscore.')
+  const directory = await canonicalDirectory(resolveWorktreeDirectory(config.worktrees.directory, repositoryRoot))
+  const repoId = repositoryIdentifier(gitCommonDir, repositoryRoot)
+  return {
+    directory,
+    target: resolve(directory, resourceName),
+    repoId,
+    projectName: `wt-${repoId}-${resourceName}`,
+  }
+}
+
+async function isRegistered(target: string, root: string) {
+  const registered = await withoutOperationSignal(async () => git([
+    'worktree',
+    'list',
+    '--porcelain',
+    '-z',
+  ], root)).catch(() => '')
+  return registered.split('\0').includes(`worktree ${target}`)
 }
 
 async function validateTarget(gitCommonDir: string, target: string, name: string, projectName: string, existingStates: EnvironmentState[]) {
@@ -143,7 +210,7 @@ async function validateTarget(gitCommonDir: string, target: string, name: string
   }
 }
 
-async function worktreeAdd(name: string, options: CreateOptions, root: string, target: string, progress?: ProgressReporter) {
+async function worktreeAdd(name: string, options: CreateOptions & { detach?: boolean }, root: string, target: string, progress?: ProgressReporter) {
   const existingWorktrees = await git([
     'worktree',
     'list',
@@ -152,6 +219,39 @@ async function worktreeAdd(name: string, options: CreateOptions, root: string, t
   ], root)
   if (existingWorktrees.split('\0').includes(`worktree ${target}`))
     throw new Error(`A Git worktree already exists at ${target}.`)
+  const plan = await planCheckout(name, options, root, progress)
+  return {
+    ...plan,
+    args: plan.args(target),
+  }
+}
+
+/**
+ * Resolves the branch and start point of a new worktree and checks that the
+ * branch can be created. Returns the `git worktree add` arguments for a target
+ * directory. A detached checkout uses `--from` or HEAD and creates no branch.
+ */
+export async function planCheckout(name: string, options: CreateOptions & { detach?: boolean }, root: string, progress?: ProgressReporter) {
+  if (options.detach === true) {
+    const commit = await git([
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      `${options.from ?? 'HEAD'}^{commit}`,
+    ], root)
+    return {
+      branch: '',
+      revision: commit,
+      args: (target: string) => [
+        'worktree',
+        'add',
+        '--detach',
+        '--',
+        target,
+        commit,
+      ],
+    }
+  }
   const existing = options.branch === undefined
     ? undefined
     : await runStep(progress, `Resolving branch ${options.branch}`, async () => resolveExistingBranch(options.branch as string, root))
@@ -166,17 +266,20 @@ async function worktreeAdd(name: string, options: CreateOptions, root: string, t
         `${options.from ?? 'HEAD'}^{commit}`,
       ], root)
     : existing.track
-  const add = ['worktree', 'add']
-  if (startPoint !== undefined) {
-    if (existing !== undefined)
-      add.push('--track')
-    add.push('-b', branch)
+  const args = (target: string) => {
+    const add = ['worktree', 'add']
+    if (startPoint !== undefined) {
+      if (existing !== undefined)
+        add.push('--track')
+      add.push('-b', branch)
+    }
+    add.push('--', target, startPoint ?? branch)
+    return add
   }
-  add.push('--', target, startPoint ?? branch)
-  return { branch, revision: startPoint ?? `refs/heads/${branch}`, args: add }
+  return { branch, revision: startPoint ?? `refs/heads/${branch}`, args }
 }
 
-async function validateHookRevision(config: WtConfig, root: string, revision: string) {
+export async function validateHookRevision(config: WtConfig, root: string, revision: string) {
   for (const phase of ['before_create', 'after_create'] as const) {
     const hook = config.hooks.worktree?.[phase]
     if (typeof hook === 'string' && !config.copy.some(path => hook === path || hook.startsWith(`${path}/`))) {

@@ -1,0 +1,259 @@
+import type { ConfirmationRequest } from './confirmation.js'
+import { execFile } from 'node:child_process'
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import process from 'node:process'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AttachedStore, StateStore } from '../state/store.js'
+import { composeOperation, createEnvironment, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './commands.js'
+
+const execFileAsync = promisify(execFile)
+const mocks = vi.hoisted(() => ({
+  discoverComposeSource: vi.fn(),
+  resolveSourceVolumes: vi.fn(),
+  cloneNamedVolumes: vi.fn(),
+  runCompose: vi.fn(),
+  docker: vi.fn(),
+}))
+vi.mock('../docker/compose.js', async original => ({
+  ...await original<typeof import('../docker/compose.js')>(),
+  ...mocks,
+}))
+
+const gitVariables = {
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_SYSTEM: '/dev/null',
+  GIT_AUTHOR_NAME: 'wt',
+  GIT_AUTHOR_EMAIL: 'wt@example.test',
+  GIT_COMMITTER_NAME: 'wt',
+  GIT_COMMITTER_EMAIL: 'wt@example.test',
+}
+
+async function git(args: string[], cwd: string) {
+  return (await execFileAsync('git', args, { cwd, encoding: 'utf8' })).stdout.trim()
+}
+
+const ttyDescriptor = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
+
+function setTTY(value: boolean) {
+  Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value })
+}
+
+function restoreTTY() {
+  if (ttyDescriptor)
+    Object.defineProperty(process.stdin, 'isTTY', ttyDescriptor)
+  else
+    Reflect.deleteProperty(process.stdin, 'isTTY')
+}
+
+async function initRepository(path: string) {
+  await git(['init', '-q', '-b', 'main'], path)
+  await git(['add', '.'], path)
+  await git(['commit', '-q', '-m', 'fixture'], path)
+}
+
+let base: string
+let host: string
+let plugin: string
+let hostWorktree: string
+let pluginWorktree: string
+const saved = { ...process.env }
+
+beforeEach(async () => {
+  vi.resetAllMocks()
+  Object.assign(process.env, gitVariables)
+  base = await realpath(await mkdtemp(join(tmpdir(), 'wt-attached-')))
+  host = join(base, 'host')
+  plugin = join(host, 'plugins', 'demo')
+  hostWorktree = join(base, 'worktrees', 'demo--feat--x')
+  pluginWorktree = join(hostWorktree, 'plugins', 'demo')
+  await mkdir(plugin, { recursive: true })
+  await writeFile(join(host, '.gitignore'), 'plugins/\n.wt.yml\n')
+  await writeFile(join(host, 'compose.yml'), 'services: {}\n')
+  await initRepository(host)
+  await writeFile(join(host, '.wt.yml'), 'hooks:\n  worktree:\n    after_create:\n      script: printf host > host-after\n')
+  await writeFile(join(plugin, '.gitignore'), '.wt.yml\nlocal.env\nhook.env\n')
+  await writeFile(join(plugin, 'plugin.txt'), 'plugin\n')
+  await initRepository(plugin)
+  await writeFile(join(plugin, 'local.env'), 'copied\n')
+  await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ../..\ncopy:\n  - local.env\nhooks:\n  worktree:\n    after_create:\n      script: |\n        set -eu\n        test -f "$HOST_WORKTREE_PATH/host-after"\n        printf "%s|%s|%s|%s" "$WORKTREE_BRANCH" "$HOST_WORKTREE_NAME" "$COMPOSE_PROJECT_NAME" "$PWD" > hook.env\n')
+  mocks.discoverComposeSource.mockImplementation(async (root: string) => ({
+    files: [
+      join(root, 'compose.yml'),
+    ],
+    project: 'host-source',
+    workingDir: root,
+  }))
+  mocks.resolveSourceVolumes.mockResolvedValue({})
+  mocks.cloneNamedVolumes.mockResolvedValue({})
+  mocks.runCompose.mockResolvedValue('')
+  mocks.docker.mockResolvedValue('')
+})
+
+afterEach(async () => {
+  process.env = { ...saved }
+  restoreTTY()
+  await rm(base, { recursive: true, force: true })
+})
+
+const create = async () => createEnvironment('feat/x', {}, plugin)
+const attachedState = async () => new AttachedStore(join(plugin, '.git')).find('feat/x')
+const hostState = async () => new StateStore(join(host, '.git')).find('demo/feat/x')
+
+describe('creating attached worktrees', () => {
+  it('creates the attached worktree inside a detached host worktree and runs both hook layers', async () => {
+    const progress = vi.fn()
+    await expect(createEnvironment('feat/x', {}, plugin, progress)).resolves.toMatchObject({ path: pluginWorktree })
+    expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'], hostWorktree)).toBe('HEAD')
+    expect(await git(['branch', '--list'], host)).toBe('* main')
+    expect(await git(['rev-parse', '--abbrev-ref', 'HEAD'], pluginWorktree)).toBe('feat/x')
+    expect(await readFile(join(pluginWorktree, 'local.env'), 'utf8')).toBe('copied\n')
+    const host_ = await hostState()
+    expect(host_).toMatchObject({
+      branch: '',
+      status: 'ready',
+      attachment: { name: 'feat/x', path: pluginWorktree },
+    })
+    expect(await readFile(join(pluginWorktree, 'hook.env'), 'utf8')).toBe(`feat/x|demo--feat--x|${host_!.projectName}|${pluginWorktree}`)
+    expect(await attachedState()).toMatchObject({
+      status: 'ready',
+      mountPath: 'plugins/demo',
+      host: { name: 'demo/feat/x' },
+    })
+    expect(progress).toHaveBeenCalledWith(expect.objectContaining({ label: 'Running demo worktree.after_create hook (inline script)' }))
+  })
+
+  it('routes listing, inspection, name detection, and Compose commands to the host environment', async () => {
+    await create()
+    const { projectName } = (await hostState())!
+    mocks.docker.mockResolvedValue(`${projectName}\trunning\tUp 1 minute`)
+    expect(await listEnvironments(plugin)).toEqual([
+      expect.objectContaining({
+        name: 'feat/x',
+        branch: 'feat/x',
+        dockerStatus: 'running',
+        projectName,
+      }),
+    ])
+    expect(await inspectEnvironment('feat/x', plugin)).toMatchObject({
+      name: 'feat/x',
+      path: pluginWorktree,
+      host: { name: 'demo/feat/x', path: hostWorktree },
+    })
+    expect(await resolveEnvironmentName(undefined, pluginWorktree)).toBe('feat/x')
+    expect(await resolveEnvironmentName(undefined, hostWorktree)).toBe('demo/feat/x')
+    await composeOperation('feat/x', 'restart', [], plugin)
+    await composeOperation('feat/x', 'docker', ['ps'], plugin)
+    expect(mocks.runCompose).toHaveBeenLastCalledWith(expect.objectContaining({ projectName }), expect.any(Array), ['ps'], expect.anything())
+  })
+})
+
+describe('managing attached worktrees', () => {
+  it('refuses to remove or reset the host environment from the host repository', async () => {
+    await create()
+    await expect(removeEnvironment('demo/feat/x', host, true)).rejects.toThrow('Run wt rm feat/x from that repository instead.')
+    await expect(resetEnvironment('demo/feat/x', host, true)).rejects.toThrow('Run wt reset feat/x from that repository instead.')
+  })
+
+  it('resets both layers and keeps uncommitted work in the attached worktree', async () => {
+    await create()
+    await writeFile(join(pluginWorktree, 'work.txt'), 'draft\n')
+    await writeFile(join(plugin, 'local.env'), 'refreshed\n')
+    await rm(join(hostWorktree, 'host-after'))
+    let request: ConfirmationRequest | undefined
+    const confirm = vi.fn(async (value: ConfirmationRequest) => {
+      request = value
+      return true
+    })
+    setTTY(true)
+    await expect(resetEnvironment('feat/x', plugin, false, confirm)).resolves.toBe(true)
+    expect(request?.details).toContainEqual({ label: 'Replaced paths', value: 'plugins/demo/local.env' })
+    expect(await readFile(join(pluginWorktree, 'local.env'), 'utf8')).toBe('refreshed\n')
+    expect(await readFile(join(pluginWorktree, 'work.txt'), 'utf8')).toBe('draft\n')
+    expect(await readFile(join(hostWorktree, 'host-after'), 'utf8')).toBe('host')
+    expect(await attachedState()).toMatchObject({ status: 'ready' })
+    confirm.mockResolvedValue(false)
+    await expect(resetEnvironment('feat/x', plugin, false, confirm)).resolves.toBe(false)
+  })
+
+  it('shows uncommitted changes before removal and removes both worktrees while keeping the branch', async () => {
+    await create()
+    await writeFile(join(pluginWorktree, 'plugin.txt'), 'changed\n')
+    setTTY(true)
+    const confirm = vi.fn(async () => false)
+    await expect(removeEnvironment('feat/x', plugin, false, confirm)).resolves.toBe(false)
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.arrayContaining([
+        { label: 'Uncommitted changes', value: '1 file' },
+      ]),
+    }))
+    await expect(removeEnvironment('feat/x', pluginWorktree, true)).rejects.toThrow('change directory')
+    await expect(removeEnvironment('feat/x', plugin, true)).resolves.toBe(true)
+    await expect(access(hostWorktree)).rejects.toThrow()
+    expect(await git(['branch', '--list', 'feat/x'], plugin)).toContain('feat/x')
+    expect(await attachedState()).toBeUndefined()
+    expect(await hostState()).toBeUndefined()
+  })
+
+  it('requires a terminal or --force for destructive commands', async () => {
+    await create()
+    setTTY(false)
+    await expect(removeEnvironment('feat/x', plugin)).rejects.toThrow('wt rm requires an interactive terminal')
+    await expect(resetEnvironment('feat/x', plugin)).rejects.toThrow('wt reset requires an interactive terminal')
+  })
+})
+
+describe('attached worktree failures', () => {
+  it('marks the attached worktree failed when a hook fails and retries with its own name', async () => {
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ../..\nhooks:\n  worktree:\n    after_create:\n      script: exit 3\n')
+    await expect(create()).rejects.toThrow('Run wt reset feat/x to retry setup or wt rm feat/x')
+    expect(await attachedState()).toMatchObject({ status: 'failed' })
+    await expect(composeOperation('feat/x', 'start', [], plugin)).rejects.toThrow('Worktree feat/x is failed')
+    expect(await listEnvironments(plugin)).toEqual([
+      expect.objectContaining({ status: 'failed' }),
+    ])
+    await expect(removeEnvironment('feat/x', plugin, true)).resolves.toBe(true)
+  })
+
+  it('forgets the attached worktree when the host environment was never created', async () => {
+    mocks.resolveSourceVolumes.mockRejectedValue(new Error('no volumes'))
+    await expect(create()).rejects.toThrow('no volumes')
+    expect(await attachedState()).toBeUndefined()
+  })
+
+  it('reports a missing host environment and cleans up the attached state', async () => {
+    await create()
+    const state = (await attachedState())!
+    await new AttachedStore(join(plugin, '.git')).save({
+      ...state,
+      host: { ...state.host, name: 'gone' },
+    })
+    expect(await inspectEnvironment('feat/x', plugin)).toMatchObject({
+      projectName: '-',
+      host: { path: '-' },
+    })
+    expect(await listEnvironments(plugin)).toEqual([
+      expect.objectContaining({ dockerStatus: 'missing', projectName: '-' }),
+    ])
+    await expect(resetEnvironment('feat/x', plugin, true)).rejects.toThrow('Host environment gone is missing')
+  })
+
+  it('validates the host location and duplicate names', async () => {
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ..\n')
+    await expect(create()).rejects.toThrow('host.path must point to the root of a Git checkout')
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ../../..\n')
+    await expect(create()).rejects.toThrow('does not point to a Git checkout')
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: .\n')
+    await expect(create()).rejects.toThrow('must be inside its host checkout')
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ../..\n')
+    await create()
+    await expect(create()).rejects.toThrow('Worktree feat/x is already managed.')
+  })
+
+  it('rejects a host checkout that is attached itself', async () => {
+    await writeFile(join(host, '.wt.yml'), 'host:\n  path: ..\n')
+    await expect(create()).rejects.toThrow('nested hosts are not supported')
+  })
+})

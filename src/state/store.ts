@@ -5,12 +5,21 @@ import process from 'node:process'
 import { z } from 'zod'
 import { writeAtomicFile } from './atomic-file.js'
 
+const status = z.enum([
+  'creating',
+  'ready',
+  'resetting',
+  'removing',
+  'failed',
+])
+
 const stateSchema = z.object({
   schemaVersion: z.literal(1),
   repositoryId: z.string(),
   repositoryRoot: z.string().optional(),
   name: z.string(),
   path: z.string(),
+  /** Checked-out branch, or an empty string for a detached checkout. */
   branch: z.string(),
   sourceWorktreePath: z.string(),
   sourceProject: z.string(),
@@ -20,56 +29,79 @@ const stateSchema = z.object({
   projectName: z.string(),
   volumes: z.record(z.string(), z.string()),
   retiredVolumes: z.array(z.string()).optional(),
-  status: z.enum([
-    'creating',
-    'ready',
-    'resetting',
-    'removing',
-    'failed',
-  ]),
+  /** Worktree of another repository that is nested in this environment and owns it. */
+  attachment: z.object({
+    gitCommonDir: z.string(),
+    name: z.string(),
+    path: z.string(),
+  }).optional(),
+  status,
+  error: z.string().optional(),
+})
+
+const attachedSchema = z.object({
+  schemaVersion: z.literal(1),
+  name: z.string(),
+  path: z.string(),
+  branch: z.string(),
+  sourceWorktreePath: z.string(),
+  configurationPath: z.string().nullable(),
+  /** Relative path of the checkout inside the host checkout. */
+  mountPath: z.string(),
+  host: z.object({
+    gitCommonDir: z.string(),
+    repositoryRoot: z.string(),
+    name: z.string(),
+  }),
+  status,
   error: z.string().optional(),
 })
 
 export type EnvironmentState = z.infer<typeof stateSchema>
+export type AttachedState = z.infer<typeof attachedSchema>
 
 function isMissing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === 'ENOENT'
 }
 
-export class StateStore {
-  readonly directory: string
+class JsonStore<T extends { name: string }> {
+  constructor(readonly directory: string, private readonly schema: z.ZodType<T>, private readonly kind: string) {}
 
-  constructor(gitCommonDir: string) {
-    this.directory = join(gitCommonDir, 'wt')
-  }
-
-  private pathFor(name: string, suffix: string) {
+  protected pathFor(name: string, suffix: string) {
     return join(this.directory, `${encodeURIComponent(name)}${suffix}`)
   }
 
   private async read(path: string) {
     const data = await readFile(path, 'utf8')
     try {
-      return stateSchema.parse(JSON.parse(data))
+      return this.schema.parse(JSON.parse(data))
     }
     catch (error) {
-      throw new Error(`Invalid worktree state in ${path}`, { cause: error })
+      throw new Error(`Invalid ${this.kind} state in ${path}`, { cause: error })
     }
   }
 
-  async save(state: EnvironmentState) {
+  async save(state: T) {
     await mkdir(this.directory, { recursive: true })
     await writeAtomicFile(this.pathFor(state.name, '.json'), `${JSON.stringify(state, null, 2)}\n`)
   }
 
-  async get(name: string): Promise<EnvironmentState> {
+  /** Returns the state saved under `name`, or `undefined` when there is none. */
+  async find(name: string): Promise<T | undefined> {
     const state = await this.read(this.pathFor(name, '.json')).catch((error: unknown) => {
       if (!isMissing(error))
         throw error
-      throw new Error(`No managed worktree named ${name}. Run wt ls to see the available worktrees.`)
+      return undefined
     })
-    if (state.name !== name)
+    if (state !== undefined && state.name !== name)
       throw new Error(`No managed worktree named ${name}. Did you mean ${state.name}?`)
+    return state
+  }
+
+  async get(name: string): Promise<T> {
+    const state = await this.find(name)
+    if (state === undefined)
+      throw new Error(`No managed worktree named ${name}. Run wt ls to see the available worktrees.`)
     return state
   }
 
@@ -77,7 +109,7 @@ export class StateStore {
     await unlink(this.pathFor(name, '.json'))
   }
 
-  async list(): Promise<EnvironmentState[]> {
+  async list(): Promise<T[]> {
     const files = await readdir(this.directory).catch((error: unknown) => {
       if (isMissing(error))
         return []
@@ -93,10 +125,16 @@ export class StateStore {
       }
       catch (error) {
         if (!isMissing(error))
-          process.stderr.write(`Skipping unreadable worktree state ${path}: ${(error as Error).message}\n`)
+          process.stderr.write(`Skipping unreadable ${this.kind} state ${path}: ${(error as Error).message}\n`)
       }
     }))
     return states.filter(state => state !== undefined)
+  }
+}
+
+export class StateStore extends JsonStore<EnvironmentState> {
+  constructor(gitCommonDir: string) {
+    super(join(gitCommonDir, 'wt'), stateSchema, 'worktree')
   }
 
   async lock(name: string): Promise<() => Promise<void>> {
@@ -120,5 +158,16 @@ export class StateStore {
       await unlink(temporary)
     }
     return async () => unlink(path)
+  }
+}
+
+/**
+ * Worktrees of a repository that has no Docker environment of its own. Each
+ * one is nested in an environment of its host repository. Their state lives
+ * next to the environment state and uses the same repository lock.
+ */
+export class AttachedStore extends JsonStore<AttachedState> {
+  constructor(gitCommonDir: string) {
+    super(join(gitCommonDir, 'wt', 'attached'), attachedSchema, 'attached worktree')
   }
 }

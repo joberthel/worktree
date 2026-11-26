@@ -29,7 +29,7 @@ export function formatEnvironmentTable(items: EnvironmentRow[]) {
     return {
       cells: [
         item.name,
-        item.branch,
+        item.branch || '(detached)',
         `${state.icon} ${status}`,
         item.projectName,
       ],
