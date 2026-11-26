@@ -87,9 +87,28 @@ describe('managed worktree lifecycle', () => {
     ])
     mocks.docker.mockRejectedValueOnce(new Error('daemon unavailable'))
     await expect(listEnvironments(source)).rejects.toThrow('daemon unavailable')
-    mocks.docker.mockResolvedValueOnce('app\tUp 1 second')
+    mocks.docker.mockResolvedValueOnce('p-web-1\tweb\trunning\tUp 1 second\np-db-1\tdb\trunning\tUp 2 seconds (healthy)\nloose\t\texited\tExited (1) 1 minute ago')
     expect(await inspectEnvironment('feature', source)).toMatchObject({
-      containers: ['app\tUp 1 second'],
+      containers: [
+        {
+          name: 'p-db-1',
+          service: 'db',
+          state: 'running',
+          status: 'Up 2 seconds (healthy)',
+        },
+        {
+          name: 'loose',
+          service: 'loose',
+          state: 'exited',
+          status: 'Exited (1) 1 minute ago',
+        },
+        {
+          name: 'p-web-1',
+          service: 'web',
+          state: 'running',
+          status: 'Up 1 second',
+        },
+      ],
     })
   })
 

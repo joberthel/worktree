@@ -2,7 +2,7 @@ import type { ReactElement } from 'react'
 import type { ConfirmationHandler } from '../operations/confirmation.js'
 import type { ProgressReporter } from '../operations/progress.js'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { showOperation } from './show-operation.js'
 
 const render = vi.hoisted(() => vi.fn())
@@ -38,47 +38,86 @@ describe('redirected command progress', () => {
   })
 })
 
+/** Mocks Ink's render and returns the instance methods `showOperation` calls. */
+function mockInstance(confirm: ConfirmationHandler = vi.fn()) {
+  const instance = {
+    waitUntilRenderFlush: vi.fn().mockResolvedValue(undefined),
+    rerender: vi.fn(),
+    clear: vi.fn(),
+    unmount: vi.fn(),
+    waitUntilExit: vi.fn().mockResolvedValue(undefined),
+  }
+  render.mockImplementation((view: ReactElement<{ start: (report: ProgressReporter, confirm: ConfirmationHandler) => void }>) => {
+    view.props.start(vi.fn(), confirm)
+    return instance
+  })
+  return instance
+}
+
 describe('interactive command progress', () => {
-  it('renders on stderr and unmounts the interface after confirmation finishes', async () => {
-    const streams = [process.stdout, process.stderr, process.stdin]
-    const descriptors = streams.map(stream => Object.getOwnPropertyDescriptor(stream, 'isTTY'))
-    const unmount = vi.fn()
-    const waitUntilRenderFlush = vi.fn().mockResolvedValue(undefined)
+  const streams = [process.stdout, process.stderr, process.stdin]
+  let descriptors: (PropertyDescriptor | undefined)[]
+
+  beforeEach(() => {
+    descriptors = streams.map(stream => Object.getOwnPropertyDescriptor(stream, 'isTTY'))
+    for (const stream of streams)
+      Object.defineProperty(stream, 'isTTY', { configurable: true, value: true })
+  })
+
+  afterEach(() => {
+    for (const [index, stream] of streams.entries()) {
+      const descriptor = descriptors[index]
+      if (descriptor)
+        Object.defineProperty(stream, 'isTTY', descriptor)
+      else
+        Reflect.deleteProperty(stream, 'isTTY')
+    }
+  })
+
+  it('renders on stderr, then erases the finished frame and unmounts after confirmation finishes', async () => {
     const confirm = vi.fn().mockResolvedValue(true)
-    render.mockImplementation((view: ReactElement<{ start: (report: ProgressReporter, confirm: ConfirmationHandler) => void }>) => {
-      view.props.start(vi.fn(), confirm)
-      return {
-        waitUntilRenderFlush,
-        unmount,
-        waitUntilExit: vi.fn().mockResolvedValue(undefined),
-      }
-    })
-    try {
-      for (const stream of streams)
-        Object.defineProperty(stream, 'isTTY', { configurable: true, value: true })
-      const result = await showOperation('Preparing', async (_report, ask) => ask?.({
-        title: 'Confirm?',
-        action: 'Continue',
-        details: [],
-        note: '',
-      }), vi.fn())
-      expect(result).toBe(true)
-      expect(render).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-        stdout: process.stderr,
-        stdin: process.stdin,
-        exitOnCtrlC: false,
-      }))
-      expect(waitUntilRenderFlush).toHaveBeenCalledOnce()
-      expect(unmount).toHaveBeenCalledOnce()
-    }
-    finally {
-      for (const [index, stream] of streams.entries()) {
-        const descriptor = descriptors[index]
-        if (descriptor)
-          Object.defineProperty(stream, 'isTTY', descriptor)
-        else
-          Reflect.deleteProperty(stream, 'isTTY')
-      }
-    }
+    const instance = mockInstance(confirm)
+    const result = await showOperation('Preparing', async (_report, ask) => ask?.({
+      title: 'Confirm?',
+      action: 'Continue',
+      details: [],
+      note: '',
+    }), vi.fn())
+    expect(result).toBe(true)
+    expect(render).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      stdout: process.stderr,
+      stdin: process.stdin,
+      exitOnCtrlC: false,
+    }))
+    expect(instance.rerender).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      props: expect.objectContaining({ finished: true }),
+    }))
+    expect(instance.waitUntilRenderFlush).toHaveBeenCalledOnce()
+    expect(instance.clear).toHaveBeenCalledOnce()
+    expect(instance.unmount).toHaveBeenCalledOnce()
+    const order = [
+      instance.rerender,
+      instance.waitUntilRenderFlush,
+      instance.clear,
+      instance.unmount,
+    ].map(mock => mock.mock.invocationCallOrder[0])
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+
+  it('keeps the finished frame on screen when a hook printed output', async () => {
+    const instance = mockInstance()
+    await showOperation('Creating', async (report) => {
+      report({ label: 'Running worktree.after_create hook', status: 'started' })
+      report({
+        label: 'Running worktree.after_create hook',
+        status: 'log',
+        text: 'installed\n',
+        stream: 'stdout',
+      })
+      report({ label: 'Running worktree.after_create hook', status: 'completed' })
+    }, vi.fn())
+    expect(instance.rerender).toHaveBeenCalledOnce()
+    expect(instance.clear).not.toHaveBeenCalled()
+    expect(instance.unmount).toHaveBeenCalledOnce()
   })
 })

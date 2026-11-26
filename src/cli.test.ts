@@ -105,7 +105,14 @@ describe('cLI dispatch', () => {
       path: '/topic',
       projectName: 'topic',
       error: 'copy failed',
-      containers: ['app Up'],
+      containers: [
+        {
+          name: 'topic-app-1',
+          service: 'app',
+          state: 'running',
+          status: 'Up 1 minute',
+        },
+      ],
       volumes: { db: 'db-clone' },
     })
     await cli('info', 'topic')

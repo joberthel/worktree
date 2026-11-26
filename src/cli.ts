@@ -10,6 +10,7 @@ import { complete, completionScripts, formatCompletion } from './completion.js'
 import { listBranches } from './git/repository.js'
 import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/commands.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
+import { formatEnvironmentInfo } from './ui/environment-info.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
 import { environmentInfoJson, environmentListJson, formatJson } from './ui/json-output.js'
@@ -52,28 +53,6 @@ function usage(command?: Command) {
   const width = Math.max(...Object.keys(commands).map(name => name.length))
   const list = Object.entries(commands).map(([name, spec]) => `  ${name.padEnd(width)} ${spec.usage.padEnd(43)} ${spec.summary}`).join('\n')
   return `${description}\n\nUsage: wt [-w <dir>] <command>\n\n${list}\n\n  -w, --working-dir <dir>  Run as if wt was started in <dir>\n  --format <text|json>     Output format, for all commands except docker\n  -h, --help               Show help\n  -v, --version            Show the version`
-}
-
-function formatInfo(state: Awaited<ReturnType<typeof inspectEnvironment>>) {
-  return [
-    `Worktree: ${state.name}`,
-    `Branch:   ${state.branch || '(detached)'}`,
-    `Status:   ${state.status}`,
-    `Path:     ${state.path}`,
-    ...('host' in state
-      ? [`Host:     ${state.host.name} (${state.host.path})`]
-      : []),
-    `Compose:  ${state.projectName}`,
-    ...(state.error !== undefined
-      ? [`Error:    ${state.error}`]
-      : []),
-    `Containers: ${state.containers.length ? '' : 'none'}`,
-    ...state.containers.map(container => `  ${container}`),
-    `Volumes: ${Object.keys(state.volumes).length
-      ? ''
-      : 'none'}`,
-    ...Object.entries(state.volumes).map(([logical, volume]) => `  ${logical} → ${volume}`),
-  ].join('\n')
 }
 
 /** Handles help and version, which need neither a command nor a repository. Returns whether it printed something. */
@@ -232,7 +211,7 @@ async function runCommand(
   if (action === 'info') {
     const state = await inspectEnvironment(target, cwd)
     return {
-      text: formatInfo(state),
+      text: formatEnvironmentInfo(state),
       json: environmentInfoJson(state),
     }
   }

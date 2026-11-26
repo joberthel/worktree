@@ -4,10 +4,12 @@ import { Box, Static } from 'ink'
 import React from 'react'
 import { HookLogPanel } from './hook-log-panel.js'
 
-export function ProgressView({ progress, fallback }: { progress: ProgressState, fallback: string }) {
-  const active = progress.current ?? (progress.steps.length === 0
-    ? fallback
-    : undefined)
+export function ProgressView({ progress, fallback, finished = false }: { progress: ProgressState, fallback: string, finished?: boolean }) {
+  const active = finished
+    ? undefined
+    : progress.current ?? (progress.steps.length === 0
+      ? fallback
+      : undefined)
   return (
     <Box flexDirection="column">
       <Static items={progress.steps}>

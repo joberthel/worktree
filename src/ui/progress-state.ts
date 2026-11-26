@@ -29,7 +29,7 @@ export const emptyHook: HookLogState = {
 }
 const maxStoredHookLines = 500
 
-function isHookLabel(label: string) {
+export function isHookLabel(label: string) {
   return /^Running (?:worktree|source)\.(?:before|after)_create hook/.test(label)
 }
 

@@ -105,7 +105,7 @@ wt ls --format json
 wt info feature/login --format json | jq -r .path
 ```
 
-`wt ls` prints an array of environments. `wt info` prints one environment, with each container split into `name` and `status`. Values that are absent, such as the branch of a detached checkout, are `null`.
+`wt ls` prints an array of environments. `wt info` prints one environment. Each container has its `name`, Compose `service`, Docker `state` (such as `running` or `exited`) and human-readable `status` (such as `Up 2 hours (healthy)`). Values that are absent, such as the branch of a detached checkout, are `null`.
 
 ```json
 [

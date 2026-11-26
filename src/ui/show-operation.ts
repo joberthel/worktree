@@ -4,6 +4,7 @@ import process from 'node:process'
 import { render } from 'ink'
 import { createElement } from 'react'
 import { OperationView } from './operation-view.js'
+import { isHookLabel } from './progress-state.js'
 
 export async function showOperation<T>(
   label: string,
@@ -19,14 +20,24 @@ export async function showOperation<T>(
     })
   }
   let instance: ReturnType<typeof render> | undefined
+  let props: Parameters<typeof OperationView>[0] | undefined
+  // Hook output stays on screen after the operation; everything else is erased.
+  let showsHookOutput = false
   try {
     return await new Promise<T>((resolve, reject) => {
+      props = {
+        label,
+        interrupt,
+        start: (report, confirm) => {
+          const track: ProgressReporter = (event) => {
+            showsHookOutput ||= event.status === 'log' || isHookLabel(event.label)
+            report(event)
+          }
+          void operation(track, confirm).then(resolve, reject)
+        },
+      }
       instance = render(
-        createElement(OperationView, {
-          label,
-          interrupt,
-          start: (report, confirm) => { void operation(report, confirm).then(resolve, reject) },
-        }),
+        createElement(OperationView, props),
         {
           stdout: process.stderr,
           stdin: process.stdin,
@@ -39,8 +50,13 @@ export async function showOperation<T>(
     })
   }
   finally {
-    if (instance) {
+    if (instance && props) {
+      // Draw a last frame without the spinner. Finished steps stay on screen.
+      // Without hook output that frame is empty, so erase it to leave no blank line.
+      instance.rerender(createElement(OperationView, { ...props, finished: true }))
       await instance.waitUntilRenderFlush()
+      if (!showsHookOutput)
+        instance.clear()
       instance.unmount()
     }
   }

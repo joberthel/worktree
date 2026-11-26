@@ -6,10 +6,12 @@ import { ConfirmationPrompt } from './confirmation-prompt.js'
 import { ProgressView } from './progress.js'
 import { useProgress } from './use-progress.js'
 
-export function OperationView({ label, start, interrupt }: {
+export function OperationView({ label, start, interrupt, finished = false }: {
   label: string
   start: (report: ProgressReporter, confirm: ConfirmationHandler) => void
   interrupt: () => void
+  /** The operation has ended: draw no spinner. */
+  finished?: boolean
 }) {
   const { isRawModeSupported } = useStdin()
   const { progress, report } = useProgress()
@@ -35,5 +37,5 @@ export function OperationView({ label, start, interrupt }: {
   }, [start, report])
   return prompt
     ? <ConfirmationPrompt request={prompt.request} onConfirm={() => prompt.respond(true)} onCancel={() => prompt.respond(false)} />
-    : <ProgressView progress={progress} fallback={label} />
+    : <ProgressView progress={progress} fallback={label} finished={finished} />
 }

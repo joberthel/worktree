@@ -1,3 +1,5 @@
+import type { EnvironmentInfo } from './environment-info.js'
+
 /*
  * Machine-readable output for `--format json`. Each function maps internal
  * state to a stable shape: absent values are `null` and internal fields of
@@ -11,18 +13,6 @@ export interface ListedEnvironment {
   status?: string
   dockerStatus: string
   projectName: string
-}
-
-export interface InspectedEnvironment {
-  name: string
-  branch: string
-  path: string
-  status?: string
-  projectName: string
-  error?: string
-  host?: { name: string, path: string }
-  containers: string[]
-  volumes: Record<string, string>
 }
 
 function missing(value: string | undefined) {
@@ -42,28 +32,27 @@ export function environmentListJson(items: ListedEnvironment[]) {
   }))
 }
 
-export function environmentInfoJson(state: InspectedEnvironment) {
+export function environmentInfoJson(info: EnvironmentInfo) {
   return {
-    name: state.name,
-    branch: missing(state.branch),
-    path: state.path,
-    status: missing(state.status),
-    projectName: missing(state.projectName),
-    error: missing(state.error),
-    host: state.host === undefined
+    name: info.name,
+    branch: missing(info.branch),
+    path: info.path,
+    status: missing(info.status),
+    projectName: missing(info.projectName),
+    error: missing(info.error),
+    host: info.host === undefined
       ? null
       : {
-          name: state.host.name,
-          path: missing(state.host.path),
+          name: info.host.name,
+          path: missing(info.host.path),
         },
-    containers: state.containers.map((line) => {
-      const [name, ...status] = line.split('\t')
-      return {
-        name,
-        status: status.join('\t'),
-      }
-    }),
-    volumes: state.volumes,
+    containers: info.containers.map(({ name, service, state, status }) => ({
+      name,
+      service,
+      state,
+      status,
+    })),
+    volumes: info.volumes,
   }
 }
 

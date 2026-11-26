@@ -118,6 +118,29 @@ export async function inspectEnvironment(name: string, cwd: string) {
   return inspectState(state, cwd)
 }
 
+/** A container of an environment's Compose project, as `docker ps` reports it. */
+export interface ContainerInfo {
+  name: string
+  /** Compose service name, or the container name when the label is missing. */
+  service: string
+  /** Docker state such as `running`, `exited`, `created` or `restarting`. */
+  state: string
+  /** Human-readable status such as `Up 2 hours (healthy)`. */
+  status: string
+}
+
+export function parseContainers(output: string): ContainerInfo[] {
+  return output.split('\n').filter(Boolean).map((line) => {
+    const [name, service, state, ...status] = line.split('\t')
+    return {
+      name,
+      service: service || name,
+      state: state ?? '',
+      status: status.join('\t'),
+    }
+  }).sort((a, b) => a.service.localeCompare(b.service) || a.name.localeCompare(b.name))
+}
+
 export async function inspectState(state: EnvironmentState, cwd: string) {
   const containers = await docker([
     'ps',
@@ -125,11 +148,11 @@ export async function inspectState(state: EnvironmentState, cwd: string) {
     '--filter',
     `label=com.docker.compose.project=${state.projectName}`,
     '--format',
-    '{{.Names}}\t{{.Status}}',
+    '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.State}}\t{{.Status}}',
   ], cwd)
   return {
     ...state,
-    containers: containers.split('\n').filter(Boolean),
+    containers: parseContainers(containers),
   }
 }
 

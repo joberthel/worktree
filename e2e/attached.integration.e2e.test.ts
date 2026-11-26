@@ -93,7 +93,7 @@ describe.skipIf(!enabled)('attached worktree integration', () => {
     expect(await readFile(join(pluginWorktree, 'seen'), 'utf8')).toBe('plugin source\nfeat/x demo--feat--x')
 
     expect(await wt(['ls'])).toMatch(/feat\/x\s+feat\/x\s+\S+ running/)
-    expect(await wt(['info', 'feat/x'])).toContain(`Host:     demo/feat/x (${hostWorktree})`)
+    expect(await wt(['info', 'feat/x'])).toContain(`Host      demo/feat/x (${hostWorktree})`)
     expect(await wt([
       'docker',
       '--',

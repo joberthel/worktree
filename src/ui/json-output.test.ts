@@ -23,7 +23,7 @@ describe('json output', () => {
     ])
   })
 
-  it('splits container lines and leaves host null for an own environment', () => {
+  it('keeps only the documented container fields and leaves host null for an own environment', () => {
     expect(environmentInfoJson({
       name: 'topic',
       branch: '',
@@ -31,7 +31,15 @@ describe('json output', () => {
       status: 'failed',
       projectName: 'wt-topic',
       error: 'copy failed',
-      containers: ['wt-topic-app-1\tUp 2 minutes', 'bare'],
+      containers: [
+        {
+          name: 'wt-topic-app-1',
+          service: 'app',
+          state: 'running',
+          status: 'Up 2 minutes',
+          extra: 'internal',
+        } as never,
+      ],
       volumes: { db: 'db-clone' },
     })).toEqual({
       name: 'topic',
@@ -42,8 +50,12 @@ describe('json output', () => {
       error: 'copy failed',
       host: null,
       containers: [
-        { name: 'wt-topic-app-1', status: 'Up 2 minutes' },
-        { name: 'bare', status: '' },
+        {
+          name: 'wt-topic-app-1',
+          service: 'app',
+          state: 'running',
+          status: 'Up 2 minutes',
+        },
       ],
       volumes: { db: 'db-clone' },
     })

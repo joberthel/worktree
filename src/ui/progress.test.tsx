@@ -36,6 +36,25 @@ describe('progress view', () => {
     expect(output).toContain('Starting services')
   })
 
+  it('drops the spinner once finished but keeps the hook output', () => {
+    const progress = {
+      steps: [],
+      current: 'Running wt info',
+      hook: {
+        ...emptyHook,
+        label: 'Failed worktree.after_create hook',
+        lines: [
+          { text: 'composer install failed', stream: 'stderr' as const },
+        ],
+      },
+    }
+    const running = renderToString(<ProgressView fallback="Running wt info" progress={progress} />)
+    const finished = renderToString(<ProgressView fallback="Running wt info" progress={progress} finished />)
+    expect(running).toContain('Running wt info')
+    expect(finished).not.toContain('Running wt info')
+    expect(finished).toContain('composer install failed')
+  })
+
   it('fits a short terminal and disables scrolling when stdin cannot enter raw mode', () => {
     const output = renderToString(
       <HookLogPanel hook={{
