@@ -70,6 +70,7 @@ Run commands from any worktree in the same repository:
 | `wt docker [name] -- <compose args...>` | Run a Docker Compose command in that worktree's project. |
 | `wt reset [name] [--force]` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
 | `wt rm <name> [--force]` | Remove the managed environment and Git worktree while keeping its branch. |
+| `wt completion <zsh\|bash>` | Print a shell completion script. |
 
 Commands with an optional `[name]` default to the managed worktree that contains the current directory.
 
@@ -80,6 +81,20 @@ wt -w apps/shop create feature/login
 wt ls --working-dir apps/shop
 wt docker -w apps/shop feature/login -- logs -f app
 ```
+
+### Shell completion
+
+Tab completes commands, options, worktree names (shown with their branch in zsh), branches after `--branch` and `--from`, and directories after `-w`. Load it from your shell's startup file:
+
+```sh
+# ~/.zshrc, after compinit
+source <(wt completion zsh)
+
+# ~/.bashrc
+eval "$(wt completion bash)"
+```
+
+In zsh you can instead save the script as `_wt` in a directory on your `fpath`. In bash, use `eval` as shown: the bash 3.2 that ships with macOS cannot `source` a process substitution. Worktree names are read from `wt`'s state files, not from Docker, so completion stays fast.
 
 ### JSON output
 

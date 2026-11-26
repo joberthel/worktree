@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from './repository.js'
+import { listBranches, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from './repository.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -245,5 +245,29 @@ describe('resolveExistingBranch', () => {
   it('reports branches that exist nowhere', async () => {
     await expect(resolveExistingBranch('missing', clone)).rejects.toThrow('Branch missing was not found locally or on a reachable remote.')
     await expect(resolveExistingBranch('origin/missing', clone)).rejects.toThrow('was not found')
+  })
+})
+
+describe('listBranches', () => {
+  it('lists local and remote branches without the remote HEAD alias', async () => {
+    const root = await mkdtemp(resolve(tmpdir(), 'wt-branches-'))
+    try {
+      const git = async (...args: string[]) => execFileAsync('git', [
+        '-c',
+        'user.name=wt',
+        '-c',
+        'user.email=wt@example.com',
+        ...args,
+      ], { cwd: root })
+      await git('init', '-q', '-b', 'main')
+      await git('commit', '-q', '--allow-empty', '-m', 'init')
+      await git('branch', 'feature/login')
+      await git('update-ref', 'refs/remotes/origin/topic', 'HEAD')
+      await git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/topic')
+      await expect(listBranches(root)).resolves.toEqual(['feature/login', 'main', 'origin/topic'])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })

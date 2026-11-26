@@ -7,7 +7,7 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachedStore, StateStore } from '../state/store.js'
-import { composeOperation, createEnvironment, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './commands.js'
+import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './commands.js'
 
 const execFileAsync = promisify(execFile)
 const mocks = vi.hoisted(() => ({
@@ -137,6 +137,14 @@ describe('creating attached worktrees', () => {
         projectName,
       }),
     ])
+    const dockerCalls = mocks.docker.mock.calls.length
+    expect(await listEnvironmentNames(plugin)).toEqual([
+      { name: 'feat/x', branch: 'feat/x' },
+    ])
+    expect(await listEnvironmentNames(host)).toEqual([
+      { name: 'demo/feat/x', branch: '' },
+    ])
+    expect(mocks.docker).toHaveBeenCalledTimes(dockerCalls)
     expect(await inspectEnvironment('feat/x', plugin)).toMatchObject({
       name: 'feat/x',
       path: pluginWorktree,

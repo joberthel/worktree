@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   composeOperation: vi.fn(),
   createEnvironment: vi.fn(),
   inspectEnvironment: vi.fn(),
+  listEnvironmentNames: vi.fn(),
   listEnvironments: vi.fn(),
   removeEnvironment: vi.fn(),
   resetEnvironment: vi.fn(),
@@ -247,6 +248,42 @@ describe('cLI dispatch', () => {
     await cli('ls', '-w')
     expect(process.exitCode).toBe(2)
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining('-w needs a directory'))
+  })
+
+  it.each([
+    ['zsh', 'compdef _wt wt'],
+    ['bash', 'complete -F _wt wt'],
+  ])('prints the %s completion script', async (shell, registration) => {
+    await cli('completion', shell)
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining(registration))
+  })
+
+  it('rejects an unknown completion shell', async () => {
+    await cli('completion', 'fish')
+    expect(process.exitCode).toBe(2)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Usage: wt completion'))
+  })
+
+  it('answers completion requests without running a command', async () => {
+    await cli('__complete', '--', 'res')
+    expect(stdout).toHaveBeenCalledWith(expect.stringMatching(/^values\n.*reset\tRefresh/s))
+    expect(mocks.listEnvironments).not.toHaveBeenCalled()
+  })
+
+  it('completes environment names from the state files', async () => {
+    mocks.listEnvironmentNames.mockResolvedValue([
+      { name: 'review', branch: 'topic' },
+    ])
+    await cli('__complete', '--', 'info', '')
+    expect(stdout).toHaveBeenCalledWith('values\nreview\ttopic\n')
+  })
+
+  it('prints nothing when completion fails', async () => {
+    mocks.listEnvironmentNames.mockRejectedValue(new Error('not a repository'))
+    await cli('__complete', '--', 'info', '')
+    expect(stdout).not.toHaveBeenCalled()
+    expect(stderr).not.toHaveBeenCalled()
+    expect(process.exitCode).toBe(0)
   })
 
   it('can print its own version', async () => {

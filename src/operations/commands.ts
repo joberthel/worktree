@@ -73,6 +73,24 @@ export async function listEnvironments(cwd: string) {
   ].sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/**
+ * Names and branches of all environments, read from the state files only.
+ * It never asks Docker, so shell completion stays fast.
+ */
+export async function listEnvironmentNames(cwd: string) {
+  const { gitCommonDir } = await repositoryInfo(cwd)
+  const [own, attached] = await Promise.all([
+    new StateStore(gitCommonDir).list(),
+    new AttachedStore(gitCommonDir).list(),
+  ])
+  return [
+    ...own,
+    ...attached,
+  ]
+    .map(({ name, branch }) => ({ name, branch }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
 export async function inspectEnvironment(name: string, cwd: string) {
   const target = await findAttached(name, cwd)
   if (target === undefined)

@@ -36,6 +36,19 @@ export async function git(args: string[], cwd: string): Promise<string> {
   })
 }
 
+/** Local branches and remote-tracking branches, without the `<remote>/HEAD` aliases. */
+export async function listBranches(cwd: string) {
+  const refs = await git([
+    'for-each-ref',
+    '--format=%(refname)',
+    'refs/heads',
+    'refs/remotes',
+  ], cwd)
+  return refs.split('\n')
+    .filter(ref => ref !== '' && !ref.endsWith('/HEAD'))
+    .map(ref => ref.replace(/^refs\/(?:heads|remotes)\//, ''))
+}
+
 export async function repositoryInfo(cwd: string) {
   const common = await git(['rev-parse', '--git-common-dir'], cwd).catch((error: unknown) => {
     if (error instanceof Error && /not a git repository/i.test(error.message))

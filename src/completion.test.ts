@@ -1,0 +1,150 @@
+import type { CompletionSources } from './completion.js'
+import { resolve } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { complete, formatCompletion } from './completion.js'
+
+function sources(): CompletionSources {
+  return {
+    environments: vi.fn(async () => [
+      { name: 'feature/login', branch: 'feature/login' },
+      { name: 'review', branch: '' },
+    ]),
+    branches: vi.fn(async () => ['main', 'origin/topic']),
+  }
+}
+
+async function valuesFor(...words: string[]) {
+  const completion = await complete(words, sources())
+  return completion.kind === 'values'
+    ? completion.values.map(({ value }) => value)
+    : completion.kind
+}
+
+describe('complete: commands', () => {
+  it('offers the commands with their summaries', async () => {
+    const completion = await complete([''], sources())
+    expect(completion).toMatchObject({ kind: 'values' })
+    const values = completion.kind === 'values'
+      ? completion.values
+      : []
+    expect(values.map(({ value }) => value)).toEqual([
+      'create',
+      'ls',
+      'info',
+      'start',
+      'stop',
+      'restart',
+      'docker',
+      'reset',
+      'rm',
+      'completion',
+    ])
+    expect(values[0]).toEqual({ value: 'create', description: 'Create an environment' })
+  })
+
+  it('offers global options for a dash before the command', async () => {
+    expect(await valuesFor('-')).toEqual(['--working-dir', '--help', '--version'])
+  })
+})
+
+describe('complete: environments', () => {
+  it('offers environment names with their branches', async () => {
+    const completion = await complete(['rm', ''], sources())
+    expect(completion).toEqual({
+      kind: 'values',
+      values: [
+        { value: 'feature/login', description: 'feature/login' },
+        { value: 'review', description: '(detached)' },
+      ],
+    })
+  })
+
+  it.each([
+    'info',
+    'start',
+    'stop',
+    'restart',
+    'reset',
+  ])('offers environment names for %s', async (command) => {
+    expect(await valuesFor(command, '')).toEqual(['feature/login', 'review'])
+  })
+
+  it('offers nothing for the new name of create or after the name', async () => {
+    expect(await valuesFor('create', '')).toEqual([])
+    expect(await valuesFor('info', 'review', '')).toEqual([])
+  })
+})
+
+describe('complete: options', () => {
+  it('offers branches after --branch and --from', async () => {
+    expect(await valuesFor('create', 'x', '--branch', '')).toEqual(['main', 'origin/topic'])
+    expect(await valuesFor('create', 'x', '--from', 'ma')).toEqual(['main', 'origin/topic'])
+  })
+
+  it('offers the formats after --format', async () => {
+    expect(await valuesFor('ls', '--format', '')).toEqual(['text', 'json'])
+  })
+
+  it('offers the options of a command', async () => {
+    expect(await valuesFor('create', '-')).toEqual([
+      '--branch',
+      '--from',
+      '--format',
+      '--working-dir',
+      '--help',
+    ])
+    expect(await valuesFor('rm', 'x', '--')).toEqual([
+      '--force',
+      '--format',
+      '--working-dir',
+      '--help',
+    ])
+    expect(await valuesFor('docker', '-')).toEqual(['--working-dir', '--help'])
+  })
+
+  it('does not count option values as the environment name', async () => {
+    expect(await valuesFor('info', '--format', 'json', '')).toEqual(['feature/login', 'review'])
+  })
+})
+
+describe('complete: docker, working directory and help', () => {
+  it('offers the separator for docker and nothing after it', async () => {
+    expect(await valuesFor('docker', '')).toEqual(['feature/login', 'review', '--'])
+    expect(await valuesFor('docker', 'review', '')).toEqual(['--'])
+    expect(await valuesFor('docker', 'review', '--', '')).toEqual([])
+  })
+
+  it('completes directories after the working directory option', async () => {
+    expect(await valuesFor('-w', '')).toBe('directories')
+    expect(await valuesFor('info', '--working-dir', 'sr')).toBe('directories')
+  })
+
+  it('reads environments from the working directory', async () => {
+    const given = sources()
+    await complete(['-w', 'src', 'info', ''], given)
+    expect(given.environments).toHaveBeenCalledWith(resolve('src'))
+  })
+
+  it('offers commands after help and the shells after completion', async () => {
+    expect(await valuesFor('help', 'r')).toContain('reset')
+    expect(await valuesFor('help', 'reset', '')).toEqual([])
+    expect(await valuesFor('completion', '')).toEqual(['zsh', 'bash'])
+  })
+
+  it('offers nothing for an unknown command', async () => {
+    expect(await valuesFor('nope', '')).toEqual([])
+  })
+})
+
+describe('formatCompletion', () => {
+  it('prints the kind and then one value and description per line', () => {
+    expect(formatCompletion({
+      kind: 'values',
+      values: [
+        { value: 'a', description: 'first' },
+        { value: 'b', description: '' },
+      ],
+    })).toBe('values\na\tfirst\nb\t\n')
+    expect(formatCompletion({ kind: 'directories' })).toBe('directories\n')
+  })
+})

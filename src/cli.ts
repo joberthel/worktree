@@ -1,12 +1,14 @@
 #!/usr/bin/env node
+import type { Command, Shell } from './cli-spec.js'
 import type { ConfirmationHandler } from './operations/confirmation.js'
 import type { ProgressReporter } from './operations/progress.js'
 import { readFileSync } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
-import { composeOperation, createEnvironment, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/commands.js'
+import { commands, extractWorkingDir, isCommand, parseOptions, shells, UsageError, workingDirectory } from './cli-spec.js'
+import { complete, completionScripts, formatCompletion } from './completion.js'
+import { listBranches } from './git/repository.js'
+import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/commands.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
@@ -14,19 +16,9 @@ import { environmentInfoJson, environmentListJson, formatJson } from './ui/json-
 import { showOperation } from './ui/show-operation.js'
 
 const description = 'Manage isolated Git worktrees with Docker Compose.'
-const help = {
-  create: ['<name> [--branch <branch> | --from <ref>]', 'Create an environment'],
-  ls: ['', 'List managed environments'],
-  info: ['[name]', 'Show environment details'],
-  start: ['[name]', 'Start services'],
-  stop: ['[name]', 'Stop services'],
-  restart: ['[name]', 'Restart services'],
-  docker: ['[name] -- <compose arguments...>', 'Run a Compose command'],
-  reset: ['[name] [--force]', 'Refresh files and volumes from the source'],
-  rm: ['<name> [--force]', 'Remove an environment and keep its branch'],
-} as const
 
-type Command = keyof typeof help
+/** Commands that run an operation and print its result. */
+type OperationCommand = Exclude<Command, 'docker' | 'completion'>
 type Format = 'text' | 'json'
 
 /** What a command prints: `text` for people and `json` for `--format json`. */
@@ -35,7 +27,6 @@ interface CommandResult {
   json: unknown
 }
 
-class UsageError extends Error {}
 class Interrupted extends Error {
   constructor(readonly signal: 'SIGINT' | 'SIGTERM') {
     super(`Interrupted by ${signal}.`)
@@ -44,14 +35,23 @@ class Interrupted extends Error {
 
 function usage(command?: Command) {
   if (command !== undefined) {
-    const [args, details] = help[command]
-    const options = command === 'docker'
-      ? ''
-      : '\n  --format <text|json>     Output format (default: text)'
-    return `Usage: ${`wt ${command} ${args}`.trimEnd()}\n\n${details}\n\nOptions:\n  -w, --working-dir <dir>  Run as if wt was started in <dir>${options}`
+    const { usage: args, summary, shared } = commands[command]
+    const options = [
+      ...(command === 'completion'
+        ? []
+        : ['  -w, --working-dir <dir>  Run as if wt was started in <dir>']),
+      ...(shared
+        ? ['  --format <text|json>     Output format (default: text)']
+        : []),
+    ]
+    const optionList = options.length
+      ? `\n\nOptions:\n${options.join('\n')}`
+      : ''
+    return `Usage: ${`wt ${command} ${args}`.trimEnd()}\n\n${summary}${optionList}`
   }
-  const commands = Object.entries(help).map(([name, [args, details]]) => `  ${name.padEnd(8)} ${args.padEnd(43)} ${details}`).join('\n')
-  return `${description}\n\nUsage: wt [-w <dir>] <command>\n\n${commands}\n\n  -w, --working-dir <dir>  Run as if wt was started in <dir>\n  --format <text|json>     Output format, for all commands except docker\n  -h, --help               Show help\n  -v, --version            Show the version`
+  const width = Math.max(...Object.keys(commands).map(name => name.length))
+  const list = Object.entries(commands).map(([name, spec]) => `  ${name.padEnd(width)} ${spec.usage.padEnd(43)} ${spec.summary}`).join('\n')
+  return `${description}\n\nUsage: wt [-w <dir>] <command>\n\n${list}\n\n  -w, --working-dir <dir>  Run as if wt was started in <dir>\n  --format <text|json>     Output format, for all commands except docker\n  -h, --help               Show help\n  -v, --version            Show the version`
 }
 
 function formatInfo(state: Awaited<ReturnType<typeof inspectEnvironment>>) {
@@ -76,80 +76,68 @@ function formatInfo(state: Awaited<ReturnType<typeof inspectEnvironment>>) {
   ].join('\n')
 }
 
-/**
- * Removes `-w`/`--working-dir` from the arguments. It may appear before or
- * after the command, but not after a `--` separator, which belongs to the
- * passed-through Compose arguments.
- */
-function extractWorkingDir(argv: string[]) {
-  const rest: string[] = []
-  let workingDir: string | undefined
-  for (let index = 0; index < argv.length; index++) {
-    const token = argv[index]
-    if (token === '--') {
-      rest.push(...argv.slice(index))
-      break
-    }
-    if (token === '-w' || token === '--working-dir') {
-      workingDir = argv[++index]
-      if (workingDir === undefined || workingDir === '')
-        throw new UsageError(`Option ${token} needs a directory.`)
-    }
-    else if (token.startsWith('--working-dir=')) {
-      workingDir = token.slice('--working-dir='.length)
-    }
-    else if (token.startsWith('-w') && !token.startsWith('--')) {
-      workingDir = token.slice(2)
-    }
-    else {
-      rest.push(token)
-    }
-  }
-  if (workingDir === '')
-    throw new UsageError('Option --working-dir needs a directory.')
-  return { rest, workingDir }
-}
-
-async function workingDirectory(workingDir: string | undefined) {
-  if (workingDir === undefined)
-    return process.cwd()
-  const path = resolve(workingDir)
-  const info = await stat(path).catch(() => undefined)
-  if (!info?.isDirectory())
-    throw new Error(`Working directory ${workingDir} does not exist or is not a directory.`)
-  return path
-}
-
-async function main(argv: string[], signal: AbortSignal, interrupt: () => void) {
-  const { rest, workingDir } = extractWorkingDir(argv[0] === '--'
-    ? argv.slice(1)
-    : argv)
-  const [command, ...args] = rest
-  if (!command || command === '-h' || command === '--help') {
+/** Handles help and version, which need neither a command nor a repository. Returns whether it printed something. */
+function printBuiltin(command: string | undefined, [topic]: string[]) {
+  if (command === undefined || command === '' || command === '-h' || command === '--help') {
     process.stdout.write(`${usage()}\n`)
-    return
+    return true
   }
   if (command === 'help') {
-    const [topic] = args
-    if (topic !== undefined && !Object.hasOwn(help, topic))
+    if (topic !== undefined && !isCommand(topic))
       throw new UsageError(`Unknown command ${topic}. Run wt --help to see available commands.`)
-    process.stdout.write(`${usage(topic as Command | undefined)}\n`)
-    return
+    process.stdout.write(`${usage(topic)}\n`)
+    return true
   }
   if (command === '-v' || command === '--version') {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
     process.stdout.write(`${pkg.version}\n`)
+    return true
+  }
+  return false
+}
+
+/** Answers the shell completion scripts. It prints nothing on failure, so a broken repository never garbles the prompt. */
+async function printCompletion(words: string[]) {
+  const completion = await complete(words, {
+    environments: listEnvironmentNames,
+    branches: listBranches,
+  }).catch(() => undefined)
+  if (completion !== undefined)
+    process.stdout.write(formatCompletion(completion))
+}
+
+function printCompletionScript([shell, extra]: string[]) {
+  if (extra !== undefined || !shells.includes(shell as Shell))
+    throw new UsageError(usage('completion'))
+  process.stdout.write(completionScripts[shell as Shell])
+}
+
+async function main(argv: string[], signal: AbortSignal, interrupt: () => void) {
+  if (argv[0] === '__complete') {
+    await printCompletion(argv[1] === '--'
+      ? argv.slice(2)
+      : argv.slice(1))
     return
   }
-  if (!Object.hasOwn(help, command))
+  const { rest, workingDir } = extractWorkingDir(argv[0] === '--'
+    ? argv.slice(1)
+    : argv)
+  const [command, ...args] = rest
+  if (printBuiltin(command, args))
+    return
+  if (!isCommand(command))
     throw new UsageError(`Unknown command ${command}. Run wt --help to see available commands.`)
-  const action = command as Command
+  const action = command
   const separator = args.indexOf('--')
   const ownArgs = separator === -1
     ? args
     : args.slice(0, separator)
   if (ownArgs.includes('--help') || ownArgs.includes('-h')) {
     process.stdout.write(`${usage(action)}\n`)
+    return
+  }
+  if (action === 'completion') {
+    printCompletionScript(args)
     return
   }
   const cwd = await workingDirectory(workingDir)
@@ -191,39 +179,27 @@ async function dispatchDocker(args: string[], cwd: string) {
 }
 
 /** Parses and validates arguments before anything runs, so a usage error never leaves a half-done operation. */
-function parseCommandArgs(action: Exclude<Command, 'docker'>, args: string[]) {
+function parseCommandArgs(action: OperationCommand, args: string[]) {
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
-    options: {
-      format: { type: 'string' },
-      ...(action === 'create'
-        ? {
-            branch: { type: 'string' },
-            from: { type: 'string' },
-          }
-        : action === 'reset' || action === 'rm'
-          ? {
-              force: { type: 'boolean' },
-            }
-          : {}),
-    },
+    options: parseOptions(action),
   })
   const [name, extra] = positionals
   if (extra !== undefined || (action === 'ls' && name !== undefined) || ((action === 'create' || action === 'rm') && !name))
     throw new UsageError(usage(action))
   const format = values.format ?? 'text'
   if (!isFormat(format))
-    throw new UsageError(`Unknown format ${format}. Use --format text or --format json.`)
+    throw new UsageError(`Unknown format ${String(format)}. Use --format text or --format json.`)
   return { format, positionals, values }
 }
 
-function isFormat(value: string): value is Format {
+function isFormat(value: unknown): value is Format {
   return value === 'text' || value === 'json'
 }
 
 async function runCommand(
-  action: Exclude<Command, 'docker'>,
+  action: OperationCommand,
   [name]: string[],
   values: Record<string, unknown>,
   cwd: string,
