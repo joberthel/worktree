@@ -57,6 +57,7 @@ export async function listEnvironments(cwd: string) {
     return {
       name: state.name,
       branch: state.branch,
+      path: state.path,
       status: state.status !== 'ready'
         ? state.status
         : host?.status,

@@ -8,6 +8,7 @@ import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmen
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
+import { environmentInfoJson, environmentListJson, formatJson } from './ui/json-output.js'
 import { showOperation } from './ui/show-operation.js'
 
 const description = 'Manage isolated Git worktrees with Docker Compose.'
@@ -24,6 +25,13 @@ const help = {
 } as const
 
 type Command = keyof typeof help
+type Format = 'text' | 'json'
+
+/** What a command prints: `text` for people and `json` for `--format json`. */
+interface CommandResult {
+  text: string
+  json: unknown
+}
 
 class UsageError extends Error {}
 class Interrupted extends Error {
@@ -35,10 +43,13 @@ class Interrupted extends Error {
 function usage(command?: Command) {
   if (command !== undefined) {
     const [args, details] = help[command]
-    return `Usage: ${`wt ${command} ${args}`.trimEnd()}\n\n${details}`
+    const options = command === 'docker'
+      ? ''
+      : '\n\nOptions:\n  --format <text|json>  Output format (default: text)'
+    return `Usage: ${`wt ${command} ${args}`.trimEnd()}\n\n${details}${options}`
   }
   const commands = Object.entries(help).map(([name, [args, details]]) => `  ${name.padEnd(8)} ${args.padEnd(43)} ${details}`).join('\n')
-  return `${description}\n\nUsage: wt <command>\n\n${commands}\n\n  -h, --help     Show help\n  -v, --version  Show the version`
+  return `${description}\n\nUsage: wt <command>\n\n${commands}\n\n  --format <text|json>  Output format, for all commands except docker\n  -h, --help            Show help\n  -v, --version         Show the version`
 }
 
 function formatInfo(state: Awaited<ReturnType<typeof inspectEnvironment>>) {
@@ -99,13 +110,20 @@ async function main(argv: string[], signal: AbortSignal, interrupt: () => void) 
     await dispatchDocker(args, cwd)
     return
   }
-  const result = await showOperation(`Running wt ${action}`, async (report, confirm) => withOperationSignal(signal, async () => runCommand(action, args, cwd, {
+  const { format, positionals, values } = parseCommandArgs(action, args)
+  const result = await showOperation(`Running wt ${action}`, async (report, confirm) => withOperationSignal(signal, async () => runCommand(action, positionals, values, cwd, {
     report,
     confirm,
     signal,
   })), interrupt)
   signal.throwIfAborted()
-  process.stdout.write(`${result}\n`)
+  process.stdout.write(`${renderResult(result, format)}\n`)
+}
+
+function renderResult(result: CommandResult, format: Format) {
+  return format === 'json'
+    ? formatJson(result.json)
+    : result.text
 }
 
 async function dispatchDocker(args: string[], cwd: string) {
@@ -125,43 +143,76 @@ async function dispatchDocker(args: string[], cwd: string) {
   }
 }
 
-async function runCommand(
-  action: Exclude<Command, 'docker'>,
-  args: string[],
-  cwd: string,
-  { report, confirm, signal }: { report: ProgressReporter, confirm?: ConfirmationHandler, signal: AbortSignal },
-) {
-  const { positionals: [name, extra], values } = parseArgs({
+/** Parses and validates arguments before anything runs, so a usage error never leaves a half-done operation. */
+function parseCommandArgs(action: Exclude<Command, 'docker'>, args: string[]) {
+  const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,
-    options: action === 'create'
-      ? {
-          branch: { type: 'string' },
-          from: { type: 'string' },
-        }
-      : action === 'reset' || action === 'rm'
+    options: {
+      format: { type: 'string' },
+      ...(action === 'create'
         ? {
-            force: { type: 'boolean' },
+            branch: { type: 'string' },
+            from: { type: 'string' },
           }
-        : {},
+        : action === 'reset' || action === 'rm'
+          ? {
+              force: { type: 'boolean' },
+            }
+          : {}),
+    },
   })
+  const [name, extra] = positionals
   if (extra !== undefined || (action === 'ls' && name !== undefined) || ((action === 'create' || action === 'rm') && !name))
     throw new UsageError(usage(action))
+  const format = values.format ?? 'text'
+  if (!isFormat(format))
+    throw new UsageError(`Unknown format ${format}. Use --format text or --format json.`)
+  return { format, positionals, values }
+}
 
+function isFormat(value: string): value is Format {
+  return value === 'text' || value === 'json'
+}
+
+async function runCommand(
+  action: Exclude<Command, 'docker'>,
+  [name]: string[],
+  values: Record<string, unknown>,
+  cwd: string,
+  { report, confirm, signal }: { report: ProgressReporter, confirm?: ConfirmationHandler, signal: AbortSignal },
+): Promise<CommandResult> {
   if (action === 'create') {
     const options = { branch: values.branch as string | undefined, from: values.from as string | undefined }
     const result = await createEnvironment(name, options, cwd, report)
-    return formatStatus(`Created ${name} at ${result.path} (${result.projectName})`, 'success')
+    return {
+      text: formatStatus(`Created ${name} at ${result.path} (${result.projectName})`, 'success'),
+      json: {
+        name,
+        action,
+        completed: true,
+        path: result.path,
+        projectName: result.projectName,
+      },
+    }
   }
   if (action === 'ls') {
     const states = await listEnvironments(cwd)
-    return states.length
-      ? formatEnvironmentTable(states)
-      : 'No managed worktrees. Create one with wt create <name>.'
+    return {
+      text: states.length
+        ? formatEnvironmentTable(states)
+        : 'No managed worktrees. Create one with wt create <name>.',
+      json: environmentListJson(states),
+    }
   }
   const target = await resolveEnvironmentName(name, cwd)
-  if (action === 'info')
-    return formatInfo(await inspectEnvironment(target, cwd))
+  if (action === 'info') {
+    const state = await inspectEnvironment(target, cwd)
+    return {
+      text: formatInfo(state),
+      json: environmentInfoJson(state),
+    }
+  }
   if (action === 'rm' || action === 'reset') {
     const confirmUntilInterrupted: ConfirmationHandler | undefined = confirm
       ? async request => abortable(confirm(request), signal)
@@ -170,17 +221,27 @@ async function runCommand(
       ? removeEnvironment
       : resetEnvironment
     const completed = await change(target, cwd, values.force === true, confirmUntilInterrupted, report)
+    const json = { name: target, action, completed }
     if (!completed) {
-      return action === 'rm'
-        ? 'Removal cancelled'
-        : 'Reset cancelled'
+      return {
+        text: action === 'rm'
+          ? 'Removal cancelled'
+          : 'Reset cancelled',
+        json,
+      }
     }
-    return formatStatus(`${action === 'rm'
-      ? 'Removed'
-      : 'Reset'} ${target}`, 'success')
+    return {
+      text: formatStatus(`${action === 'rm'
+        ? 'Removed'
+        : 'Reset'} ${target}`, 'success'),
+      json,
+    }
   }
   await composeOperation(target, action, [], cwd, report)
-  return formatStatus(`${{ start: 'Started', stop: 'Stopped', restart: 'Restarted' }[action]} ${target}`, 'success')
+  return {
+    text: formatStatus(`${{ start: 'Started', stop: 'Stopped', restart: 'Restarted' }[action]} ${target}`, 'success'),
+    json: { name: target, action, completed: true },
+  }
 }
 
 async function abortable<T>(work: Promise<T>, signal: AbortSignal) {

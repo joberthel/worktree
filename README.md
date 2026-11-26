@@ -73,6 +73,32 @@ Run commands from any worktree in the same repository:
 
 Commands with an optional `[name]` default to the managed worktree that contains the current directory.
 
+### JSON output
+
+Every command except `wt docker` accepts `--format json` (or `--format=json`) to print its result as JSON on stdout. Use it from scripts and coding agents instead of parsing the tables. Progress still goes to stderr, and errors are printed to stderr as text with a non-zero exit status.
+
+```sh
+wt ls --format json
+wt info feature/login --format json | jq -r .path
+```
+
+`wt ls` prints an array of environments. `wt info` prints one environment, with each container split into `name` and `status`. Values that are absent, such as the branch of a detached checkout, are `null`.
+
+```json
+[
+  {
+    "name": "feature/login",
+    "branch": "feature/login",
+    "path": "/code/worktrees/feature--login",
+    "status": "ready",
+    "dockerStatus": "running",
+    "projectName": "wt-1a2b3c-feature--login"
+  }
+]
+```
+
+`create`, `start`, `stop`, `restart`, `reset`, and `rm` print `{ "name", "action", "completed" }`. `create` also includes `path` and `projectName`. A declined `reset` or `rm` prints `"completed": false` and exits with status 0. Without a terminal, `reset` and `rm` need `--force`.
+
 For example, inspect or run a command against a worktree's Compose project:
 
 ```sh

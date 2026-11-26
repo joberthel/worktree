@@ -40,6 +40,18 @@ describe('wt CLI', () => {
     expect(remove.stdout).toContain('--force')
   })
 
+  it('documents the format option and rejects unknown formats', async () => {
+    const { stdout } = await execFileAsync(process.execPath, [executable, '--help'])
+    expect(stdout).toContain('--format <text|json>')
+    await expect(execFileAsync(process.execPath, [executable, 'ls', '--format=yaml']))
+      .rejects
+      .toMatchObject({
+        code: 2,
+        stdout: '',
+        stderr: expect.stringContaining('Unknown format yaml'),
+      })
+  })
+
   it('does not expose UI helpers as invokable commands', async () => {
     for (const helper of ['finish-operation', 'report-error', 'use-confirmation']) {
       await expect(execFileAsync(process.execPath, [executable, helper]))

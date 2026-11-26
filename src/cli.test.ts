@@ -148,6 +148,72 @@ describe('cLI dispatch', () => {
     expect(stdout).toHaveBeenCalledWith(expect.stringContaining('Usage: wt reset'))
   })
 
+  it('prints the create result as JSON', async () => {
+    mocks.createEnvironment.mockResolvedValue({ path: '/feature', projectName: 'test' })
+    await cli('create', 'feature', '--format=json')
+    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({
+      name: 'feature',
+      action: 'create',
+      completed: true,
+      path: '/feature',
+      projectName: 'test',
+    })
+  })
+
+  it('lists environments as JSON with null for missing values', async () => {
+    mocks.listEnvironments.mockResolvedValue([
+      {
+        name: 'a',
+        branch: '',
+        path: '/a',
+        status: 'ready',
+        dockerStatus: 'running',
+        projectName: 'wt-a',
+        overridePath: '/internal',
+      },
+    ])
+    await cli('ls', '--format', 'json')
+    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual([
+      {
+        name: 'a',
+        branch: null,
+        path: '/a',
+        status: 'ready',
+        dockerStatus: 'running',
+        projectName: 'wt-a',
+      },
+    ])
+  })
+
+  it('prints an empty list as a JSON array', async () => {
+    mocks.listEnvironments.mockResolvedValue([])
+    await cli('ls', '--format=json')
+    expect(stdout).toHaveBeenCalledWith('[]\n')
+  })
+
+  it('reports a cancelled removal as incomplete in JSON', async () => {
+    mocks.removeEnvironment.mockResolvedValue(false)
+    await cli('rm', 'topic', '--format=json')
+    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({ name: 'topic', action: 'rm', completed: false })
+  })
+
+  it('prints a Compose action result as JSON', async () => {
+    await cli('stop', '--format=json')
+    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({ name: 'detected', action: 'stop', completed: true })
+  })
+
+  it('rejects an unknown format before running the command', async () => {
+    await cli('create', 'feature', '--format=yaml')
+    expect(process.exitCode).toBe(2)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Unknown format yaml'))
+    expect(mocks.createEnvironment).not.toHaveBeenCalled()
+  })
+
+  it('documents the format option in command help', async () => {
+    await cli('info', '--help')
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('--format <text|json>'))
+  })
+
   it('can print its own version', async () => {
     await cli('--version')
     expect(stdout).toHaveBeenCalledWith(expect.stringMatching(/^\d+\.\d+\.\d+\n$/))
