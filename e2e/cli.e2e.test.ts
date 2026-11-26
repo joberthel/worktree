@@ -93,3 +93,30 @@ describe('wt CLI', () => {
       })
   })
 })
+
+describe('wt --working-dir', () => {
+  it('runs in a repository given by --working-dir instead of the current directory', async () => {
+    const cwd = await mkdtemp(resolve(tmpdir(), 'wt-cli-workdir-'))
+    try {
+      await execFileAsync('git', [
+        'init',
+        '-q',
+        resolve(cwd, 'apps/shop'),
+      ])
+      await expect(execFileAsync(process.execPath, [executable, 'ls', '--format=json'], { cwd }))
+        .rejects
+        .toMatchObject({ code: 1 })
+      const { stdout } = await execFileAsync(process.execPath, [
+        executable,
+        '-w',
+        'apps/shop',
+        'ls',
+        '--format=json',
+      ], { cwd })
+      expect(JSON.parse(stdout)).toEqual([])
+    }
+    finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
+  })
+})

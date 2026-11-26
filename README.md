@@ -73,6 +73,14 @@ Run commands from any worktree in the same repository:
 
 Commands with an optional `[name]` default to the managed worktree that contains the current directory.
 
+Pass `-w <dir>` (or `--working-dir <dir>`) to run a command as if `wt` was started in that directory, for example for a repository in a subdirectory. It can go before or after the command, but not after `--`:
+
+```sh
+wt -w apps/shop create feature/login
+wt ls --working-dir apps/shop
+wt docker -w apps/shop feature/login -- logs -f app
+```
+
 ### JSON output
 
 Every command except `wt docker` accepts `--format json` (or `--format=json`) to print its result as JSON on stdout. Use it from scripts and coding agents instead of parsing the tables. Progress still goes to stderr, and errors are printed to stderr as text with a non-zero exit status.

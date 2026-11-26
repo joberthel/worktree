@@ -1,4 +1,5 @@
 import type { MockInstance } from 'vitest'
+import { resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -212,6 +213,40 @@ describe('cLI dispatch', () => {
   it('documents the format option in command help', async () => {
     await cli('info', '--help')
     expect(stdout).toHaveBeenCalledWith(expect.stringContaining('--format <text|json>'))
+  })
+
+  it.each([
+    ['-w', 'src', 'ls'],
+    ['ls', '--working-dir', 'src'],
+    ['ls', '--working-dir=src'],
+    ['-wsrc', 'ls'],
+  ])('runs in the working directory given by %s', async (...args) => {
+    mocks.listEnvironments.mockResolvedValue([])
+    await cli(...args)
+    expect(mocks.listEnvironments).toHaveBeenCalledWith(resolve('src'))
+  })
+
+  it('passes the working directory to docker but leaves Compose arguments alone', async () => {
+    await cli('docker', '-w', 'src', 'feature', '--', 'exec', '-w', '/app', 'app', 'sh')
+    expect(mocks.composeOperation).toHaveBeenCalledWith('feature', 'docker', ['exec', '-w', '/app', 'app', 'sh'], resolve('src'))
+  })
+
+  it('resolves the current worktree from the working directory', async () => {
+    await cli('-w', 'src', 'start')
+    expect(mocks.resolveEnvironmentName).toHaveBeenCalledWith(undefined, resolve('src'))
+  })
+
+  it('rejects a missing working directory before running the command', async () => {
+    await cli('-w', 'does-not-exist', 'create', 'feature')
+    expect(process.exitCode).toBe(1)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Working directory does-not-exist does not exist'))
+    expect(mocks.createEnvironment).not.toHaveBeenCalled()
+  })
+
+  it('requires a value for the working directory', async () => {
+    await cli('ls', '-w')
+    expect(process.exitCode).toBe(2)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('-w needs a directory'))
   })
 
   it('can print its own version', async () => {
