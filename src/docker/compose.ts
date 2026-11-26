@@ -1,18 +1,22 @@
-import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { access, realpath, writeFile } from 'node:fs/promises'
+import type { ProcessOutputHandler } from '../operations/process.js'
+import { createHash, randomUUID } from 'node:crypto'
+import { access, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
+import process from 'node:process'
 import { repositoryInfo } from '../git/repository.js'
+import { run } from '../operations/process.js'
+import { writeAtomicFile } from '../state/atomic-file.js'
 import { StateStore } from '../state/store.js'
 
-const execFileAsync = promisify(execFile)
-export async function docker(args: string[], cwd: string): Promise<string> {
-  const { stdout } = await execFileAsync('docker', args, { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
-  return stdout.trim()
+export async function docker(args: string[], cwd: string, project?: string): Promise<string> {
+  return run('docker', args, cwd, {
+    env: project !== undefined
+      ? { ...process.env, COMPOSE_PROJECT_NAME: project }
+      : process.env,
+  })
 }
 
-export interface ComposeSource { project: string, workingDir: string, files: string[], sourceVolumes?: Record<string, string> }
+export interface ComposeSource { project: string, workingDir: string, files: string[], sourceVolumes?: Record<string, string>, sourceOverride?: string }
 
 export async function composeFilesForWorktree(files: string[], sourceWorktree: string, targetWorktree: string) {
   const sourceRoot = await realpath(sourceWorktree).catch(() => resolve(sourceWorktree))
@@ -40,125 +44,144 @@ export async function discoverComposeSource(worktree: string): Promise<ComposeSo
   const managedStates = repository
     ? await new StateStore(repository.gitCommonDir).list()
     : []
-  const output = await docker([
+  const label = (key: string) => `{{json (.Label "com.docker.compose.project${key}")}}`
+  const rows = await docker([
     'ps',
-    '-aq',
+    '-a',
     '--filter',
     'label=com.docker.compose.project.working_dir',
+    '--format',
+    [
+      label(''),
+      label('.working_dir'),
+      label('.config_files'),
+    ].join('\t'),
   ], worktree)
-  const ids = output.split(/\s+/).filter(Boolean)
   const projects = new Map<string, ComposeSource>()
-  for (const id of ids) {
-    const labels = await docker([
-      'inspect',
-      '--format',
-      '{{json .Config.Labels}}',
-      id,
-    ], worktree)
-    const data = JSON.parse(labels) as Record<string, string>
-    const labelWorkingDir = resolve(data['com.docker.compose.project.working_dir'] ?? '')
-    const workingDir = await realpath(labelWorkingDir).catch(() => labelWorkingDir)
-    if (workingDir !== expectedWorkingDir)
+  const paths = new Map<string, string>()
+  for (const row of rows.split('\n').filter(Boolean)) {
+    const [project, labeledDirectory, labeledFiles] = row.split('\t').map(field => JSON.parse(field) as string)
+    if (!project || !labeledDirectory)
       continue
-    const project = data['com.docker.compose.project']
-    if (!project)
+    const canonicalDirectory = paths.get(labeledDirectory) ?? await realpath(labeledDirectory).catch(() => resolve(labeledDirectory))
+    paths.set(labeledDirectory, canonicalDirectory)
+    if (canonicalDirectory !== expectedWorkingDir)
       continue
-    const managed = managedStates.find(state => state.projectName === project && resolve(state.path) === workingDir)
-    const labeledFiles = (data['com.docker.compose.project.config_files'] ?? '').split(',').filter(Boolean)
-    const ownOverride = repository
-      ? overridePath(repository.gitCommonDir, basename(worktree))
-      : undefined
+    const managed = managedStates.find(state => state.projectName === project)
+    if (repository !== undefined && managed === undefined && labeledFiles.split(',').some(path => resolve(path).startsWith(`${join(repository.gitCommonDir, 'wt')}${sep}`)))
+      throw new Error(`Compose project ${project} uses a wt volume override but its state is unavailable. Restore the source state before cloning.`)
     const files = managed
       ? await composeFilesForWorktree(managed.composeFiles, managed.sourceWorktreePath, managed.path)
-      : labeledFiles.filter(file => resolve(file) !== ownOverride)
+      : labeledFiles.split(',').filter(Boolean)
+    const previous = projects.get(project)
+    if (previous && JSON.stringify(previous.files) !== JSON.stringify(files))
+      throw new Error(`Compose containers for ${project} disagree about their config files. Recreate the source services with the intended file list.`)
     projects.set(project, {
       project,
-      workingDir,
+      workingDir: expectedWorkingDir,
       files,
-      ...(managed?.volumes === undefined
-        ? {}
-        : { sourceVolumes: managed.volumes }),
+      sourceVolumes: managed?.volumes,
+      sourceOverride: managed?.overridePath,
     })
   }
   if (projects.size !== 1)
-    throw new Error(projects.size ? 'Multiple Compose projects match this worktree; stop or disambiguate them.' : 'No Compose project found for this worktree.')
-  return [
-    ...projects.values(),
-  ][0]
+    throw new Error(projects.size ? 'Multiple Compose projects match this worktree; stop or disambiguate them.' : 'No Compose project found for this worktree. Start it with the Git checkout root as the Compose project directory.')
+  const [source] = projects.values()
+  if (source.files.length === 0)
+    throw new Error(`No Compose config files found for project ${source.project}.`)
+  return source
 }
 
-export interface NamedVolume { source: string, target: string }
 export function isExternalComposeVolume(volume: unknown): boolean {
   if (typeof volume !== 'object' || volume === null)
     return false
   return (volume as { external?: unknown }).external === true || typeof (volume as { external?: unknown }).external === 'object'
 }
 
-interface CloneNamedVolumesOptions { onVolume?: (mapping: Record<string, string>) => Promise<void>, sourceVolumes?: Record<string, string> }
-export async function cloneNamedVolumes(project: string, repoId: string, name: string, cwd: string, files: string[], options: CloneNamedVolumesOptions = {}): Promise<Record<string, string>> {
-  const config = JSON.parse(await docker([
-    'compose',
-    '--project-directory',
-    cwd,
-    ...files.flatMap(file => ['-f', file]),
+export async function resolveSourceVolumes(
+  project: string,
+  cwd: string,
+  files: string[],
+  managedVolumes: Record<string, string> = {},
+  required: Record<string, string> = {},
+): Promise<Record<string, string>> {
+  const config = JSON.parse(await docker(composeArgs(files, undefined, project, cwd, [
     'config',
     '--format',
     'json',
-  ], cwd)) as { volumes?: Record<string, unknown> }
-  const externalNames = new Set(Object.entries(config.volumes ?? {}).filter(([, volume]) => isExternalComposeVolume(volume)).map(([key]) => key))
-  const output = await docker([
-    'ps',
-    '-aq',
+  ]), cwd, project)) as { volumes?: Record<string, { name?: string, external?: boolean }> }
+  const listed = await docker([
+    'volume',
+    'ls',
     '--filter',
     `label=com.docker.compose.project=${project}`,
+    '--format',
+    '{{.Name}}',
   ], cwd)
-  const ids = output.split(/\s+/).filter(Boolean)
-  const sources = new Set<string>()
-  for (const [logicalName, volume] of Object.entries(options.sourceVolumes ?? {})) {
-    if (!externalNames.has(logicalName))
-      sources.add(`${logicalName}\0${volume}`)
+  const available = new Set(listed.split('\n'))
+  const volumes = new Map<string, string>()
+  const missing = new Set(Object.keys(required))
+  for (const [logical, definition] of Object.entries(config.volumes ?? {})) {
+    if (isExternalComposeVolume(definition))
+      continue
+    const managed = Object.hasOwn(managedVolumes, logical)
+      ? managedVolumes[logical]
+      : undefined
+    const candidate = managed ?? definition.name
+    if (candidate !== undefined && (managed !== undefined || available.has(candidate))) {
+      try {
+        await docker(['volume', 'inspect', candidate], cwd)
+        volumes.set(logical, candidate)
+        missing.delete(logical)
+        continue
+      }
+      catch (error) {
+        if (!/no such volume/i.test((error as Error).message))
+          throw error
+      }
+    }
+    missing.add(logical)
   }
-  for (const id of ids) {
-    const raw = await docker([
+  if (missing.size > 0)
+    throw new Error(`Source project ${project} is missing volume data for: ${[...missing].join(', ')}. Restore the source volumes before retrying.`)
+  return Object.fromEntries(volumes)
+}
+
+const defaultCopyImage = 'debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0'
+
+export async function prepareVolumeCopy(cwd: string) {
+  const image = process.env.WT_VOLUME_COPY_IMAGE ?? defaultCopyImage
+  try {
+    await docker(['image', 'inspect', image], cwd)
+  }
+  catch (error) {
+    if (!/no such image/i.test((error as Error).message))
+      throw error
+    await docker(['pull', image], cwd)
+  }
+  return image
+}
+
+export async function cloneNamedVolumes(
+  sources: Record<string, string>,
+  owner: { repositoryId: string, name: string },
+  cwd: string,
+  image: string,
+  onVolume: (volume: string, mapping: Record<string, string>) => Promise<void>,
+): Promise<Record<string, string>> {
+  const { repositoryId: repoId, name } = owner
+  const mapping = new Map<string, string>()
+  for (const [logicalName, source] of Object.entries(sources)) {
+    const target = `wt-${repoId}-${worktreeResourceName(name)}-${randomUUID()}`
+    mapping.set(logicalName, target)
+    await onVolume(target, Object.fromEntries(mapping))
+    const sourceBefore = await docker([
+      'volume',
       'inspect',
       '--format',
-      '{{json .Mounts}}',
-      id,
-    ], cwd)
-    const mounts = JSON.parse(raw) as Array<{ Type: string, Name?: string, Driver?: string }>
-    for (const mount of mounts) {
-      if (mount.Type !== 'volume' || mount.Name === undefined || mount.Name.length === 0)
-        continue
-      const volume = await docker([
-        'volume',
-        'inspect',
-        '--format',
-        '{{json .Labels}}',
-        mount.Name,
-      ], cwd)
-      const labels = JSON.parse(volume || 'null') as Record<string, string> | null
-      const logicalName = labels?.['com.docker.compose.volume']
-      if (labels?.['com.docker.compose.project'] === project && logicalName !== undefined && logicalName.length > 0 && !externalNames.has(logicalName))
-        sources.add(`${logicalName}\0${mount.Name}`)
-    }
-  }
-  const mapping: Record<string, string> = {}
-  const sourcesToClone = [...sources].map((entry) => {
-    const [logicalName, source] = entry.split('\0') as [string, string]
-    return {
-      logicalName,
+      '{{json .}}',
       source,
-      target: `wt-${repoId}-${worktreeResourceName(name)}-${worktreeResourceName(logicalName)}`,
-    }
-  })
-  const targetNames = new Map<string, string>()
-  for (const { logicalName, target } of sourcesToClone) {
-    const previousName = targetNames.get(target)
-    if (previousName !== undefined)
-      throw new Error(`Docker volume names ${previousName} and ${logicalName} resolve to the same worktree volume name ${target}.`)
-    targetNames.set(target, logicalName)
-  }
-  for (const { logicalName, source, target } of sourcesToClone) {
+    ], cwd)
     await docker([
       'volume',
       'create',
@@ -178,9 +201,6 @@ export async function cloneNamedVolumes(project: string, repoId: string, name: s
     const targetLabels = JSON.parse(targetLabelsRaw || 'null') as Record<string, string> | null
     if (targetLabels?.['com.wt.repository'] !== repoId || targetLabels['com.wt.worktree'] !== name)
       throw new Error(`Refusing to clone data into volume ${target}: ownership labels do not match this repository and worktree.`)
-    mapping[logicalName] = target
-    if (options.onVolume)
-      await options.onVolume({ ...mapping })
     await docker([
       'run',
       '--rm',
@@ -188,38 +208,65 @@ export async function cloneNamedVolumes(project: string, repoId: string, name: s
       `${source}:/src:ro`,
       '-v',
       `${target}:/dst`,
-      'alpine:3.20',
-      'sh',
+      image,
+      'bash',
       '-c',
-      'cd /src && tar cf - . | (cd /dst && tar xpf -)',
+      'set -o pipefail; tar --sparse --xattrs --acls -C /src -cf - . | tar --xattrs --xattrs-include="*" --acls --numeric-owner -C /dst -xpf -',
     ], cwd)
+    const sourceAfter = await docker([
+      'volume',
+      'inspect',
+      '--format',
+      '{{json .}}',
+      source,
+    ], cwd)
+    if (sourceBefore !== sourceAfter)
+      throw new Error(`Source volume ${source} changed during the copy. Retry once it is stable.`)
   }
-  return mapping
+  return Object.fromEntries(mapping)
 }
 
-export function composeArgs(files: string[], override: string, project: string, worktree: string, args: string[]) {
+export function composeArgs(files: string[], override: string | undefined, project: string, worktree: string, args: string[]) {
   return [
     'compose',
     '--project-directory',
     worktree,
     ...files.flatMap(file => ['-f', file]),
-    '-f',
-    override,
+    ...(override !== undefined
+      ? ['-f', override]
+      : []),
     '-p',
     project,
     ...args,
   ]
 }
 
-export async function writeVolumeOverride(path: string, volumes: Record<string, string>) {
-  const entries = Object.entries(volumes).map(([key, name]) => `  ${key}:\n    external: true\n    name: ${JSON.stringify(name)}`).join('\n')
-  await writeFile(path, entries
-    ? `volumes:\n${entries}\n`
-    : 'volumes: {}\n', { mode: 0o600 })
+export async function runCompose(
+  state: { projectName: string, path: string, overridePath: string },
+  files: string[],
+  args: string[],
+  options: { cwd?: string, inherit?: boolean, onOutput?: ProcessOutputHandler } = {},
+) {
+  const { cwd = state.path, ...output } = options
+  return run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, args), cwd, {
+    ...output,
+    env: { ...process.env, COMPOSE_PROJECT_NAME: state.projectName },
+  })
 }
 
-export function repositoryIdentifier(repositoryRoot: string) {
-  return `${basename(repositoryRoot).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24)}-${createHash('sha256').update(repositoryRoot).digest('hex').slice(0, 8)}`
+export async function writeVolumeOverride(path: string, volumes: Record<string, string>) {
+  const entries = Object.entries(volumes).map(([key, name]) => `  ${JSON.stringify(key)}: !override\n    external: true\n    name: ${JSON.stringify(name)}`).join('\n')
+  await writeAtomicFile(path, entries
+    ? `volumes:\n${entries}\n`
+    : 'volumes: {}\n')
+}
+
+export function repositoryIdentifier(gitCommonDir: string, repositoryRoot = gitCommonDir) {
+  const identity = gitCommonDir === join(repositoryRoot, '.git')
+    ? repositoryRoot
+    : gitCommonDir
+  const slug = basename(identity).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24)
+  return `${slug}-${createHash('sha256').update(identity).digest('hex').slice(0, 8)}`
 }
 
 export function worktreeResourceName(name: string) {

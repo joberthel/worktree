@@ -1,3 +1,5 @@
+import { checkInterrupted } from './process.js'
+
 export type ProgressEvent = {
   label: string
   status: 'started' | 'completed' | 'failed'
@@ -11,9 +13,11 @@ export type ProgressEvent = {
 export type ProgressReporter = (event: ProgressEvent) => void
 
 export async function runStep<T>(progress: ProgressReporter | undefined, label: string, operation: () => Promise<T>): Promise<T> {
+  checkInterrupted()
   progress?.({ label, status: 'started' })
   try {
     const result = await operation()
+    checkInterrupted()
     progress?.({ label, status: 'completed' })
     return result
   }

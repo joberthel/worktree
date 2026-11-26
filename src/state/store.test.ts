@@ -1,152 +1,94 @@
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import type { EnvironmentState } from './store.js'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StateStore } from './store.js'
 
-const directories: string[] = []
-async function createStore() {
-  const directory = await mkdtemp(join(tmpdir(), 'wt-state-'))
-  directories.push(directory)
-  return {
-    directory,
-    store: new StateStore(directory),
-  }
+const example: EnvironmentState = {
+  schemaVersion: 1,
+  repositoryId: 'test',
+  name: 'feature/login',
+  path: '/worktrees/feature--login',
+  branch: 'feature/login',
+  sourceProject: 'test',
+  sourceWorktreePath: '/main',
+  composeFiles: ['/main/compose.yml'],
+  overridePath: '/main/.git/wt/feature%2Flogin.compose.yml',
+  projectName: 'wt-test-feature--login',
+  volumes: { db: 'clone' },
+  status: 'ready',
 }
 
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(async directory => rm(directory, { recursive: true, force: true })))
-})
+describe('worktree state', () => {
+  let root: string
+  let store: StateStore
 
-describe('stateStore', () => {
-  it('persists and lists environment metadata', async () => {
-    const { store } = await createStore()
-    const state = {
-      schemaVersion: 1 as const,
-      repositoryId: 'repo-12345678',
-      name: 'feature',
-      path: '/tmp/feature',
-      branch: 'feature',
-      sourceWorktreePath: '/tmp/source',
-      sourceProject: 'source',
-      composeFiles: ['compose.yml'],
-      overridePath: '/tmp/wt/feature.yml',
-      projectName: 'wt-feature',
-      volumes: { data: 'wt-data' },
-      status: 'ready' as const,
-    }
-    await store.save(state)
-    await expect(store.get('feature')).resolves.toEqual(state)
-    await expect(store.list()).resolves.toEqual([state])
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'wt-state-'))
+    store = new StateStore(root)
   })
 
-  it('stores slash-separated names in encoded flat filenames', async () => {
-    const { directory, store } = await createStore()
-    const state = {
-      schemaVersion: 1 as const,
-      repositoryId: 'repo-12345678',
-      name: 'feature/login',
-      path: '/tmp/feature--login',
-      branch: 'feature/login',
-      sourceWorktreePath: '/tmp/source',
-      sourceProject: 'source',
-      composeFiles: ['compose.yml'],
-      overridePath: '/tmp/wt/feature%2Flogin.compose.yml',
-      projectName: 'wt-repo-12345678-feature--login',
-      volumes: {},
-      status: 'ready' as const,
-    }
-    await store.save(state)
-    await expect(store.get('feature/login')).resolves.toEqual(state)
-    await expect(store.list()).resolves.toEqual([state])
-    await expect(readFile(join(directory, 'wt', 'feature%2Flogin.json'), 'utf8')).resolves.toContain('feature/login')
-    await store.remove('feature/login')
-    await expect(readFile(join(directory, 'wt', 'feature%2Flogin.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await rm(root, { recursive: true, force: true })
   })
 
-  it('rejects a live lock and recovers a stale PID lock', async () => {
-    const { directory, store } = await createStore()
-    const release = await store.lock('feature')
-    await expect(store.lock('feature')).rejects.toThrow(/locked/)
-    await release()
-    await writeFile(join(directory, 'wt', 'feature.lock'), '2147483647')
-    const releaseRecovered = await store.lock('feature')
-    await releaseRecovered()
-    await writeFile(join(directory, 'wt', 'feature.lock'), '')
-    const releaseMalformed = await store.lock('feature')
-    await releaseMalformed()
+  it('lists without initializing an empty store', async () => {
+    expect(await store.list()).toEqual([])
+    expect(await readdir(root)).toEqual([])
   })
 
-  it('does not release a lock replaced by another operation', async () => {
-    const { directory, store } = await createStore()
-    const releaseOld = await store.lock('feature')
-    const lockPath = join(directory, 'wt', 'feature.lock')
-    await unlink(lockPath)
-    const releaseNew = await store.lock('feature')
-    await releaseOld()
-    expect(await readFile(lockPath, 'utf8')).toMatch(/^\d+:[0-9a-f-]+$/)
-    await releaseNew()
+  it('replaces the state atomically and removes it by its original name', async () => {
+    await store.save(example)
+    const path = join(store.directory, 'feature%2Flogin.json')
+    const states = await Promise.all([
+      store.save({ ...example, status: 'resetting' }),
+      readFile(path, 'utf8').then(contents => JSON.parse(contents) as EnvironmentState),
+    ])
+    expect(['ready', 'resetting']).toContain(states[1].status)
+    expect(await store.get(example.name)).toEqual({ ...example, status: 'resetting' })
+    expect(await readdir(store.directory)).toEqual(['feature%2Flogin.json'])
+    await store.remove(example.name)
+    await expect(store.get(example.name)).rejects.toThrow('No managed worktree named feature/login')
   })
 
-  it('releases cleanly if a lock file disappears before cleanup', async () => {
-    const { directory, store } = await createStore()
-    const release = await store.lock('feature')
-    await unlink(join(directory, 'wt', 'feature.lock'))
-    await expect(release()).resolves.toBeUndefined()
+  it('skips and reports corrupt, incompatible, and misnamed records', async () => {
+    const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await store.save(example)
+    await writeFile(join(store.directory, 'corrupt.json'), '{')
+    await writeFile(join(store.directory, 'old.json'), JSON.stringify({ ...example, schemaVersion: 2 }))
+    await writeFile(join(store.directory, 'other.json'), JSON.stringify(example))
+    expect(await store.list()).toEqual([example])
+    expect(warn).toHaveBeenCalledTimes(3)
+    await expect(store.get('corrupt')).rejects.toThrow('Invalid worktree state')
+    await expect(store.get('other')).rejects.toThrow('Did you mean feature/login?')
   })
 
-  it('recovers when a malformed lock disappears while it is being inspected', async () => {
-    const { directory } = await createStore()
-    const eexist = Object.assign(new Error('exists'), { code: 'EEXIST' })
-    const filesystem = {
-      open: vi.fn().mockRejectedValueOnce(eexist).mockResolvedValue({
-        writeFile: vi.fn(),
-        close: vi.fn(),
+  it('allows only one owner to acquire the lock and releases it for a retry', async () => {
+    const attempts = await Promise.allSettled([
+      store.lock('repository'),
+      store.lock('repository'),
+    ])
+    const owners = attempts.filter(result => result.status === 'fulfilled')
+    expect(owners).toHaveLength(1)
+    expect(attempts.find(result => result.status === 'rejected')).toMatchObject({
+      reason: expect.objectContaining({
+        message: expect.stringContaining('repository.lock'),
       }),
-      readFile: vi.fn().mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' })).mockResolvedValue('different-token'),
-      unlink: vi.fn().mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' })),
-    } as unknown as ConstructorParameters<typeof StateStore>[1]
-    const store = new StateStore(directory, filesystem)
-    const release = await store.lock('feature')
-    await release()
-    expect(filesystem.open).toHaveBeenCalledTimes(2)
-    expect(filesystem.unlink).toHaveBeenCalledOnce()
-  })
-
-  it('continues after a stale lock disappears during cleanup', async () => {
-    const { directory } = await createStore()
-    const eexist = Object.assign(new Error('exists'), { code: 'EEXIST' })
-    const stale = Object.assign(new Error('stale'), { code: 'ESRCH' })
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
-      throw stale
     })
-    const filesystem = {
-      open: vi.fn().mockRejectedValueOnce(eexist).mockResolvedValue({
-        writeFile: vi.fn(),
-        close: vi.fn(),
-      }),
-      readFile: vi.fn().mockResolvedValueOnce('999999999:stale-token').mockResolvedValue('different-token'),
-      unlink: vi.fn().mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' })),
-    } as unknown as ConstructorParameters<typeof StateStore>[1]
-    try {
-      const store = new StateStore(directory, filesystem)
-      const release = await store.lock('feature')
-      await release()
-      expect(kill).toHaveBeenCalledWith(999999999, 0)
-      expect(filesystem.open).toHaveBeenCalledTimes(2)
-    }
-    finally {
-      kill.mockRestore()
-    }
+    await owners[0].value()
+    const release = await store.lock('repository')
+    await release()
+    expect(await readdir(store.directory)).toEqual([])
   })
 
-  it('propagates lock creation errors that are not lock collisions', async () => {
-    const { directory } = await createStore()
-    const filesystem = {
-      open: vi.fn().mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' })),
-    } as unknown as ConstructorParameters<typeof StateStore>[1]
-    const store = new StateStore(directory, filesystem)
-    await expect(store.lock('feature')).rejects.toThrow('permission denied')
+  it('does not delete an existing lock based on stale observations', async () => {
+    await mkdir(store.directory)
+    const path = join(store.directory, 'repository.lock')
+    await writeFile(path, '12345\n')
+    await expect(store.lock('repository')).rejects.toThrow('by PID 12345')
+    expect(await readFile(path, 'utf8')).toBe('12345\n')
   })
 })

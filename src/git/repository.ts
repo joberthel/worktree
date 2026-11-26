@@ -1,59 +1,150 @@
-import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import process from 'node:process'
-import { promisify } from 'node:util'
+import { checkInterrupted, run } from '../operations/process.js'
+import { StateStore } from '../state/store.js'
 
-const execFileAsync = promisify(execFile)
+const gitLocalVariables = [
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CONFIG',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_CONFIG_COUNT',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_GRAFT_FILE',
+  'GIT_INDEX_FILE',
+  'GIT_NO_REPLACE_OBJECTS',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_PREFIX',
+  'GIT_INTERNAL_SUPER_PREFIX',
+  'GIT_SHALLOW_FILE',
+  'GIT_COMMON_DIR',
+]
+
+export function gitEnvironment() {
+  const env = { ...process.env }
+  for (const variable of gitLocalVariables)
+    delete env[variable]
+  return env
+}
 
 export async function git(args: string[], cwd: string): Promise<string> {
-  const { stdout } = await execFileAsync('git', args, { cwd, encoding: 'utf8' })
-  return stdout.trim()
+  return run('git', args, cwd, {
+    env: gitEnvironment(),
+  })
 }
 
 export async function repositoryInfo(cwd: string) {
-  const root = await git(['rev-parse', '--show-toplevel'], cwd)
-  const common = await git(['rev-parse', '--git-common-dir'], cwd)
+  const common = await git(['rev-parse', '--git-common-dir'], cwd).catch((error: unknown) => {
+    if (error instanceof Error && /not a git repository/i.test(error.message))
+      throw new Error('Run wt from a Git checkout or its repository directory.', { cause: error })
+    throw error
+  })
   const gitCommonDir = isAbsolute(common)
     ? await realpath(common)
     : await realpath(resolve(cwd, common))
+  const worktrees = await git([
+    'worktree',
+    'list',
+    '--porcelain',
+    '-z',
+  ], cwd)
+  const [main, kind] = worktrees.split('\0')
+  const root = await git(['rev-parse', '--show-toplevel'], cwd).then(async path => realpath(path), (error: unknown) => {
+    if (kind === 'bare')
+      return gitCommonDir
+    throw error
+  })
   return {
     root,
     gitCommonDir,
-    repositoryRoot: dirname(gitCommonDir),
+    repositoryRoot: kind === 'bare'
+      ? dirname(gitCommonDir)
+      : await mainCheckout(root, gitCommonDir, main.slice('worktree '.length)),
   }
 }
 
-async function refExists(ref: string, cwd: string) {
+async function mainCheckout(root: string, common: string, listedPath: string) {
+  const listed = await realpath(listedPath).catch(() => resolve(listedPath))
+  if (listed !== common)
+    return listed
+
+  // Git can list the metadata directory in place of a checkout with a .git file.
+  const gitDir = await realpath(await git(['rev-parse', '--absolute-git-dir'], root))
+  if (gitDir === common)
+    return root
+  const configured = await git([
+    '--git-dir',
+    common,
+    'config',
+    '--local',
+    '--get',
+    'core.worktree',
+  ], root).catch(() => '')
+  if (configured)
+    return realpath(resolve(common, configured))
+
+  // A separate Git directory may have no backlink to its original checkout.
+  const states = await new StateStore(common).list()
+  return states.find(state => state.repositoryRoot !== undefined)?.repositoryRoot ?? root
+}
+
+export async function refExists(ref: string, cwd: string) {
   return git(['show-ref', '--verify', '--quiet', ref], cwd).then(() => true, () => false)
 }
 
 interface RemoteBranch { remote: string, branch: string }
 
-async function remoteHasBranch({ remote, branch }: RemoteBranch, cwd: string) {
-  // Unreachable remotes count as not having the branch; never wait for credentials.
-  return execFileAsync('git', [
-    'ls-remote',
-    '--exit-code',
-    '--heads',
-    remote,
-    `refs/heads/${branch}`,
-  ], {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  }).then(() => true, () => false)
+function remoteOptions() {
+  return {
+    timeout: 15000,
+    env: {
+      ...gitEnvironment(),
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? (process.env.GIT_SSH !== undefined
+        ? undefined
+        : 'ssh -oBatchMode=yes'),
+    },
+  }
 }
 
-/**
- * Fetches one branch so its remote-tracking ref exists. Clones restricted to
- * certain branches get the branch added to their fetch configuration, and
- * shallow clones stay shallow.
- */
-async function fetchRemoteBranch({ remote, branch }: RemoteBranch, cwd: string) {
+async function remoteBranchTip({ remote, branch }: RemoteBranch, cwd: string) {
+  try {
+    const output = await run('git', [
+      'ls-remote',
+      '--exit-code',
+      '--heads',
+      remote,
+      `refs/heads/${branch}`,
+    ], cwd, remoteOptions())
+    return output.split(/\s+/)[0]
+  }
+  catch {
+    checkInterrupted()
+  }
+}
+
+async function fetchRemoteBranch({ remote, branch }: RemoteBranch, tip: string, cwd: string) {
   const tracked = `refs/remotes/${remote}/${branch}`
   const refspecs = (await git(['config', '--get-all', `remote.${remote}.fetch`], cwd).catch(() => '')).split('\n')
-  if (!refspecs.some(refspec => refspec.endsWith(`refs/heads/*:refs/remotes/${remote}/*`))) {
+  const shallow = await git(['rev-parse', '--is-shallow-repository'], cwd) === 'true'
+  const tipPresent = await git(['cat-file', '-e', `${tip}^{commit}`], cwd).then(() => true, () => false)
+  // Fetch the requested ref without moving shallow boundaries for other refs.
+  // An unknown tip may require additional history, which Git negotiates normally.
+  if (!shallow || !tipPresent) {
+    await run('git', [
+      'fetch',
+      '--no-tags',
+      remote,
+      `+refs/heads/${branch}:${tracked}`,
+    ], cwd, remoteOptions())
+  }
+  else {
+    await git(['update-ref', tracked, tip], cwd)
+  }
+  if (!refspecs.some(refspec => refspec.endsWith(`refs/heads/*:refs/remotes/${remote}/*`) || refspec.endsWith(`refs/heads/${branch}:${tracked}`))) {
     await git([
       'remote',
       'set-branches',
@@ -62,15 +153,6 @@ async function fetchRemoteBranch({ remote, branch }: RemoteBranch, cwd: string) 
       branch,
     ], cwd)
   }
-  const shallow = await git(['rev-parse', '--is-shallow-repository'], cwd) === 'true'
-  await git([
-    'fetch',
-    ...(shallow
-      ? ['--depth=1']
-      : []),
-    remote,
-    `+refs/heads/${branch}:${tracked}`,
-  ], cwd)
 }
 
 export interface ExistingBranch {
@@ -95,33 +177,24 @@ export async function resolveExistingBranch(name: string, cwd: string): Promise<
     branch: name.slice(remote.length + 1),
   }))
   const bare = remotes.map(remote => ({ remote, branch: name }))
-  const lookups = [
-    {
-      fetch: false,
-      exists: async (candidate: RemoteBranch) => refExists(`refs/remotes/${candidate.remote}/${candidate.branch}`, cwd),
-    },
-    {
-      fetch: true,
-      exists: async (candidate: RemoteBranch) => remoteHasBranch(candidate, cwd),
-    },
-  ]
-  for (const { fetch, exists } of lookups) {
-    for (const candidates of [explicit, bare]) {
-      const found: RemoteBranch[] = []
-      for (const candidate of candidates) {
-        if (await exists(candidate))
-          found.push(candidate)
-      }
-      if (found.length > 1)
-        throw new Error(`Branch ${name} exists on several remotes; use --branch with one of ${found.map(item => `${item.remote}/${item.branch}`).join(', ')}.`)
-      if (found.length === 1) {
-        const [{ remote, branch }] = found
-        if (fetch)
-          await fetchRemoteBranch(found[0], cwd)
-        return await refExists(`refs/heads/${branch}`, cwd)
-          ? { branch }
-          : { branch, track: `${remote}/${branch}` }
-      }
+  for (const candidates of [explicit, bare]) {
+    const matches = await Promise.all(candidates.map(async (candidate) => {
+      const tracked = await refExists(`refs/remotes/${candidate.remote}/${candidate.branch}`, cwd)
+      const tip = tracked
+        ? undefined
+        : await remoteBranchTip(candidate, cwd)
+      return { candidate, tracked, tip }
+    }))
+    const found = matches.filter(match => match.tracked || match.tip !== undefined)
+    if (found.length > 1)
+      throw new Error(`Branch ${name} exists on several remotes; use --branch with one of ${found.map(({ candidate }) => `${candidate.remote}/${candidate.branch}`).join(', ')}.`)
+    if (found.length === 1) {
+      const [{ candidate, tip }] = found
+      if (tip !== undefined)
+        await fetchRemoteBranch(candidate, tip, cwd)
+      return await refExists(`refs/heads/${candidate.branch}`, cwd)
+        ? { branch: candidate.branch }
+        : { branch: candidate.branch, track: `refs/remotes/${candidate.remote}/${candidate.branch}` }
     }
   }
   throw new Error(`Branch ${name} was not found locally or on a reachable remote.`)

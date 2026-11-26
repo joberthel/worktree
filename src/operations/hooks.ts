@@ -2,22 +2,41 @@ import type { Hook, WtConfig } from '../config/schema.js'
 import type { ProcessOutputHandler } from './process.js'
 import type { ProgressReporter } from './progress.js'
 import { constants } from 'node:fs'
-import { access } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { access, stat } from 'node:fs/promises'
+import { delimiter, resolve } from 'node:path'
 import process from 'node:process'
-import { worktreeResourceName } from '../docker/compose.js'
+import { runCompose, worktreeResourceName } from '../docker/compose.js'
+import { gitEnvironment } from '../git/repository.js'
 import { run } from './process.js'
 import { hookLabel, outputReporter, runStep } from './progress.js'
 
-export async function validateHook(hook: Hook, root: string) {
-  if (typeof hook === 'string')
-    await access(resolve(root, hook), constants.X_OK)
+export async function validateHook(hook: Hook, root: string, setting = 'Hook script') {
+  if (typeof hook !== 'string')
+    return
+  try {
+    const file = resolve(root, hook)
+    if (!(await stat(file)).isFile())
+      throw new Error('Expected an executable file.')
+    await access(file, constants.X_OK)
+  }
+  catch (error) {
+    throw new Error(`${setting}: ${hook} is missing or not executable in ${root}. Commit the executable script or include it in copy.`, { cause: error })
+  }
 }
 
 export async function validateSourceHooks(hooks: WtConfig['hooks'], sourcePath: string) {
-  for (const hook of [hooks.source?.before_create, hooks.source?.after_create]) {
+  for (const phase of ['before_create', 'after_create'] as const) {
+    const hook = hooks.source?.[phase]
     if (hook !== undefined)
-      await validateHook(hook, sourcePath)
+      await validateHook(hook, sourcePath, `hooks.source.${phase}`)
+  }
+}
+
+export async function validateWorktreeHooks(hooks: WtConfig['hooks'], root: string, directoryForPath = (_path: string) => root) {
+  for (const phase of ['before_create', 'after_create'] as const) {
+    const hook = hooks.worktree?.[phase]
+    if (typeof hook === 'string')
+      await validateHook(hook, directoryForPath(hook), `hooks.worktree.${phase}`)
   }
 }
 
@@ -28,9 +47,7 @@ export async function runHook(hook: Hook, cwd: string, env: NodeJS.ProcessEnv, o
   const args = typeof hook === 'string'
     ? []
     : ['-c', hook.script]
-  return onOutput === undefined
-    ? run(command, args, cwd, env, true)
-    : run(command, args, cwd, env, false, onOutput)
+  return run(command, args, cwd, { env, onOutput })
 }
 
 export interface HookEnvironment {
@@ -39,6 +56,10 @@ export interface HookEnvironment {
   projectName: string
   sourceWorktreePath: string
   sourceProject: string
+  branch: string
+  targetComposeFiles: string[]
+  sourceComposeFiles: string[]
+  overridePath: string
 }
 
 /**
@@ -49,9 +70,16 @@ export interface HookEnvironment {
  * Compose project that lives there.
  */
 export async function runCreateHooks(phase: 'before_create' | 'after_create', hooks: WtConfig['hooks'], environment: HookEnvironment, progress?: ProgressReporter) {
+  const separator = process.env.COMPOSE_PATH_SEPARATOR ?? delimiter
+  const targetFiles = [...environment.targetComposeFiles, environment.overridePath].join(separator)
+  const sourceFiles = environment.sourceComposeFiles.join(separator)
   const shared = {
-    ...process.env,
+    ...gitEnvironment(),
     WORKTREE_NAME: worktreeResourceName(environment.name),
+    WORKTREE_ORIGINAL_NAME: environment.name,
+    WORKTREE_BRANCH: environment.branch,
+    WORKTREE_COMPOSE_FILE: targetFiles,
+    SOURCE_COMPOSE_FILE: sourceFiles,
     WORKTREE_PATH: environment.path,
     WORKTREE_COMPOSE_PROJECT_NAME: environment.projectName,
     SOURCE_WORKTREE_PATH: environment.sourceWorktreePath,
@@ -63,21 +91,32 @@ export async function runCreateHooks(phase: 'before_create' | 'after_create', ho
       hook: hooks.source?.[phase],
       cwd: environment.sourceWorktreePath,
       project: environment.sourceProject,
+      files: sourceFiles,
     },
     {
       name: `worktree.${phase}`,
       hook: hooks.worktree?.[phase],
       cwd: environment.path,
       project: environment.projectName,
+      files: targetFiles,
     },
   ] as const
-  for (const { name, hook, cwd, project } of phase === 'before_create'
+  for (const { name, hook, cwd, project, files } of phase === 'before_create'
     ? steps
     : [...steps].reverse()) {
     if (hook === undefined)
       continue
     const label = hookLabel(name, hook)
-    const env = { ...shared, COMPOSE_PROJECT_NAME: project }
+    const env = { ...shared, COMPOSE_PROJECT_NAME: project, COMPOSE_FILE: files }
     await runStep(progress, label, async () => runHook(hook, cwd, env, outputReporter(progress, label)))
   }
+}
+
+export async function startWithHooks(hooks: WtConfig['hooks'], environment: HookEnvironment, progress?: ProgressReporter) {
+  await runCreateHooks('before_create', hooks, environment, progress)
+  const label = 'Starting Docker Compose services'
+  await runStep(progress, label, async () => runCompose(environment, environment.targetComposeFiles, ['up', '-d'], {
+    onOutput: outputReporter(progress, label),
+  }))
+  await runCreateHooks('after_create', hooks, environment, progress)
 }

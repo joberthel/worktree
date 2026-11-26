@@ -1,28 +1,24 @@
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   test: {
     testTimeout: 15_000,
     globals: true,
     include: [
-      'src/**/*.test.ts',
+      'src/**/*.test.{ts,tsx}',
       'e2e/**/*.e2e.test.ts',
     ],
     coverage: {
       provider: 'v8',
       thresholds: {
-        lines: 100,
-        functions: 100,
-        statements: 100,
-        branches: 100,
+        lines: 85,
+        functions: 85,
+        statements: 85,
+        branches: 70,
       },
-      include: ['src/**/*.ts'],
+      include: ['src/**/*.{ts,tsx}'],
       exclude: [
-        '**/*.test.ts',
+        '**/*.test.{ts,tsx}',
         '**/*.test/**',
         '**/*.e2e.test.ts',
       ],

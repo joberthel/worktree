@@ -1,9 +1,9 @@
 import { z } from 'zod'
 
-const relativePath = z.string().min(1).transform(value => value.split('/').filter(part => part !== '.').join('/')).refine((value) => {
-  if (value.startsWith('/') || value.includes('\\'))
+const relativePath = z.string().min(1).transform(value => value.split('/').filter(part => part !== '.').join('/').replace(/\/+$/, '')).refine((value) => {
+  if (value.startsWith('~') || value.startsWith('/') || value.includes('\\'))
     return false
-  return value.split('/').every(part => part !== '..' && part !== '')
+  return value.split('/').every(part => part !== '..' && part.toLowerCase() !== '.git' && part !== '')
 }, 'must be a normalized relative path without ..')
 const hook = z.union([
   relativePath,
@@ -12,30 +12,38 @@ const hook = z.union([
   }).strict(),
 ])
 
-const hookGroup = z.object({
+function emptySection(input: unknown) {
+  return input === null
+    ? undefined
+    : input
+}
+
+const hookGroup = z.preprocess(emptySection, z.object({
   before_create: hook.optional(),
   after_create: hook.optional(),
-}).strict().optional()
+}).strict().optional())
 
 export const configSchema = z.object({
-  worktrees: z.object({
-    directory: z.string().min(1).default('../worktrees'),
-  }).strict().default({ directory: '../worktrees' }),
-  copy: z.array(relativePath).default([]),
-  hooks: z.object({
+  worktrees: z.preprocess(emptySection, z.object({
+    directory: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to the main checkout').default('../worktrees'),
+  }).strict().default({ directory: '../worktrees' })),
+  copy: z.preprocess(emptySection, z.array(relativePath).default([])),
+  hooks: z.preprocess(emptySection, z.object({
     worktree: hookGroup,
     source: hookGroup,
-  }).strict().default({}),
+  }).strict().default({})),
 }).strict().superRefine((config, ctx) => {
-  const paths = [...config.copy].sort()
-  for (let index = 1; index < paths.length; index++) {
-    if (paths[index] === paths[index - 1] || paths[index].startsWith(`${paths[index - 1]}/`)) {
+  const paths = new Set<string>()
+  for (const path of config.copy) {
+    const overlap = [...paths].find(previous => previous === path || path.startsWith(`${previous}/`) || previous.startsWith(`${path}/`))
+    if (overlap !== undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['copy'],
-        message: `overlapping paths: ${paths[index - 1]} and ${paths[index]}`,
+        message: `overlapping paths: ${overlap} and ${path}`,
       })
     }
+    paths.add(path)
   }
 })
 
@@ -43,5 +51,8 @@ export type WtConfig = z.infer<typeof configSchema>
 export type Hook = z.infer<typeof hook>
 
 export function parseConfig(input: unknown): WtConfig {
-  return configSchema.parse(input)
+  const result = configSchema.safeParse(input ?? {})
+  if (!result.success)
+    throw new Error(z.prettifyError(result.error))
+  return result.data
 }

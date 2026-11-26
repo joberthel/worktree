@@ -1,410 +1,173 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import process from 'node:process'
+import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverComposeSource, docker, isExternalComposeVolume, overridePath, repositoryIdentifier, worktreeResourceName, writeVolumeOverride } from './compose.js'
+import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverComposeSource, overridePath, prepareVolumeCopy, repositoryIdentifier, resolveSourceVolumes, runCompose, writeVolumeOverride } from './compose.js'
 
-const execFile = vi.hoisted(() => vi.fn())
-const execFileAsync = vi.hoisted(() => vi.fn())
-const repositoryInfo = vi.hoisted(() => vi.fn())
-const stateList = vi.hoisted(() => vi.fn())
-vi.mock('node:child_process', () => ({
-  execFile: Object.assign(execFile, { [Symbol.for('nodejs.util.promisify.custom')]: execFileAsync }),
+const mocks = vi.hoisted(() => ({
+  run: vi.fn(),
+  repositoryInfo: vi.fn(),
+  list: vi.fn(),
 }))
-vi.mock('../git/repository.js', () => ({ repositoryInfo }))
-vi.mock('../state/store.js', () => ({ StateStore: class { list = stateList } }))
+vi.mock('../operations/process.js', () => ({ run: mocks.run }))
+vi.mock('../git/repository.js', () => ({ repositoryInfo: mocks.repositoryInfo }))
+vi.mock('../state/store.js', () => ({ StateStore: class { list = mocks.list } }))
 
-const paths: string[] = []
-afterEach(async () => {
-  await Promise.all(paths.splice(0).map(async path => rm(path, { recursive: true, force: true })))
-})
+describe('compose resources', () => {
+  let base: string
+  let cwd: string
+  const owner = { repositoryId: 'repo', name: 'feature' }
 
-describe('compose helpers', () => {
-  beforeEach(() => {
-    execFile.mockReset()
-    execFileAsync.mockReset()
-    repositoryInfo.mockRejectedValue(new Error('not a git repo'))
-    stateList.mockResolvedValue([])
-  })
-
-  it('runs docker with arguments and trims stdout', async () => {
-    execFileAsync.mockResolvedValue({ stdout: '  ok\n', stderr: '' })
-    await expect(docker(['ps', '--all'], '/repo')).resolves.toBe('ok')
-    expect(execFileAsync).toHaveBeenCalledWith('docker', ['ps', '--all'], expect.objectContaining({ cwd: '/repo' }))
-  })
-
-  it('rejects docker command failures', async () => {
-    execFileAsync.mockRejectedValue(new Error('docker unavailable'))
-    await expect(docker(['ps'], '/repo')).rejects.toThrow('docker unavailable')
-  })
-
-  it('discovers one matching compose project and preserves its file order', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({ stdout: 'id1\nid2\n', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project.working_dir': '/repo', 'com.docker.compose.project': 'app', 'com.docker.compose.project.config_files': '/repo/a.yml,/repo/b.yml' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project.working_dir': '/elsewhere', 'com.docker.compose.project': 'other' }),
-        stderr: '',
-      })
-    await expect(discoverComposeSource('/repo')).resolves.toEqual({
-      project: 'app',
-      workingDir: '/repo',
-      files: ['/repo/a.yml', '/repo/b.yml'],
+  beforeEach(async () => {
+    vi.resetAllMocks()
+    base = await mkdtemp(join(tmpdir(), 'wt-compose-'))
+    cwd = await realpath(base)
+    mocks.repositoryInfo.mockResolvedValue({
+      gitCommonDir: join(cwd, '.git'),
     })
+    mocks.list.mockResolvedValue([])
   })
 
-  it('rejects missing and ambiguous compose source projects', async () => {
-    execFileAsync.mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(discoverComposeSource('/repo')).rejects.toThrow('No Compose project')
-    execFileAsync
-      .mockResolvedValueOnce({ stdout: 'id1\nid2', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project.working_dir': '/repo', 'com.docker.compose.project': 'one' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project.working_dir': '/repo', 'com.docker.compose.project': 'two' }),
-        stderr: '',
-      })
-    await expect(discoverComposeSource('/repo')).rejects.toThrow('Multiple Compose projects')
-  })
+  afterEach(async () => rm(base, { recursive: true, force: true }))
 
-  it('ignores containers that have no compose project label', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({ stdout: 'id', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project.working_dir': '/repo' }),
-        stderr: '',
-      })
-    await expect(discoverComposeSource('/repo')).rejects.toThrow('No Compose project')
-  })
+  function row(project: string, directory: string, files: string) {
+    return [project, directory, files].map(value => JSON.stringify(value)).join('\t')
+  }
 
-  it('uses the current directory for containers without a working-directory label', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({ stdout: 'id', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project': 'app' }),
-        stderr: '',
-      })
-    await expect(discoverComposeSource(process.cwd())).resolves.toMatchObject({
-      project: 'app',
-      workingDir: process.cwd(),
-    })
-  })
-
-  it('uses saved original compose files for a managed source worktree', async () => {
-    repositoryInfo.mockResolvedValue({ gitCommonDir: '/repo/.git' })
-    stateList.mockResolvedValue([
+  it('uses saved config and clone bindings for a symlinked managed source', async () => {
+    const alias = join(cwd, 'alias')
+    await symlink(cwd, alias)
+    const sourceFile = join(cwd, 'compose.yml')
+    const override = overridePath(join(cwd, '.git'), 'my/feature')
+    mocks.list.mockResolvedValue([
       {
-        projectName: 'app',
-        path: '/repo/feature',
-        sourceWorktreePath: '/repo',
-        composeFiles: ['/repo/compose.yml', '/repo/compose.dev.yml'],
-        volumes: { database: 'feature-database-volume' },
+        projectName: 'current',
+        path: alias,
+        composeFiles: [sourceFile],
+        sourceWorktreePath: cwd,
+        overridePath: override,
+        volumes: { db: 'clone' },
       },
     ])
-    execFileAsync
-      .mockResolvedValueOnce({ stdout: 'id', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          'com.docker.compose.project.working_dir': '/repo/feature',
-          'com.docker.compose.project': 'app',
-          'com.docker.compose.project.config_files': '/repo/compose.yml,/repo/.git/wt/feature.compose.yml',
-        }),
-        stderr: '',
-      })
-    await expect(discoverComposeSource('/repo/feature')).resolves.toEqual({
-      project: 'app',
-      workingDir: '/repo/feature',
-      files: ['/repo/compose.yml', '/repo/compose.dev.yml'],
-      sourceVolumes: { database: 'feature-database-volume' },
+    mocks.run.mockResolvedValue([
+      row('ignored', '/other', 'other.yml'),
+      row('current', alias, `${sourceFile},${override}`),
+    ].join('\n'))
+    expect(await discoverComposeSource(cwd)).toEqual({
+      project: 'current',
+      workingDir: cwd,
+      files: [sourceFile],
+      sourceVolumes: { db: 'clone' },
+      sourceOverride: override,
     })
+    expect(mocks.run).toHaveBeenCalledOnce()
   })
 
-  it('uses target worktree copies of Compose files and falls back for other files', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'wt-compose-files-'))
-    paths.push(root)
-    const source = join(root, 'source')
-    const target = join(root, 'target')
-    const external = join(root, 'external.yml')
-    await mkdir(source)
-    await mkdir(target)
-    for (const file of ['compose.yaml', 'compose.override.yml']) {
-      await writeFile(join(source, file), 'services: {}\n')
-      await writeFile(join(target, file), 'services: {}\n')
+  it('keeps the full reported file list and rejects competing sources', async () => {
+    mocks.run.mockResolvedValueOnce(row('source', cwd, '/a.yml,/b.yml'))
+    expect(await discoverComposeSource(cwd)).toMatchObject({
+      project: 'source',
+      files: ['/a.yml', '/b.yml'],
+    })
+    mocks.run.mockResolvedValueOnce([
+      row('source', cwd, '/a.yml'),
+      row('source', cwd, '/b.yml'),
+    ].join('\n'))
+    await expect(discoverComposeSource(cwd)).rejects.toThrow('disagree about their config files')
+    mocks.run.mockResolvedValueOnce([
+      row('source', cwd, '/a.yml'),
+      row('other', cwd, '/b.yml'),
+    ].join('\n'))
+    await expect(discoverComposeSource(cwd)).rejects.toThrow('Multiple Compose projects')
+    mocks.run.mockResolvedValueOnce('')
+    await expect(discoverComposeSource(cwd)).rejects.toThrow('No Compose project found')
+  })
+
+  it('routes all Compose calls through the pinned project and mapped files', async () => {
+    const original = join(cwd, 'compose.yml')
+    const target = join(cwd, 'target')
+    const existing = join(cwd, 'override.yml')
+    await writeFile(existing, 'services: {}')
+    const mapped = await composeFilesForWorktree([
+      join(target, '../override.yml'),
+      original,
+      '/shared/compose.yml',
+    ], target, cwd)
+    expect(mapped).toEqual([existing, original, '/shared/compose.yml'])
+    const state = {
+      path: cwd,
+      projectName: 'p',
+      overridePath: join(cwd, 'clone.yml'),
     }
-    await writeFile(join(source, 'untracked.yml'), 'services: {}\n')
-    await writeFile(external, 'services: {}\n')
-    await expect(composeFilesForWorktree([
-      join(source, 'compose.yaml'),
-      join(source, 'compose.override.yml'),
-      join(source, 'untracked.yml'),
-      external,
-    ], source, target)).resolves.toEqual([
-      join(target, 'compose.yaml'),
-      join(target, 'compose.override.yml'),
-      join(source, 'untracked.yml'),
-      external,
-    ])
+    await runCompose(state, mapped, ['up', '-d'])
+    expect(mocks.run).toHaveBeenCalledWith('docker', composeArgs(mapped, state.overridePath, 'p', cwd, ['up', '-d']), cwd, expect.objectContaining({
+      env: expect.objectContaining({ COMPOSE_PROJECT_NAME: 'p' }),
+    }))
   })
 
-  it('propagates target Compose file errors other than a missing file', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'wt-compose-file-error-'))
-    paths.push(root)
-    const source = join(root, 'source')
-    const target = join(root, 'target')
-    await mkdir(source)
-    await writeFile(join(source, 'compose.yml'), 'services: {}\n')
-    await writeFile(target, 'not a directory')
-    await expect(composeFilesForWorktree([
-      join(source, 'compose.yml'),
-    ], source, target))
-      .rejects
-      .toMatchObject({ code: 'ENOTDIR' })
+  it('preflights the pinned copy image and obtains it when it is missing', async () => {
+    mocks.run.mockRejectedValueOnce(new Error('no such image')).mockResolvedValueOnce('')
+    const image = await prepareVolumeCopy(cwd)
+    expect(image).toMatch(/^debian:trixie-slim@sha256:[0-9a-f]{64}$/)
+    expect(mocks.run).toHaveBeenLastCalledWith('docker', ['pull', image], cwd, expect.anything())
   })
 
-  it('returns no mappings when the compose project has no containers', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({}),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('app', 'repo-id', 'feature', '/repo', ['/repo/compose.yml'])).resolves.toEqual({})
-  })
-
-  it('clones named volumes from a managed source worktree', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: { database: {} },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: 'created', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.wt.repository': 'repo-id', 'com.wt.worktree': 'next' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('managed-project', 'repo-id', 'next', '/repo/feature', ['/repo/compose.yml'], {
-      sourceVolumes: { database: 'feature-database-volume' },
-    })).resolves.toEqual({ database: 'wt-repo-id-next-database' })
-    expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('feature-database-volume:/src:ro')
-  })
-
-  it('skips managed volumes declared external by the source compose file', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: {
-            database: { external: true },
-          },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('managed-project', 'repo-id', 'next', '/repo/feature', ['/repo/compose.yml'], {
-      sourceVolumes: { database: 'feature-database-volume' },
-    })).resolves.toEqual({})
-  })
-
-  it('ignores mounts whose volume labels cannot be read', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: { database: {} },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'container-1', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify([
-          { Type: 'volume', Name: 'source-db' },
-        ]),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('app', 'repo-id', 'feature', '/repo', ['/repo/compose.yml'])).resolves.toEqual({})
-  })
-
-  it('clones local named volumes once and excludes external volumes', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: {
-            database: {},
-            shared: { external: true },
-          },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'container-1', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify([
-          { Type: 'volume', Name: 'source-db' },
-          { Type: 'volume', Name: 'external-shared' },
-          { Type: 'bind', Name: 'ignored' },
-        ]),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project': 'app', 'com.docker.compose.volume': 'database' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project': 'app', 'com.docker.compose.volume': 'shared' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'created', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.wt.repository': 'repo-id', 'com.wt.worktree': 'feature' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    const saved: Array<Record<string, string>> = []
-    await expect(cloneNamedVolumes('app', 'repo-id', 'feature', '/repo', ['/repo/compose.yml'], {
-      onVolume: async (mapping) => {
-        saved.push(mapping)
+  it('resolves retained named volumes without inspecting containers', async () => {
+    mocks.run.mockResolvedValueOnce(JSON.stringify({
+      volumes: {
+        db: { name: 'project_db' },
+        cache: { name: 'project_cache' },
+        shared: { external: true },
       },
-    })).resolves.toEqual({ database: 'wt-repo-id-feature-database' })
-    expect(saved).toHaveLength(1)
-    expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('source-db:/src:ro')
-    expect(execFileAsync.mock.calls.at(-1)?.[1]).toContain('wt-repo-id-feature-database:/dst')
+    })).mockResolvedValueOnce('project_db\nproject_cache').mockResolvedValue('volume exists')
+    expect(await resolveSourceVolumes('project', cwd, ['compose.yml'], { db: 'parent_clone' }, { db: 'old_clone' })).toEqual({
+      db: 'parent_clone',
+      cache: 'project_cache',
+    })
+    expect(mocks.run.mock.calls.some(call => call[1][0] === 'ps')).toBe(false)
   })
 
-  it('uses readable volume slugs and rejects names that collapse to the same slug', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: { 'db.foo': {}, 'db-foo': {} },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-      .mockResolvedValueOnce({ stdout: 'created', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.wt.repository': 'repo-id', 'com.wt.worktree': 'feat/foo' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('app', 'repo-id', 'feat/foo', '/repo', ['/repo/compose.yml'], {
-      sourceVolumes: { 'db.foo': 'source-one', 'db-foo': 'source-two' },
-    })).rejects.toThrow(/same worktree volume name/)
-    expect(execFileAsync).toHaveBeenCalledTimes(2)
+  it('fails when a declared or previous volume has no source', async () => {
+    mocks.run.mockResolvedValueOnce(JSON.stringify({
+      volumes: {
+        db: { name: 'project_db' },
+      },
+    })).mockResolvedValueOnce('')
+    await expect(resolveSourceVolumes('project', cwd, ['compose.yml'], {}, { vanished: 'old' })).rejects.toThrow(/vanished, db/)
   })
 
-  it('refuses to clone into a destination volume with incorrect ownership labels', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: { database: {} },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'container-1', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify([
-          { Type: 'volume', Name: 'source-db' },
-        ]),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project': 'app', 'com.docker.compose.volume': 'database' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'created', stderr: '' })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('app', 'repo-id', 'feature', '/repo', ['/repo/compose.yml']))
-      .rejects
-      .toThrow('ownership labels do not match')
+  it('records a unique target before cloning, checks ownership and detects source replacement', async () => {
+    mocks.run.mockImplementation(async (_bin, [resource, action, ...args]: string[]) => {
+      if (resource === 'volume' && action === 'inspect' && args[1] === '{{json .Labels}}')
+        return JSON.stringify({ 'com.wt.repository': 'repo', 'com.wt.worktree': 'feature' })
+      return 'stable source metadata'
+    })
+    const record = vi.fn()
+    const first = await cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)
+    const second = await cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)
+    expect(first.db).not.toBe(second.db)
+    expect(record).toHaveBeenCalledWith(first.db, first)
+    expect(mocks.run).toHaveBeenCalledWith('docker', expect.arrayContaining([
+      'run',
+      'copy-image',
+      expect.stringContaining('pipefail'),
+    ]), cwd, expect.anything())
+    mocks.run.mockResolvedValue('{}')
+    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)).rejects.toThrow('ownership labels')
+    mocks.run.mockResolvedValueOnce('before').mockResolvedValueOnce('').mockResolvedValueOnce('{"com.wt.repository":"repo","com.wt.worktree":"feature"}').mockResolvedValueOnce('').mockResolvedValueOnce('after')
+    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)).rejects.toThrow('changed during the copy')
   })
 
-  it('clones a source volume when no metadata callback is supplied', async () => {
-    execFileAsync
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          volumes: { database: {} },
-        }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'container-1', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify([
-          { Type: 'volume', Name: 'source-db' },
-        ]),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.docker.compose.project': 'app', 'com.docker.compose.volume': 'database' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: 'created', stderr: '' })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({ 'com.wt.repository': 'repo-id', 'com.wt.worktree': 'feature' }),
-        stderr: '',
-      })
-      .mockResolvedValueOnce({ stdout: '', stderr: '' })
-    await expect(cloneNamedVolumes('app', 'repo-id', 'feature', '/repo', ['/repo/compose.yml']))
-      .resolves
-      .toEqual({ database: 'wt-repo-id-feature-database' })
-  })
-  it('preserves compose files and pins project directory and name', () => {
-    expect(composeArgs(['compose.yml', 'compose.dev.yml'], '/meta/target.yml', 'wt-repo-feature', '/work/feature', ['ps'])).toEqual([
-      'compose',
-      '--project-directory',
-      '/work/feature',
-      '-f',
-      'compose.yml',
-      '-f',
-      'compose.dev.yml',
-      '-f',
-      '/meta/target.yml',
-      '-p',
-      'wt-repo-feature',
-      'ps',
-    ])
+  it('replaces Compose volume definitions and preserves names with punctuation', async () => {
+    const file = join(cwd, 'override.yml')
+    await writeVolumeOverride(file, { 'db.data': 'physical-name' })
+    expect(await readFile(file, 'utf8')).toBe('volumes:\n  "db.data": !override\n    external: true\n    name: "physical-name"\n')
+    await writeVolumeOverride(file, {})
+    expect(await readFile(file, 'utf8')).toBe('volumes: {}\n')
   })
 
-  it('generates external named volume overrides', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'wt-compose-test-'))
-    paths.push(directory)
-    const path = join(directory, 'override.yml')
-    await writeVolumeOverride(path, { database: 'wt-repo-feature-db' })
-    const contents = await readFile(path, 'utf8')
-    expect(contents).toContain('database:')
-    expect(contents).toContain('external: true')
-    expect(contents).toContain('name: "wt-repo-feature-db"')
-  })
-
-  it('writes a valid empty volumes map when there are no eligible volumes', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'wt-compose-empty-'))
-    paths.push(directory)
-    const path = join(directory, 'override.yml')
-    await writeVolumeOverride(path, {})
-    expect(await readFile(path, 'utf8')).toBe('volumes: {}\n')
-  })
-
-  it('uses stable repository identifiers and metadata override locations', () => {
-    expect(repositoryIdentifier('/projects/example')).toMatch(/^example-[a-f\d]{8}$/)
-    expect(overridePath('/repo/.git', 'feature')).toBe('/repo/.git/wt/feature.compose.yml')
-    expect(overridePath('/repo/.git', 'feature/login')).toBe('/repo/.git/wt/feature%2Flogin.compose.yml')
-    expect(worktreeResourceName('feature/login')).toBe('feature--login')
-    expect(worktreeResourceName('feature-login')).toBe('feature-login')
-    expect(worktreeResourceName('Feature/JIRA-123')).toBe('feature--jira-123')
-  })
-
-  it('recognizes boolean and named external volume declarations', () => {
-    expect(isExternalComposeVolume({ external: true })).toBe(true)
-    expect(isExternalComposeVolume({
-      external: { name: 'shared' },
-    })).toBe(true)
-    expect(isExternalComposeVolume({ name: 'local' })).toBe(false)
-    expect(isExternalComposeVolume(null)).toBe(false)
+  it('assigns distinct identities to two Git directories under the same parent', () => {
+    expect(repositoryIdentifier(resolve('/git/a.git'), '/code')).not.toBe(repositoryIdentifier(resolve('/git/b.git'), '/code'))
+    expect(repositoryIdentifier('/code/.git', '/code')).toBe(repositoryIdentifier('/code'))
   })
 })

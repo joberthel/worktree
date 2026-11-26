@@ -1,48 +1,31 @@
-import type { ProgressState } from './use-progress.js'
-import process from 'node:process'
+import type { ProgressState } from './progress-state.js'
 import { Spinner, StatusMessage } from '@inkjs/ui'
-import { Box, Text } from 'ink'
+import { Box, Static } from 'ink'
 import React from 'react'
 import { HookLogPanel } from './hook-log-panel.js'
 
 export function ProgressView({ progress, fallback }: { progress: ProgressState, fallback: string }) {
-  const isRunning = progress.current !== undefined && progress.current.length > 0
+  const active = progress.current ?? (progress.steps.length === 0
+    ? fallback
+    : undefined)
   return (
     <Box flexDirection="column">
-      {progress.steps.map(step => (
-        <StatusMessage
-          key={`${step.label}-${step.status}`}
-          variant={step.status === 'failed'
-            ? 'error'
-            : 'success'}
-        >
-          {step.status === 'completed'
-            ? step.label.replace(/^Running /, 'Completed ')
-            : step.status === 'failed'
-              ? step.label.replace(/^Running /, 'Failed ')
-              : step.label}
-        </StatusMessage>
-      ))}
-      {isRunning
-        ? process.stdout.isTTY
-          ? <Spinner label={progress.current} />
-          : (
-              <Text color="cyan">
-                ●
-                {progress.current}
-              </Text>
-            )
-        : progress.steps.length === 0
-          ? process.stdout.isTTY
-            ? <Spinner label={fallback} />
-            : (
-                <Text color="cyan">
-                  ●
-                  {fallback}
-                </Text>
-              )
-          : null}
-      {progress.hook.label.length > 0 && <HookLogPanel hook={progress.hook} />}
+      <Static items={progress.steps}>
+        {(step, index) => (
+          <StatusMessage
+            key={index}
+            variant={step.status === 'failed'
+              ? 'error'
+              : 'success'}
+          >
+            {step.label.replace(/^Running /, step.status === 'failed'
+              ? 'Failed '
+              : 'Completed ')}
+          </StatusMessage>
+        )}
+      </Static>
+      {active !== undefined && <Spinner label={active} />}
+      {progress.hook.label && <HookLogPanel hook={progress.hook} />}
     </Box>
   )
 }

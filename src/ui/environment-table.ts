@@ -4,6 +4,7 @@ export interface EnvironmentRow {
   name: string
   branch: string
   dockerStatus: string
+  status?: string
   projectName: string
 }
 
@@ -19,14 +20,17 @@ const unknownState = { icon: '!', variant: 'error' } as const
  */
 export function formatEnvironmentTable(items: EnvironmentRow[]) {
   const rows = items.map((item) => {
-    const state = item.dockerStatus in states
-      ? states[item.dockerStatus as keyof typeof states]
+    const status = item.status !== undefined && item.status !== 'ready'
+      ? item.status
+      : item.dockerStatus
+    const state = status in states
+      ? states[status as keyof typeof states]
       : unknownState
     return {
       cells: [
         item.name,
         item.branch,
-        `${state.icon} ${item.dockerStatus}`,
+        `${state.icon} ${status}`,
         item.projectName,
       ],
       variant: state.variant,

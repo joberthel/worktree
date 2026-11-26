@@ -1,6 +1,6 @@
 import process from 'node:process'
 import { describe, expect, it } from 'vitest'
-import { run } from './process.js'
+import { run, withOperationSignal } from './process.js'
 
 describe('subprocess runner', () => {
   it('passes arguments without shell interpolation and captures output', async () => {
@@ -11,7 +11,9 @@ describe('subprocess runner', () => {
 
   it('streams captured stdout and stderr to a callback while preserving stdout output', async () => {
     const output: Array<{ chunk: string, stream: 'stdout' | 'stderr' }> = []
-    await expect(run(process.execPath, ['-e', 'process.stdout.write("hook output\\n"); process.stderr.write("hook warning\\n")'], process.cwd(), process.env, false, (chunk, stream) => output.push({ chunk, stream })))
+    await expect(run(process.execPath, ['-e', 'process.stdout.write("hook output\\n"); process.stderr.write("hook warning\\n")'], process.cwd(), {
+      onOutput: (chunk, stream) => output.push({ chunk, stream }),
+    }))
       .resolves
       .toBe('hook output')
     expect(output).toEqual(expect.arrayContaining([
@@ -27,9 +29,19 @@ describe('subprocess runner', () => {
   })
 
   it.each(['SIGINT', 'SIGTERM'] as const)('forwards %s and reports a signaled child', async (signal) => {
-    const child = run(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], process.cwd())
-    setTimeout(() => process.emit(signal), 30)
-    await expect(child).rejects.toThrow(`failed (${signal})`)
+    const controller = new AbortController()
+    const interrupted = Object.assign(new Error('cancelled'), { signal })
+    const child = withOperationSignal(controller.signal, async () => run(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], process.cwd()))
+    controller.abort(interrupted)
+    await expect(child).rejects.toBe(interrupted)
+  })
+
+  it('does not wait for pipes inherited by a background job', async () => {
+    await expect(run('/bin/sh', ['-c', 'sleep 2 & printf done'], process.cwd())).resolves.toBe('done')
+  }, 1000)
+
+  it('limits the time spent waiting for a child', async () => {
+    await expect(run('/bin/sh', ['-c', 'sleep 10'], process.cwd(), { timeout: 25 })).rejects.toThrow('timed out')
   })
 
   it('rejects when the requested executable cannot be started', async () => {
@@ -37,6 +49,6 @@ describe('subprocess runner', () => {
   })
 
   it('runs interactive commands with inherited terminal streams', async () => {
-    await expect(run(process.execPath, ['-e', ''], process.cwd(), process.env, true)).resolves.toBe('')
+    await expect(run(process.execPath, ['-e', ''], process.cwd(), { inherit: true })).resolves.toBe('')
   })
 })

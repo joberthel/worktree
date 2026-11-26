@@ -156,6 +156,29 @@ describe('worktree configuration', () => {
     }
   })
 
+  it('accepts empty documents and sections and normalizes trailing slashes', () => {
+    expect(parseConfig(null)).toEqual(parseConfig({}))
+    expect(parseConfig({ worktrees: null, copy: null, hooks: null })).toEqual(parseConfig({}))
+    expect(parseConfig({
+      copy: ['folder/'],
+    }).copy).toEqual(['folder'])
+    expect(parseConfig({
+      hooks: { source: null },
+    }).hooks.source).toBeUndefined()
+  })
+
+  it('rejects Git metadata, tilde paths and overlaps hidden by other entries', () => {
+    expect(() => parseConfig({
+      copy: ['a', 'a-other', 'a/nested'],
+    })).toThrow('overlapping paths')
+    expect(() => parseConfig({
+      copy: ['.git/HEAD'],
+    })).toThrow()
+    expect(() => parseConfig({
+      worktrees: { directory: '~/worktrees' },
+    })).toThrow()
+  })
+
   it('includes the config filename and invalid field in errors', async () => {
     const root = await mkdtemp(join(tmpdir(), 'wt-config-invalid-'))
     try {
@@ -164,7 +187,7 @@ describe('worktree configuration', () => {
       await writeFile(join(root, '.wt.yml'), 'worktrees: [not-a-map\n')
       await expect(loadConfig(root)).rejects.toThrow(/\.wt\.yml: invalid YAML syntax/)
       await writeFile(join(root, '.wt.yml'), 'worktrees:\n  directory: ../trees\n  extra: true\n')
-      await expect(loadConfig(root)).rejects.toThrow(/\.wt\.yml:[\s\S]*worktrees[\s\S]*extra/)
+      await expect(loadConfig(root)).rejects.toThrow(/\.wt\.yml:[\s\S]*extra[\s\S]*worktrees/)
     }
     finally {
       await rm(root, { recursive: true, force: true })

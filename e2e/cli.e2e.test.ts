@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
@@ -43,8 +45,8 @@ describe('wt CLI', () => {
       await expect(execFileAsync(process.execPath, [executable, helper]))
         .rejects
         .toMatchObject({
-          code: 1,
-          stderr: expect.stringContaining('too many arguments'),
+          code: 2,
+          stderr: expect.stringContaining('Unknown command'),
         })
     }
   })
@@ -56,6 +58,18 @@ describe('wt CLI', () => {
         code: 2,
         stderr: expect.stringContaining('Usage: wt docker'),
       })
+  })
+
+  it('loads CLI help from a project with a malformed package.json', async () => {
+    const cwd = await mkdtemp(resolve(tmpdir(), 'wt-cli-help-'))
+    try {
+      await writeFile(resolve(cwd, 'package.json'), '{')
+      const { stdout } = await execFileAsync(process.execPath, [executable, '--help'], { cwd })
+      expect(stdout).toContain('Manage isolated Git worktrees')
+    }
+    finally {
+      await rm(cwd, { recursive: true, force: true })
+    }
   })
 
   it('requires a worktree name before the docker separator outside a managed worktree', async () => {

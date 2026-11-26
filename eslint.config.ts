@@ -28,12 +28,6 @@ export default antfu(
     },
   },
   {
-    files: ['src/commands/**/*.tsx'],
-    rules: {
-      'react-refresh/only-export-components': 'off',
-    },
-  },
-  {
     files: [
       '**/*.test.ts',
       '**/*.test.tsx',

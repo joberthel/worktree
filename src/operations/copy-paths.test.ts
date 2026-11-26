@@ -1,7 +1,10 @@
+import { execFile } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import process from 'node:process'
+import { promisify } from 'node:util'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { copyConfiguredPaths } from './copy-paths.js'
 
 const roots: string[] = []
@@ -24,7 +27,7 @@ describe('copyConfiguredPaths', () => {
     await mkdir(join(target, 'data'))
     await writeFile(join(source, 'data', '.hidden'), 'source')
     await writeFile(join(target, 'data', 'old'), 'old')
-    await copyConfiguredPaths(source, target, ['data'], true)
+    await copyConfiguredPaths(source, target, ['data'])
     expect(await readFile(join(target, 'data', '.hidden'), 'utf8')).toBe('source')
     await expect(readFile(join(target, 'data', 'old'))).rejects.toThrow()
   })
@@ -74,7 +77,7 @@ describe('copyConfiguredPaths', () => {
     await writeFile(join(source, 'data'), 'safe')
     await writeFile(join(outside, 'sentinel'), 'preserve')
     await symlink(outside, join(target, 'data'))
-    await copyConfiguredPaths(source, target, ['data'], true)
+    await copyConfiguredPaths(source, target, ['data'])
     expect(await readFile(join(outside, 'sentinel'), 'utf8')).toBe('preserve')
     expect(await readFile(join(target, 'data'), 'utf8')).toBe('safe')
   })
@@ -87,9 +90,27 @@ describe('copyConfiguredPaths', () => {
     await writeFile(join(source, 'nested', 'payload'), 'unsafe')
     await writeFile(join(outside, 'sentinel'), 'preserve')
     await symlink(outside, join(target, 'nested'))
-    await expect(copyConfiguredPaths(source, target, ['nested/payload'], true)).rejects.toThrow(/symlink in configured target path/)
+    await expect(copyConfiguredPaths(source, target, ['nested/payload'])).rejects.toThrow(/symlink in configured target path/)
     expect(await readFile(join(outside, 'sentinel'), 'utf8')).toBe('preserve')
     await expect(readFile(join(outside, 'payload'))).rejects.toThrow()
+  })
+
+  it('skips a FIFO without opening it or replacing an existing target file', async () => {
+    const source = await root()
+    const target = await root()
+    await promisify(execFile)('mkfifo', [
+      join(source, 'pipe'),
+    ])
+    await writeFile(join(target, 'pipe'), 'preserve')
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    try {
+      await copyConfiguredPaths(source, target, ['pipe'])
+      expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Skipping special file'))
+      expect(await readFile(join(target, 'pipe'), 'utf8')).toBe('preserve')
+    }
+    finally {
+      stderr.mockRestore()
+    }
   })
 
   it('rejects relative paths that escape either worktree root', async () => {

@@ -1,108 +1,156 @@
+import type { MockInstance } from 'vitest'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  run: vi.fn(),
   composeOperation: vi.fn(),
+  createEnvironment: vi.fn(),
+  inspectEnvironment: vi.fn(),
+  listEnvironments: vi.fn(),
+  removeEnvironment: vi.fn(),
+  resetEnvironment: vi.fn(),
   resolveEnvironmentName: vi.fn(),
 }))
-vi.mock('pastel', () => ({ default: class { run = mocks.run } }))
-vi.mock('./operations/manage.js', () => ({ composeOperation: mocks.composeOperation, resolveEnvironmentName: mocks.resolveEnvironmentName }))
 
-describe('cLI entrypoint', () => {
+vi.mock('./operations/manage.js', () => mocks)
+vi.mock('./operations/create.js', () => ({ createEnvironment: mocks.createEnvironment }))
+
+describe('cLI dispatch', () => {
   const originalArgv = process.argv
+  const originalListeners = new Set(process.stdout.listeners('error'))
+
+  let stdout: MockInstance
+  let stderr: MockInstance
 
   beforeEach(() => {
     vi.resetModules()
-    mocks.run.mockReset()
-    mocks.composeOperation.mockReset()
-    mocks.resolveEnvironmentName.mockReset()
+    vi.clearAllMocks()
+    stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
+    stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     mocks.resolveEnvironmentName.mockImplementation(async (name?: string) => name ?? 'detected')
+    mocks.composeOperation.mockResolvedValue(undefined)
     process.exitCode = 0
   })
 
-  it('delegates non-docker commands to Pastel', async () => {
-    process.argv = ['node', 'wt', '--help']
-    await import('./cli.js')
-    expect(mocks.run).toHaveBeenCalledOnce()
+  afterEach(() => {
+    vi.restoreAllMocks()
+    process.argv = originalArgv
+    process.exitCode = 0
+    for (const listener of process.stdout.listeners('error')) {
+      if (!originalListeners.has(listener))
+        process.stdout.off('error', listener)
+    }
   })
 
-  it('forwards compose arguments after the separator without starting Ink', async () => {
-    process.argv = [
-      'node',
-      'wt',
-      'docker',
-      'feature',
-      '--',
-      'exec',
-      'app',
-      'sh',
-    ]
+  async function cli(...args: string[]) {
+    process.argv = ['node', 'wt', ...args]
     await import('./cli.js')
-    expect(mocks.composeOperation).toHaveBeenCalledWith('feature', 'docker', ['exec', 'app', 'sh'], process.cwd())
-    expect(mocks.run).not.toHaveBeenCalled()
+  }
+
+  it.each([
+    [],
+    ['--'],
+  ])('dispatches Compose just once, including after --', async (...prefix) => {
+    await cli(...prefix, 'docker', 'feature', '--', 'exec', 'app', 'sh')
+    expect(mocks.composeOperation).toHaveBeenCalledExactlyOnceWith('feature', 'docker', ['exec', 'app', 'sh'], process.cwd())
+    expect(stdout).not.toHaveBeenCalled()
   })
 
-  it('uses the current worktree when no name is given before the separator', async () => {
-    process.argv = [
-      'node',
-      'wt',
-      'docker',
-      '--',
-      'ps',
-    ]
-    await import('./cli.js')
+  it('detects the current worktree when the name is omitted', async () => {
+    await cli('docker', '--', 'ps')
     expect(mocks.resolveEnvironmentName).toHaveBeenCalledWith(undefined, process.cwd())
     expect(mocks.composeOperation).toHaveBeenCalledWith('detected', 'docker', ['ps'], process.cwd())
   })
 
-  it('passes an explicit worktree name through without detection', async () => {
-    process.argv = [
-      'node',
-      'wt',
-      'docker',
-      'feature',
-      '--',
-      'ps',
-    ]
-    await import('./cli.js')
-    expect(mocks.resolveEnvironmentName).toHaveBeenCalledWith('feature', process.cwd())
-  })
-
-  it('reports invalid separator placement and operation failures with nonzero exit codes', async () => {
-    process.argv = [
-      'node',
-      'wt',
-      'docker',
-      'feature',
-      'ps',
-    ]
-    await import('./cli.js')
+  it('prints Compose usage when arguments are missing', async () => {
+    await cli('docker', 'feature', '--')
     expect(process.exitCode).toBe(2)
-
-    vi.resetModules()
-    process.exitCode = 0
-    process.argv = [
-      'node',
-      'wt',
-      'docker',
-      'feature',
-      '--',
-      'ps',
-    ]
-    mocks.composeOperation.mockRejectedValueOnce(new Error('compose failed'))
-    await import('./cli.js')
-    expect(process.exitCode).toBe(1)
-
-    vi.resetModules()
-    process.exitCode = 0
-    mocks.composeOperation.mockRejectedValueOnce('compose failed')
-    await import('./cli.js')
-    expect(process.exitCode).toBe(1)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Usage: wt docker'))
   })
 
-  afterEach(() => {
-    process.argv = originalArgv
-    process.exitCode = 0
+  it('returns the Compose exit status quietly', async () => {
+    const { ProcessFailure: Failure } = await import('./operations/process.js')
+    mocks.composeOperation.mockRejectedValueOnce(new Failure('docker', 'compose', 42, null, ''))
+    await cli('docker', '--', 'ps')
+    expect(process.exitCode).toBe(42)
+    expect(stderr).not.toHaveBeenCalled()
+  })
+
+  it('formats an unexpected command failure', async () => {
+    mocks.composeOperation.mockRejectedValueOnce(new Error('cannot start docker'))
+    await cli('docker', '--', 'ps')
+    expect(process.exitCode).toBe(1)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('cannot start docker'))
+  })
+
+  it('accepts create options and prints only the result to stdout', async () => {
+    mocks.createEnvironment.mockImplementation(async (_name, _options, _cwd, report) => {
+      report({ label: 'Preparing', status: 'started' })
+      return { path: '/feature', projectName: 'test' }
+    })
+    await cli('create', 'feature', '--branch', 'origin/topic')
+    expect(mocks.createEnvironment).toHaveBeenCalledWith('feature', { branch: 'origin/topic', from: undefined }, process.cwd(), expect.any(Function))
+    expect(stderr).toHaveBeenCalledWith('Preparing\n')
+    expect(stdout.mock.calls).toEqual([
+      ['✓ Created feature at /feature (test)\n'],
+    ])
+  })
+
+  it('shows the recorded failure and volume binding in info', async () => {
+    mocks.inspectEnvironment.mockResolvedValue({
+      name: 'topic',
+      branch: 'topic',
+      status: 'failed',
+      path: '/topic',
+      projectName: 'topic',
+      error: 'copy failed',
+      containers: ['app Up'],
+      volumes: { db: 'db-clone' },
+    })
+    await cli('info', 'topic')
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('copy failed'))
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('db → db-clone'))
+  })
+
+  it('lists an empty repository', async () => {
+    mocks.listEnvironments.mockResolvedValue([])
+    await cli('ls')
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('No managed worktrees'))
+  })
+
+  it('passes force to reset', async () => {
+    mocks.resetEnvironment.mockResolvedValue(true)
+    await cli('reset', '--force')
+    expect(mocks.resetEnvironment).toHaveBeenCalledWith('detected', process.cwd(), true, undefined, expect.any(Function))
+    expect(stdout).toHaveBeenCalledWith('✓ Reset detected\n')
+  })
+
+  it('reports declined removal without a failure status', async () => {
+    mocks.removeEnvironment.mockResolvedValue(false)
+    await cli('rm', 'topic')
+    expect(stdout).toHaveBeenCalledWith('Removal cancelled\n')
+    expect(process.exitCode).toBe(0)
+  })
+
+  it('starts services for the current managed worktree', async () => {
+    await cli('start')
+    expect(mocks.composeOperation).toHaveBeenCalledWith('detected', 'start', [], process.cwd(), expect.any(Function))
+    expect(stdout).toHaveBeenCalledWith('✓ Started detected\n')
+  })
+
+  it('shows help after a worktree name without dispatching Compose', async () => {
+    await cli('docker', 'feature', '-h')
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('Usage: wt docker'))
+    expect(mocks.composeOperation).not.toHaveBeenCalled()
+  })
+
+  it('supports help for a named command', async () => {
+    await cli('help', 'reset')
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('Usage: wt reset'))
+  })
+
+  it('can print its own version', async () => {
+    await cli('--version')
+    expect(stdout).toHaveBeenCalledWith(expect.stringMatching(/^\d+\.\d+\.\d+\n$/))
   })
 })

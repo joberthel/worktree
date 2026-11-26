@@ -1,9 +1,11 @@
-import { chmod, copyFile, lstat, mkdir, readdir, readlink, rm, symlink, utimes } from 'node:fs/promises'
-import { dirname, join, resolve, sep } from 'node:path'
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readlink, rename, rm, symlink, utimes } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import process from 'node:process'
+import { checkInterrupted } from './process.js'
 
 function assertInside(root: string, path: string) {
-  const relative = resolve(path).slice(resolve(root).length)
-  if (resolve(path) !== resolve(root) && !relative.startsWith(sep))
+  const segment = relative(root, path)
+  if (segment === '' || segment === '..' || segment.startsWith(`..${sep}`) || isAbsolute(segment))
     throw new Error(`Path escapes worktree: ${path}`)
 }
 
@@ -23,41 +25,90 @@ async function assertNoSymlinkPath(root: string, relativePath: string, allowLeaf
   }
 }
 
-export async function copyConfiguredPaths(sourceRoot: string, targetRoot: string, paths: string[], replace = false) {
-  for (const relative of paths) {
-    const source = resolve(sourceRoot, relative)
-    const target = resolve(targetRoot, relative)
+export async function copyConfiguredPaths(sourceRoot: string, targetRoot: string, paths: string[]) {
+  for (const entry of paths) {
+    checkInterrupted()
+    const source = resolve(sourceRoot, entry)
+    const target = resolve(targetRoot, entry)
     assertInside(sourceRoot, source)
     assertInside(targetRoot, target)
-    await assertNoSymlinkPath(sourceRoot, relative, true)
-    await assertNoSymlinkPath(targetRoot, relative, true)
+    await assertNoSymlinkPath(sourceRoot, entry, true)
+    await assertNoSymlinkPath(targetRoot, entry, true)
     await lstat(source)
-    if (replace) {
-      await mkdir(dirname(target), { recursive: true })
-      await rm(target, { recursive: true, force: true })
-    }
-    else {
-      await mkdir(dirname(target), { recursive: true })
-    }
-    await copyEntry(source, target)
+    await mkdir(dirname(target), { recursive: true })
+    await replaceEntry(source, target)
   }
 }
 
-async function copyEntry(source: string, target: string): Promise<void> {
-  const details = await lstat(source)
+async function replaceEntry(source: string, target: string) {
+  const temporary = await mkdtemp(join(dirname(target), '.wt-copy-'))
+  const fresh = join(temporary, 'fresh')
+  const previous = join(temporary, 'previous')
+  let preserveBackup = false
+  try {
+    if (!await copyEntry(source, fresh))
+      return
+    checkInterrupted()
+    let backedUp = false
+    try {
+      await rename(target, previous)
+      backedUp = true
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw error
+    }
+    try {
+      await rename(fresh, target)
+    }
+    catch (error) {
+      if (backedUp) {
+        preserveBackup = true
+        await rename(previous, target)
+        preserveBackup = false
+      }
+      throw error
+    }
+  }
+  finally {
+    if (!preserveBackup)
+      await rm(temporary, { recursive: true, force: true })
+  }
+}
+
+async function copyEntry(source: string, target: string): Promise<boolean> {
+  const details = await lstat(source).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      throw error
+  })
+  if (!details)
+    return false
   if (details.isSymbolicLink()) {
     await symlink(await readlink(source), target)
-    return
+    return true
   }
   if (details.isDirectory()) {
-    await mkdir(target, { mode: details.mode })
-    for (const entry of await readdir(source))
-      await copyEntry(join(source, entry), join(target, entry))
+    await mkdir(target, { mode: 0o700 })
+    for (const entry of await readdir(source)) {
+      checkInterrupted()
+      try {
+        await copyEntry(join(source, entry), join(target, entry))
+      }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || (error as NodeJS.ErrnoException).path !== join(source, entry))
+          throw error
+      }
+    }
     await chmod(target, details.mode & 0o777)
     await utimes(target, details.atime, details.mtime)
-    return
+    return true
+  }
+  if (!details.isFile()) {
+    process.stderr.write(`Skipping special file ${source}\n`)
+    return false
   }
   await copyFile(source, target)
   await chmod(target, details.mode & 0o777)
   await utimes(target, details.atime, details.mtime)
+  return true
 }

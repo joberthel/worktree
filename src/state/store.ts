@@ -1,106 +1,124 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
+import { z } from 'zod'
+import { writeAtomicFile } from './atomic-file.js'
 
-interface StateFilesystem {
-  mkdir: typeof mkdir
-  open: typeof open
-  readFile: typeof readFile
-  unlink: typeof unlink
-  writeFile: typeof writeFile
-}
+const stateSchema = z.object({
+  schemaVersion: z.literal(1),
+  repositoryId: z.string(),
+  repositoryRoot: z.string().optional(),
+  name: z.string(),
+  path: z.string(),
+  branch: z.string(),
+  sourceWorktreePath: z.string(),
+  sourceProject: z.string(),
+  configurationPath: z.string().nullable().optional(),
+  composeFiles: z.array(z.string()),
+  overridePath: z.string(),
+  projectName: z.string(),
+  volumes: z.record(z.string(), z.string()),
+  retiredVolumes: z.array(z.string()).optional(),
+  status: z.enum([
+    'creating',
+    'ready',
+    'resetting',
+    'removing',
+    'failed',
+  ]),
+  error: z.string().optional(),
+})
 
-export interface EnvironmentState {
-  schemaVersion: 1
-  repositoryId: string
-  name: string
-  path: string
-  branch: string
-  sourceWorktreePath: string
-  sourceProject: string
-  composeFiles: string[]
-  overridePath: string
-  projectName: string
-  volumes: Record<string, string>
-  status: 'creating' | 'ready' | 'resetting' | 'failed'
-  error?: string
+export type EnvironmentState = z.infer<typeof stateSchema>
+
+function isMissing(error: unknown) {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
 }
 
 export class StateStore {
   readonly directory: string
-  private readonly filesystem: StateFilesystem
 
-  constructor(gitCommonDir: string, filesystem: Partial<StateFilesystem> = {}) {
+  constructor(gitCommonDir: string) {
     this.directory = join(gitCommonDir, 'wt')
-    this.filesystem = {
-      mkdir,
-      open,
-      readFile,
-      unlink,
-      writeFile,
-      ...filesystem,
-    }
   }
 
   private pathFor(name: string, suffix: string) {
     return join(this.directory, `${encodeURIComponent(name)}${suffix}`)
   }
 
-  async init() { await this.filesystem.mkdir(this.directory, { recursive: true }) }
+  private async read(path: string) {
+    const data = await readFile(path, 'utf8')
+    try {
+      return stateSchema.parse(JSON.parse(data))
+    }
+    catch (error) {
+      throw new Error(`Invalid worktree state in ${path}`, { cause: error })
+    }
+  }
+
   async save(state: EnvironmentState) {
-    await this.init()
-    await this.filesystem.writeFile(this.pathFor(state.name, '.json'), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 })
+    await mkdir(this.directory, { recursive: true })
+    await writeAtomicFile(this.pathFor(state.name, '.json'), `${JSON.stringify(state, null, 2)}\n`)
   }
 
   async get(name: string): Promise<EnvironmentState> {
-    return JSON.parse(await this.filesystem.readFile(this.pathFor(name, '.json'), 'utf8')) as EnvironmentState
+    const state = await this.read(this.pathFor(name, '.json')).catch((error: unknown) => {
+      if (!isMissing(error))
+        throw error
+      throw new Error(`No managed worktree named ${name}. Run wt ls to see the available worktrees.`)
+    })
+    if (state.name !== name)
+      throw new Error(`No managed worktree named ${name}. Did you mean ${state.name}?`)
+    return state
   }
 
   async remove(name: string) {
-    await this.filesystem.unlink(this.pathFor(name, '.json'))
+    await unlink(this.pathFor(name, '.json'))
   }
 
   async list(): Promise<EnvironmentState[]> {
-    await this.init()
-    const { readdir } = await import('node:fs/promises')
-    const files = (await readdir(this.directory)).filter(file => file.endsWith('.json'))
-    return Promise.all(files.map(async file => this.filesystem.readFile(join(this.directory, file), 'utf8').then(data => JSON.parse(data) as EnvironmentState)))
+    const files = await readdir(this.directory).catch((error: unknown) => {
+      if (isMissing(error))
+        return []
+      throw error
+    })
+    const states = await Promise.all(files.filter(file => file.endsWith('.json')).sort().map(async (file) => {
+      const path = join(this.directory, file)
+      try {
+        const state = await this.read(path)
+        if (this.pathFor(state.name, '.json') !== path)
+          throw new Error('State name does not match its filename.')
+        return state
+      }
+      catch (error) {
+        if (!isMissing(error))
+          process.stderr.write(`Skipping unreadable worktree state ${path}: ${(error as Error).message}\n`)
+      }
+    }))
+    return states.filter(state => state !== undefined)
   }
 
   async lock(name: string): Promise<() => Promise<void>> {
-    await this.init()
+    await mkdir(this.directory, { recursive: true })
     const path = this.pathFor(name, '.lock')
-    for (;;) {
-      try {
-        const token = `${process.pid}:${randomUUID()}`
-        const handle = await this.filesystem.open(path, 'wx', 0o600)
-        await handle.writeFile(token)
-        await handle.close()
-        return async () => {
-          const current = await this.filesystem.readFile(path, 'utf8').catch(() => '')
-          if (current === token)
-            await this.filesystem.unlink(path)
-        }
-      }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
-          throw error
-        const pid = Number((await this.filesystem.readFile(path, 'utf8').catch(() => '')).split(':')[0])
-        if (!Number.isSafeInteger(pid) || pid < 1) {
-          await this.filesystem.unlink(path).catch(() => undefined)
-          continue
-        }
-        try {
-          process.kill(pid, 0)
-          throw new Error(`Environment ${name} is locked by process ${pid}`)
-        }
-        catch (probe) {
-          if ((probe as NodeJS.ErrnoException).code !== 'ESRCH')
-            throw probe
-          await this.filesystem.unlink(path).catch(() => undefined)
-        }
-      }
+    const temporary = this.pathFor(randomUUID(), '.tmp')
+    const started = new Date(Date.now() - process.uptime() * 1000).toISOString()
+    await writeFile(temporary, `${process.pid} (started ${started})\n`, { mode: 0o600, flag: 'wx' })
+    try {
+      await link(temporary, path)
     }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+        throw error
+      const owner = await readFile(path, 'utf8').catch(() => '')
+      throw new Error(`Worktree operations are locked at ${path}${owner.trim()
+        ? ` by PID ${owner.trim()}`
+        : ''}. Retry when it exits. If the lock is stale, verify the owner has exited before removing the lock file.`)
+    }
+    finally {
+      await unlink(temporary)
+    }
+    return async () => unlink(path)
   }
 }

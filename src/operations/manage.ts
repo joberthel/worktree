@@ -1,19 +1,21 @@
+import type { WtConfig } from '../config/schema.js'
+import type { EnvironmentState } from '../state/store.js'
 import type { ConfirmationHandler, ConfirmationRequest } from './confirmation.js'
 import type { ProgressReporter } from './progress.js'
-import { access, mkdir, realpath } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { once } from 'node:events'
+import { access, realpath, unlink } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
-import { loadConfig } from '../config/load.js'
-import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, docker, writeVolumeOverride } from '../docker/compose.js'
+import { createInterface } from 'node:readline/promises'
+import { configPath, loadConfig } from '../config/load.js'
+import { cloneNamedVolumes, composeFilesForWorktree, docker, prepareVolumeCopy, resolveSourceVolumes, runCompose, writeVolumeOverride } from '../docker/compose.js'
 import { git, repositoryInfo } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
 import { copyConfiguredPaths } from './copy-paths.js'
-import { runCreateHooks, validateHook, validateSourceHooks } from './hooks.js'
-import { run } from './process.js'
+import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { checkInterrupted, currentSignal } from './process.js'
 import { outputReporter, runStep } from './progress.js'
-
-export type TerminalHandoff = () => Promise<void>
 
 async function context(cwd: string) {
   const info = await repositoryInfo(cwd)
@@ -51,27 +53,54 @@ async function removeOwnedVolume(volume: string, repositoryId: string, name: str
   await docker(['volume', 'rm', volume], cwd)
 }
 
+async function removeClonedVolumes(state: EnvironmentState, cwd: string, keep: string[] = []) {
+  const discovered = await docker([
+    'volume',
+    'ls',
+    '--format',
+    '{{.Name}}',
+    '--filter',
+    `label=com.wt.repository=${state.repositoryId}`,
+    '--filter',
+    `label=com.wt.worktree=${state.name}`,
+  ], cwd)
+  const volumes = new Set([
+    ...Object.values(state.volumes),
+    ...state.retiredVolumes ?? [],
+    ...discovered.split('\n').filter(Boolean),
+  ])
+  for (const volume of keep)
+    volumes.delete(volume)
+  for (const volume of volumes)
+    await removeOwnedVolume(volume, state.repositoryId, state.name, cwd)
+}
+
 export async function listEnvironments(cwd: string) {
   const { store } = await context(cwd)
   const states = await store.list()
-  return Promise.all(states.map(async (state) => {
-    const output = await docker([
-      'ps',
-      '-a',
-      '--filter',
-      `label=com.docker.compose.project=${state.projectName}`,
-      '--format',
-      '{{.State}}',
-    ], cwd).catch(() => '')
-    return {
-      ...state,
-      dockerStatus: !output
-        ? 'missing'
-        : output.split('\n').every(s => s === 'running')
-          ? 'running'
-          : 'stopped',
-    }
-  }))
+  if (states.length === 0)
+    return []
+  const output = await docker([
+    'ps',
+    '-a',
+    '--filter',
+    'label=com.docker.compose.project',
+    '--format',
+    '{{.Label "com.docker.compose.project"}}\t{{.State}}\t{{.Status}}',
+  ], cwd)
+  return states.map((state) => {
+    const statuses = output.split('\n').map(row => row.split('\t')).filter(([project]) => project === state.projectName)
+    const finished = statuses.filter(([, status, detail]) => status === 'exited' && detail?.startsWith('Exited (0)')).length
+    const running = statuses.some(([, status]) => status === 'running')
+    const dockerStatus = statuses.length === 0
+      ? 'missing'
+      : finished === statuses.length
+        ? 'finished'
+        : running && finished
+          ? `running (${finished} exited)`
+          : running ? 'running' : 'stopped'
+    return { ...state, dockerStatus }
+  })
 }
 
 export async function inspectEnvironment(name: string, cwd: string) {
@@ -83,7 +112,7 @@ export async function inspectEnvironment(name: string, cwd: string) {
     `label=com.docker.compose.project=${state.projectName}`,
     '--format',
     '{{.Names}}\t{{.Status}}',
-  ], cwd).catch(() => '')
+  ], cwd)
   return {
     ...state,
     containers: containers.split('\n').filter(Boolean),
@@ -104,7 +133,24 @@ export async function resolveEnvironmentName(name: string | undefined, cwd: stri
 }
 
 export async function composeOperation(name: string, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], cwd: string, progress?: ProgressReporter) {
-  const { state } = await managed(name, cwd)
+  const { store } = await context(cwd)
+  const unlock = action === 'docker'
+    ? undefined
+    : await store.lock('repository')
+  try {
+    const state = await store.get(name)
+    return await runManagedCompose(state, action, args, progress)
+  }
+  finally { await unlock?.() }
+}
+
+async function runManagedCompose(state: EnvironmentState, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], progress?: ProgressReporter) {
+  const { name } = state
+  if (!await exists(state.path))
+    throw new Error(`Worktree directory is missing: ${state.path}`)
+  const incomplete = state.status !== 'ready' && (state.status !== 'failed' || !await exists(state.overridePath))
+  if (incomplete && action !== 'docker')
+    throw new Error(`Worktree ${name} is ${state.status}. Run wt reset ${name} to retry setup or wt rm ${name} to remove it.`)
   const files = await composeFilesForWorktree(state.composeFiles, state.sourceWorktreePath, state.path)
   const command = action === 'docker'
     ? args
@@ -119,18 +165,22 @@ export async function composeOperation(name: string, action: 'start' | 'stop' | 
     restart: 'Restarting Docker Compose services',
     docker: `Running docker compose ${args.join(' ')}`,
   }
-  return runStep(progress, labels[action], async () => run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, command), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, action === 'docker'))
+  return runStep(progress, labels[action], async () => runCompose(state, files, command, {
+    inherit: action === 'docker',
+    onOutput: outputReporter(progress, labels[action]),
+  }))
 }
 
-export async function removeEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, handoff?: TerminalHandoff, progress?: ProgressReporter) {
+export async function removeEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, progress?: ProgressReporter) {
   const { store, state } = await managed(name, cwd)
   const here = await realpath(cwd)
   const target = await realpath(state.path).catch(() => resolve(state.path))
   const rel = relative(target, here)
-  if (!rel.startsWith('..') && !isAbsolute(rel))
+  if (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
     throw new Error(`Current directory is inside ${target}; change directory before removing it.`)
   if (!force && !process.stdin.isTTY)
     throw new Error('wt rm requires an interactive terminal or --force.')
+  const dependents = (await store.list()).filter(item => item.sourceProject === state.projectName)
   if (!force) {
     const request = {
       title: `Remove worktree ${name}?`,
@@ -138,6 +188,7 @@ export async function removeEnvironment(name: string, cwd: string, force = false
         { label: 'Directory', value: target },
         { label: 'Compose project', value: state.projectName },
         { label: 'Volumes', value: Object.values(state.volumes).join(', ') || 'none' },
+        ...dependents.map(item => ({ label: 'Dependent worktree (reset will fail)', value: item.name })),
       ],
       note: `Uncommitted changes in the worktree and all data in its volumes will be lost. The branch ${state.branch} is kept.`,
       action: 'Remove',
@@ -145,53 +196,54 @@ export async function removeEnvironment(name: string, cwd: string, force = false
     if (!await requestConfirmation(request, confirm))
       return false
   }
-  await handoff?.()
-  const unlock = await store.lock(name)
+  const unlock = await store.lock('repository')
   try {
-    try {
-      await access(state.overridePath)
-      const files = await composeFilesForWorktree(state.composeFiles, state.sourceWorktreePath, state.path)
-      await runStep(progress, 'Stopping and removing Compose containers', async () => run('docker', composeArgs(files, state.overridePath, state.projectName, state.path, ['down']), cwd, process.env))
-    }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw error
-    }
-    await runStep(progress, 'Removing cloned Docker volumes', async () => {
-      for (const volume of Object.values(state.volumes))
-        await removeOwnedVolume(volume, state.repositoryId, name, cwd)
-    })
-    const registeredWorktrees = await git(['worktree', 'list', '--porcelain'], cwd)
-    if (registeredWorktrees.split('\n').includes(`worktree ${target}`)) {
-      await runStep(progress, 'Removing Git worktree', async () => run('git', [
+    checkInterrupted()
+    await checkUnchanged(store, state)
+    await store.save({ ...state, status: 'removing' })
+    await runStep(progress, 'Stopping and removing Compose containers', async () => downEnvironment(state, cwd, true))
+    await runStep(progress, 'Removing cloned Docker volumes', async () => removeClonedVolumes(state, cwd))
+    const registeredWorktrees = await git([
+      'worktree',
+      'list',
+      '--porcelain',
+      '-z',
+    ], cwd)
+    if (registeredWorktrees.split('\0').includes(`worktree ${target}`)) {
+      await runStep(progress, 'Removing Git worktree', async () => git([
         'worktree',
         'remove',
         '--force',
         state.path,
       ], cwd))
     }
-    const { unlink } = await import('node:fs/promises')
-    await unlink(`${state.overridePath}`).catch(() => undefined)
+    if (await exists(target))
+      throw new Error(`Unregistered worktree directory still exists at ${target}. Move it out of the way and retry wt rm ${name}.`)
+    if (await exists(state.overridePath))
+      await unlink(state.overridePath)
     await store.remove(name)
     return true
   }
   finally { await unlock() }
 }
 
-export async function resetEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, handoff?: TerminalHandoff, progress?: ProgressReporter) {
+export async function resetEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, progress?: ProgressReporter) {
   const { store, state } = await managed(name, cwd)
-  const sourceRoot = await realpath(state.sourceWorktreePath)
-  const config = await loadConfig(sourceRoot)
+  if (!await exists(state.path))
+    throw new Error(`Worktree directory is missing: ${state.path}. Run wt rm ${name} to clean up its resources.`)
+  const sourceRoot = await realpath(state.sourceWorktreePath).catch((error: unknown) => {
+    throw new Error(`Source worktree ${state.sourceWorktreePath} is unavailable. Restore it before resetting ${name}.`, { cause: error })
+  })
+  const fallback = state.configurationPath === undefined
+    ? (await context(cwd)).repositoryRoot
+    : sourceRoot
+  const config = await loadConfig(sourceRoot, state.configurationPath === undefined
+    ? await configPath(sourceRoot, fallback)
+    : state.configurationPath)
   for (const path of config.copy) await access(resolve(sourceRoot, path))
-  for (const hook of [config.hooks.worktree?.before_create, config.hooks.worktree?.after_create]) {
-    if (hook !== undefined) {
-      const hookPath = typeof hook === 'string'
-        ? hook
-        : undefined
-      const copiedByReset = hookPath !== undefined && config.copy.some(path => hookPath === path || hookPath.startsWith(`${path}/`))
-      await validateHook(hook, copiedByReset ? sourceRoot : state.path)
-    }
-  }
+  await validateWorktreeHooks(config.hooks, state.path, path => config.copy.some(entry => path === entry || path.startsWith(`${entry}/`))
+    ? sourceRoot
+    : state.path)
   await validateSourceHooks(config.hooks, sourceRoot)
   if (!force && !process.stdin.isTTY)
     throw new Error('wt reset requires an interactive terminal or --force.')
@@ -209,52 +261,133 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
     if (!await requestConfirmation(request, confirm))
       return false
   }
-  await handoff?.()
-  const unlock = await store.lock(name)
+  const unlock = await store.lock('repository')
   try {
-    await store.save({ ...state, status: 'resetting' })
-    const filesBeforeReset = await composeFilesForWorktree(state.composeFiles, sourceRoot, state.path)
-    await runStep(progress, 'Stopping Docker Compose services', async () => run('docker', composeArgs(filesBeforeReset, state.overridePath, state.projectName, state.path, ['down']), state.path, process.env))
-    if (config.copy.length > 0)
-      await runStep(progress, 'Refreshing configured files', async () => copyConfiguredPaths(sourceRoot, state.path, config.copy, true))
-    else
-      await copyConfiguredPaths(sourceRoot, state.path, config.copy, true)
-    for (const hook of [config.hooks.worktree?.before_create, config.hooks.worktree?.after_create]) {
-      if (hook !== undefined)
-        await validateHook(hook, state.path)
-    }
-    await runStep(progress, 'Removing old cloned Docker volumes', async () => {
-      for (const volume of Object.values(state.volumes))
-        await removeOwnedVolume(volume, state.repositoryId, name, cwd)
-    })
-    const volumes = await runStep(progress, 'Cloning fresh Docker volumes', async () => cloneNamedVolumes(state.sourceProject, state.repositoryId, name, sourceRoot, state.composeFiles, {
-      onVolume: async (currentVolumes) => {
-        await store.save({ ...state, volumes: currentVolumes, status: 'resetting' })
-      },
-    }))
-    await mkdir(resolve(state.overridePath, '..'), { recursive: true })
-    await writeVolumeOverride(state.overridePath, volumes)
-    await run('chmod', ['600', state.overridePath], cwd)
-    const targetComposeFiles = await composeFilesForWorktree(state.composeFiles, sourceRoot, state.path)
-    const hookEnvironment = { ...state, sourceWorktreePath: sourceRoot }
-    await runCreateHooks('before_create', config.hooks, hookEnvironment, progress)
-    const composeLabel = 'Starting Docker Compose services'
-    await runStep(progress, composeLabel, async () => run('docker', composeArgs(targetComposeFiles, state.overridePath, state.projectName, state.path, ['up', '-d']), state.path, { ...process.env, COMPOSE_PROJECT_NAME: state.projectName }, progress === undefined, outputReporter(progress, composeLabel)))
-    await runCreateHooks('after_create', config.hooks, hookEnvironment, progress)
-    await store.save({ ...state, volumes, status: 'ready' })
+    checkInterrupted()
+    await checkUnchanged(store, state)
+    if (state.status === 'removing')
+      throw new Error(`Removal of ${name} is incomplete. Retry wt rm ${name}.`)
+    await resetLocked({ ...state, sourceWorktreePath: sourceRoot }, store, config, cwd, progress)
     return true
-  }
-  catch (error) {
-    await store.save({ ...state, status: 'failed', error: (error as Error).message })
-    throw error
   }
   finally { await unlock() }
 }
 
+async function resetLocked(state: EnvironmentState, store: StateStore, config: WtConfig, cwd: string, progress?: ProgressReporter) {
+  const { sourceWorktreePath: sourceRoot } = state
+  const current = {
+    ...state,
+    retiredVolumes: [
+      ...state.retiredVolumes ?? [],
+    ],
+  }
+  const source = (await store.list()).find(item => item.projectName === state.sourceProject)
+  const sources = await resolveSourceVolumes(state.sourceProject, sourceRoot, state.composeFiles, source?.volumes, state.volumes)
+  const image = Object.keys(sources).length
+    ? await prepareVolumeCopy(sourceRoot)
+    : ''
+  await store.save({ ...current, status: 'resetting' })
+  try {
+    const volumes = await runStep(progress, 'Cloning fresh Docker volumes', async () => cloneNamedVolumes(sources, state, sourceRoot, image, async (volume) => {
+      current.retiredVolumes.push(volume)
+      await store.save({ ...current, status: 'resetting' })
+    }))
+    await runStep(progress, 'Stopping Docker Compose services', async () => downEnvironment(state, cwd, false))
+    if (config.copy.length > 0)
+      await runStep(progress, 'Refreshing configured files', async () => copyConfiguredPaths(sourceRoot, state.path, config.copy))
+    await validateWorktreeHooks(config.hooks, state.path)
+    await writeVolumeOverride(state.overridePath, volumes)
+    const refreshed = new Set(Object.values(volumes))
+    current.retiredVolumes = [
+      ...current.retiredVolumes.filter(volume => !refreshed.has(volume)),
+      ...Object.values(state.volumes),
+    ]
+    current.volumes = volumes
+    await store.save({ ...current, status: 'resetting' })
+    const targetComposeFiles = await composeFilesForWorktree(state.composeFiles, sourceRoot, state.path)
+    await startWithHooks(config.hooks, {
+      ...current,
+      targetComposeFiles,
+      sourceComposeFiles: [
+        ...state.composeFiles,
+        ...(source
+          ? [source.overridePath]
+          : []),
+      ],
+    }, progress)
+    await runStep(progress, 'Removing old cloned Docker volumes', async () => removeClonedVolumes(current, cwd, Object.values(volumes)))
+    const { error: _error, retiredVolumes: _retired, ...ready } = current
+    await store.save({ ...ready, status: 'ready' })
+  }
+  catch (error) {
+    await store.save({ ...current, status: 'failed', error: (error as Error).message })
+    throw error
+  }
+}
+
+async function exists(path: string) {
+  try {
+    await access(path)
+    return true
+  }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return false
+    throw error
+  }
+}
+
+async function checkUnchanged(store: StateStore, state: EnvironmentState) {
+  if (JSON.stringify(await store.get(state.name)) !== JSON.stringify(state))
+    throw new Error(`Worktree ${state.name} changed while waiting. Retry the command.`)
+}
+
+async function downEnvironment(state: EnvironmentState, cwd: string, removeImages: boolean) {
+  const filter = `label=com.docker.compose.project=${state.projectName}`
+  const containers = (await docker(['ps', '-aq', '--filter', filter], cwd)).split(/\s+/).filter(Boolean)
+  if (containers.length) {
+    await docker(['stop', ...containers], cwd)
+    await docker(['rm', '--volumes', ...containers], cwd)
+  }
+  for (const resource of ['network', 'volume']) {
+    const names = (await docker([
+      resource,
+      'ls',
+      '--filter',
+      filter,
+      '--format',
+      '{{.Name}}',
+    ], cwd)).split(/\s+/).filter(Boolean)
+    if (names.length)
+      await docker([resource, 'rm', ...names], cwd)
+  }
+  if (removeImages) {
+    const images = (await docker([
+      'image',
+      'ls',
+      '--filter',
+      filter,
+      '--format',
+      '{{.Repository}}:{{.Tag}}',
+    ], cwd)).split(/\s+/).filter(image => image.startsWith(`${state.projectName}-`) && !image.endsWith(':<none>'))
+    if (images.length)
+      await docker(['image', 'rm', ...images], cwd)
+  }
+}
+
 async function requestConfirmation(request: ConfirmationRequest, confirm?: ConfirmationHandler) {
+  checkInterrupted()
   if (confirm)
     return confirm(request)
   process.stderr.write(formatConfirmation(request))
-  const answer = await new Promise<string>(resolveAnswer => process.stdin.once('data', data => resolveAnswer(String(data).trim())))
-  return /^y(?:es)?$/i.test(answer)
+  const input = createInterface({ input: process.stdin, terminal: false })
+  try {
+    const signal = currentSignal()
+    const answer = await Promise.race([
+      input.question('', { signal }),
+      once(input, 'close', { signal }).then(() => ''),
+    ])
+    return /^y(?:es)?$/i.test(answer.trim())
+  }
+  finally { input.close() }
 }

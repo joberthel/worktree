@@ -1,32 +1,227 @@
 #!/usr/bin/env node
+import type { ConfirmationHandler } from './operations/confirmation.js'
+import type { ProgressReporter } from './operations/progress.js'
+import { readFileSync } from 'node:fs'
 import process from 'node:process'
-import Pastel from 'pastel'
-import { composeOperation, resolveEnvironmentName } from './operations/manage.js'
+import { parseArgs } from 'node:util'
+import { createEnvironment } from './operations/create.js'
+import { composeOperation, inspectEnvironment, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/manage.js'
+import { ProcessFailure, withOperationSignal } from './operations/process.js'
+import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
+import { showOperation } from './ui/show-operation.js'
 
-const app = new Pastel({ name: 'wt', version: '0.0.1', importMeta: import.meta })
-const args = process.argv.slice(2)
-if (args[0] === 'docker') {
-  const separator = args.indexOf('--')
-  if ((separator !== 1 && separator !== 2) || args[1] === '') {
-    process.stderr.write('Usage: wt docker [worktree name] -- <compose arguments...>\n')
-    process.exitCode = 2
-  }
-  else {
-    try {
-      const name = await resolveEnvironmentName(separator === 2
-        ? args[1]
-        : undefined, process.cwd())
-      await composeOperation(name, 'docker', args.slice(separator + 1), process.cwd())
-    }
-    catch (error) {
-      process.stderr.write(`${formatStatus(`wt docker failed: ${error instanceof Error
-        ? error.message
-        : String(error)}`, 'error')}\n`)
-      process.exitCode = 1
-    }
+const description = 'Manage isolated Git worktrees with Docker Compose.'
+const help = {
+  create: ['<name> [--branch <branch> | --from <ref>]', 'Create an environment'],
+  ls: ['', 'List managed environments'],
+  info: ['[name]', 'Show environment details'],
+  start: ['[name]', 'Start services'],
+  stop: ['[name]', 'Stop services'],
+  restart: ['[name]', 'Restart services'],
+  docker: ['[name] -- <compose arguments...>', 'Run a Compose command'],
+  reset: ['[name] [--force]', 'Refresh files and volumes from the source'],
+  rm: ['<name> [--force]', 'Remove an environment and keep its branch'],
+} as const
+
+type Command = keyof typeof help
+
+class UsageError extends Error {}
+class Interrupted extends Error {
+  constructor(readonly signal: 'SIGINT' | 'SIGTERM') {
+    super(`Interrupted by ${signal}.`)
   }
 }
-else {
-  await app.run()
+
+function usage(command?: Command) {
+  if (command !== undefined) {
+    const [args, details] = help[command]
+    return `Usage: ${`wt ${command} ${args}`.trimEnd()}\n\n${details}`
+  }
+  const commands = Object.entries(help).map(([name, [args, details]]) => `  ${name.padEnd(8)} ${args.padEnd(43)} ${details}`).join('\n')
+  return `${description}\n\nUsage: wt <command>\n\n${commands}\n\n  -h, --help     Show help\n  -v, --version  Show the version`
+}
+
+function formatInfo(state: Awaited<ReturnType<typeof inspectEnvironment>>) {
+  return [
+    `Worktree: ${state.name}`,
+    `Branch:   ${state.branch}`,
+    `Status:   ${state.status}`,
+    `Path:     ${state.path}`,
+    `Compose:  ${state.projectName}`,
+    ...(state.error !== undefined
+      ? [`Error:    ${state.error}`]
+      : []),
+    `Containers: ${state.containers.length ? '' : 'none'}`,
+    ...state.containers.map(container => `  ${container}`),
+    `Volumes: ${Object.keys(state.volumes).length
+      ? ''
+      : 'none'}`,
+    ...Object.entries(state.volumes).map(([logical, volume]) => `  ${logical} → ${volume}`),
+  ].join('\n')
+}
+
+async function main(argv: string[], signal: AbortSignal, interrupt: () => void) {
+  const [command, ...args] = argv[0] === '--'
+    ? argv.slice(1)
+    : argv
+  if (!command || command === '-h' || command === '--help') {
+    process.stdout.write(`${usage()}\n`)
+    return
+  }
+  if (command === 'help') {
+    const [topic] = args
+    if (topic !== undefined && !Object.hasOwn(help, topic))
+      throw new UsageError(`Unknown command ${topic}. Run wt --help to see available commands.`)
+    process.stdout.write(`${usage(topic as Command | undefined)}\n`)
+    return
+  }
+  if (command === '-v' || command === '--version') {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+    process.stdout.write(`${pkg.version}\n`)
+    return
+  }
+  if (!Object.hasOwn(help, command))
+    throw new UsageError(`Unknown command ${command}. Run wt --help to see available commands.`)
+  const action = command as Command
+  const separator = args.indexOf('--')
+  const ownArgs = separator === -1
+    ? args
+    : args.slice(0, separator)
+  if (ownArgs.includes('--help') || ownArgs.includes('-h')) {
+    process.stdout.write(`${usage(action)}\n`)
+    return
+  }
+  const cwd = process.cwd()
+  if (action === 'docker') {
+    await dispatchDocker(args, cwd)
+    return
+  }
+  const result = await showOperation(`Running wt ${action}`, async (report, confirm) => withOperationSignal(signal, async () => runCommand(action, args, cwd, {
+    report,
+    confirm,
+    signal,
+  })), interrupt)
+  signal.throwIfAborted()
+  process.stdout.write(`${result}\n`)
+}
+
+async function dispatchDocker(args: string[], cwd: string) {
+  const separator = args.indexOf('--')
+  if ((separator !== 0 && separator !== 1) || args.length <= separator + 1 || (separator === 1 && !args[0]))
+    throw new UsageError(usage('docker'))
+  const name = await resolveEnvironmentName(separator === 1
+    ? args[0]
+    : undefined, cwd)
+  try {
+    await composeOperation(name, 'docker', args.slice(separator + 1), cwd)
+  }
+  catch (error) {
+    if (!(error instanceof ProcessFailure))
+      throw error
+    process.exitCode = error.exitCode
+  }
+}
+
+async function runCommand(
+  action: Exclude<Command, 'docker'>,
+  args: string[],
+  cwd: string,
+  { report, confirm, signal }: { report: ProgressReporter, confirm?: ConfirmationHandler, signal: AbortSignal },
+) {
+  const { positionals: [name, extra], values } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: action === 'create'
+      ? {
+          branch: { type: 'string' },
+          from: { type: 'string' },
+        }
+      : action === 'reset' || action === 'rm'
+        ? {
+            force: { type: 'boolean' },
+          }
+        : {},
+  })
+  if (extra !== undefined || (action === 'ls' && name !== undefined) || ((action === 'create' || action === 'rm') && !name))
+    throw new UsageError(usage(action))
+
+  if (action === 'create') {
+    const options = { branch: values.branch as string | undefined, from: values.from as string | undefined }
+    const result = await createEnvironment(name, options, cwd, report)
+    return formatStatus(`Created ${name} at ${result.path} (${result.projectName})`, 'success')
+  }
+  if (action === 'ls') {
+    const states = await listEnvironments(cwd)
+    return states.length
+      ? formatEnvironmentTable(states)
+      : 'No managed worktrees. Create one with wt create <name>.'
+  }
+  const target = await resolveEnvironmentName(name, cwd)
+  if (action === 'info')
+    return formatInfo(await inspectEnvironment(target, cwd))
+  if (action === 'rm' || action === 'reset') {
+    const confirmUntilInterrupted: ConfirmationHandler | undefined = confirm
+      ? async request => abortable(confirm(request), signal)
+      : undefined
+    const change = action === 'rm'
+      ? removeEnvironment
+      : resetEnvironment
+    const completed = await change(target, cwd, values.force === true, confirmUntilInterrupted, report)
+    if (!completed) {
+      return action === 'rm'
+        ? 'Removal cancelled'
+        : 'Reset cancelled'
+    }
+    return formatStatus(`${action === 'rm'
+      ? 'Removed'
+      : 'Reset'} ${target}`, 'success')
+  }
+  await composeOperation(target, action, [], cwd, report)
+  return formatStatus(`${{ start: 'Started', stop: 'Stopped', restart: 'Restarted' }[action]} ${target}`, 'success')
+}
+
+async function abortable<T>(work: Promise<T>, signal: AbortSignal) {
+  signal.throwIfAborted()
+  let abort: () => void
+  const interruption = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try {
+    return await Promise.race([work, interruption])
+  }
+  finally {
+    signal.removeEventListener('abort', abort!)
+  }
+}
+
+const controller = new AbortController()
+const interrupt = () => controller.abort(new Interrupted('SIGINT'))
+const terminate = () => controller.abort(new Interrupted('SIGTERM'))
+process.on('SIGINT', interrupt)
+process.on('SIGTERM', terminate)
+process.stdout.on('error', (error) => {
+  if ((error as NodeJS.ErrnoException).code !== 'EPIPE')
+    throw error
+})
+try {
+  await withOperationSignal(controller.signal, async () => main(process.argv.slice(2), controller.signal, interrupt))
+}
+catch (error) {
+  const reason = controller.signal.aborted ? controller.signal.reason as Interrupted : error
+  process.exitCode = reason instanceof Interrupted
+    ? reason.signal === 'SIGINT'
+      ? 130
+      : 143
+    : reason instanceof UsageError || (reason as NodeJS.ErrnoException)?.code?.startsWith('ERR_PARSE_ARGS')
+      ? 2
+      : 1
+  process.stderr.write(`${formatStatus(reason instanceof Error
+    ? reason.message
+    : String(reason), 'error')}\n`)
+}
+finally {
+  process.off('SIGINT', interrupt)
+  process.off('SIGTERM', terminate)
 }

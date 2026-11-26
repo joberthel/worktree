@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCreateHooks, runHook, validateHook, validateSourceHooks } from './hooks.js'
 
 const run = vi.hoisted(() => vi.fn())
-vi.mock('./process.js', () => ({ run }))
+vi.mock('./process.js', async original => ({
+  ...await original<typeof import('./process.js')>(),
+  run,
+}))
 
 const directories: string[] = []
 const environment = {
@@ -14,6 +17,10 @@ const environment = {
   projectName: 'wt-repo-feature--login',
   sourceWorktreePath: '/repo/main',
   sourceProject: 'main-project',
+  branch: 'topic',
+  targetComposeFiles: ['/repo/feature/compose.yml'],
+  sourceComposeFiles: ['/repo/main/compose.yml'],
+  overridePath: '/repo/main/.git/wt/override.yml',
 }
 beforeEach(() => {
   run.mockReset()
@@ -31,17 +38,17 @@ describe('startup hooks', () => {
     await chmod(scriptPath, 0o755)
     await expect(validateHook('start.sh', root)).resolves.toBeUndefined()
     await expect(validateHook({ script: 'echo inline' }, root)).resolves.toBeUndefined()
-    await expect(validateHook('missing.sh', root)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(validateHook('missing.sh', root)).rejects.toThrow('missing.sh is missing or not executable')
   })
 
   it('runs path hooks directly and inline scripts through sh with the same environment', async () => {
     const env = { WORKTREE_NAME: 'feature' }
     run.mockResolvedValue('')
     await runHook('scripts/start.sh', '/repo/feature', env)
-    expect(run).toHaveBeenNthCalledWith(1, resolve('/repo/feature', 'scripts/start.sh'), [], '/repo/feature', env, true)
+    expect(run).toHaveBeenNthCalledWith(1, resolve('/repo/feature', 'scripts/start.sh'), [], '/repo/feature', { env, onOutput: undefined })
     const script = 'set -eu\necho "$WORKTREE_NAME"'
     await runHook({ script }, '/repo/feature', env)
-    expect(run).toHaveBeenNthCalledWith(2, '/bin/sh', ['-c', script], '/repo/feature', env, true)
+    expect(run).toHaveBeenNthCalledWith(2, '/bin/sh', ['-c', script], '/repo/feature', { env, onOutput: undefined })
   })
 
   it('captures hook output instead of inheriting the terminal when an observer is provided', async () => {
@@ -49,9 +56,9 @@ describe('startup hooks', () => {
     const onOutput = vi.fn()
     run.mockResolvedValue('logged')
     await runHook('scripts/before.sh', '/repo/feature', env, onOutput)
-    expect(run).toHaveBeenCalledWith(resolve('/repo/feature', 'scripts/before.sh'), [], '/repo/feature', env, false, onOutput)
+    expect(run).toHaveBeenCalledWith(resolve('/repo/feature', 'scripts/before.sh'), [], '/repo/feature', { env, onOutput })
     await runHook({ script: 'echo inline' }, '/repo/feature', env, onOutput)
-    expect(run).toHaveBeenCalledWith('/bin/sh', ['-c', 'echo inline'], '/repo/feature', env, false, onOutput)
+    expect(run).toHaveBeenCalledWith('/bin/sh', ['-c', 'echo inline'], '/repo/feature', { env, onOutput })
   })
 
   it('validates source hooks against the source checkout', async () => {
@@ -72,7 +79,7 @@ describe('startup hooks', () => {
     }, root)).resolves.toBeUndefined()
     await expect(validateSourceHooks({
       source: { after_create: 'missing.sh' },
-    }, root)).rejects.toMatchObject({ code: 'ENOENT' })
+    }, root)).rejects.toThrow('missing.sh is missing or not executable')
   })
 
   it('runs source hooks in the source checkout around the worktree hooks', async () => {
@@ -112,14 +119,18 @@ describe('startup hooks', () => {
         '/repo/main',
       ],
     ])
+    expect(run.mock.calls[1][3].env.COMPOSE_FILE).toBe('/repo/feature/compose.yml:/repo/main/.git/wt/override.yml')
+    expect(run.mock.calls[0][3].env.COMPOSE_FILE).toBe('/repo/main/compose.yml')
     const shared = {
+      WORKTREE_ORIGINAL_NAME: 'feature/login',
+      WORKTREE_BRANCH: 'topic',
       WORKTREE_NAME: 'feature--login',
       WORKTREE_PATH: '/repo/feature',
       WORKTREE_COMPOSE_PROJECT_NAME: 'wt-repo-feature--login',
       SOURCE_WORKTREE_PATH: '/repo/main',
       SOURCE_COMPOSE_PROJECT_NAME: 'main-project',
     }
-    expect(run.mock.calls.map(call => call[3])).toEqual([
+    expect(run.mock.calls.map(call => call[3].env)).toEqual([
       expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'main-project' }),
       expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'wt-repo-feature--login' }),
       expect.objectContaining({ ...shared, COMPOSE_PROJECT_NAME: 'wt-repo-feature--login' }),
