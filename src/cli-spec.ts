@@ -14,8 +14,12 @@ interface CommandSpec {
   summary: string
   /** Options of this command, without the leading `--`. */
   options: Readonly<Record<string, OptionType>>
-  /** The first positional argument names an existing environment. */
-  environment: boolean
+  /**
+   * Whether the first positional argument names an existing environment, and
+   * which ones completion offers: all of them, or only those whose services
+   * run or do not run.
+   */
+  environment: false | 'any' | 'running' | 'stopped'
   /** Accepts `--format` and `-w`. */
   shared: boolean
 }
@@ -39,49 +43,49 @@ export const commands = {
     usage: '[name]',
     summary: 'Show environment details',
     options: {},
-    environment: true,
+    environment: 'any',
     shared: true,
   },
   start: {
     usage: '[name]',
     summary: 'Start services',
     options: {},
-    environment: true,
+    environment: 'stopped',
     shared: true,
   },
   stop: {
     usage: '[name]',
     summary: 'Stop services',
     options: {},
-    environment: true,
+    environment: 'running',
     shared: true,
   },
   restart: {
     usage: '[name]',
     summary: 'Restart services',
     options: {},
-    environment: true,
+    environment: 'running',
     shared: true,
   },
   docker: {
     usage: '[name] -- <compose arguments...>',
     summary: 'Run a Compose command',
     options: {},
-    environment: true,
+    environment: 'any',
     shared: false,
   },
   reset: {
     usage: '[name] [--force]',
     summary: 'Refresh files and volumes from the source',
     options: { force: 'boolean' },
-    environment: true,
+    environment: 'any',
     shared: true,
   },
   rm: {
     usage: '<name> [--force]',
     summary: 'Remove an environment and keep its branch',
     options: { force: 'boolean' },
-    environment: true,
+    environment: 'any',
     shared: true,
   },
   completion: {

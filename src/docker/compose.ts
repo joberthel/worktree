@@ -8,11 +8,12 @@ import { run } from '../operations/process.js'
 import { writeAtomicFile } from '../state/atomic-file.js'
 import { StateStore } from '../state/store.js'
 
-export async function docker(args: string[], cwd: string, project?: string): Promise<string> {
+export async function docker(args: string[], cwd: string, { project, timeout }: { project?: string, timeout?: number } = {}): Promise<string> {
   return run('docker', args, cwd, {
     env: project !== undefined
       ? { ...process.env, COMPOSE_PROJECT_NAME: project }
       : process.env,
+    timeout,
   })
 }
 
@@ -109,7 +110,7 @@ export async function resolveSourceVolumes(
     'config',
     '--format',
     'json',
-  ]), cwd, project)) as { volumes?: Record<string, { name?: string, external?: boolean }> }
+  ]), cwd, { project })) as { volumes?: Record<string, { name?: string, external?: boolean }> }
   const listed = await docker([
     'volume',
     'ls',

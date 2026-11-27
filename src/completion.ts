@@ -22,6 +22,8 @@ export type Completion
 
 export interface CompletionSources {
   environments: (cwd: string) => Promise<{ name: string, branch: string }[]>
+  /** Names of the environments whose services run. It may fail when Docker does not answer. */
+  running: (cwd: string) => Promise<Set<string>>
   branches: (cwd: string) => Promise<string[]>
 }
 
@@ -70,8 +72,25 @@ function optionCandidates(command: Command) {
   )
 }
 
+/**
+ * The environments a command applies to. When Docker cannot tell which
+ * services run, all environments are offered rather than none.
+ */
+async function applicableEnvironments(command: Command, cwd: string, sources: CompletionSources) {
+  const wanted = commands[command].environment
+  const [environments, running] = await Promise.all([
+    sources.environments(cwd),
+    wanted === 'running' || wanted === 'stopped'
+      ? sources.running(cwd).catch(() => undefined)
+      : undefined,
+  ])
+  return running === undefined
+    ? environments
+    : environments.filter(({ name }) => running.has(name) === (wanted === 'running'))
+}
+
 async function environmentCandidates(command: Command, cwd: string, sources: CompletionSources) {
-  const environments = await sources.environments(cwd)
+  const environments = await applicableEnvironments(command, cwd, sources)
   return values(
     ...environments.map(({ name, branch }) => ({ value: name, description: branch || '(detached)' })),
     ...(command === 'docker'
@@ -143,7 +162,7 @@ async function completeArguments(
   }
   if (command === 'completion')
     return values(...shells.map(value => ({ value, description: '' })))
-  return commands[command].environment
+  return commands[command].environment !== false
     ? environmentCandidates(command, await cwd(), sources)
     : none
 }

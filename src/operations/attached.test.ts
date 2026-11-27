@@ -7,7 +7,7 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachedStore, StateStore } from '../state/store.js'
-import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './commands.js'
+import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './commands.js'
 
 const execFileAsync = promisify(execFile)
 const mocks = vi.hoisted(() => ({
@@ -145,6 +145,12 @@ describe('creating attached worktrees', () => {
       { name: 'demo/feat/x', branch: '' },
     ])
     expect(mocks.docker).toHaveBeenCalledTimes(dockerCalls)
+    expect(await runningEnvironmentNames(plugin, 1000)).toEqual(new Set(['feat/x']))
+    expect(await runningEnvironmentNames(host, 1000)).toEqual(new Set(['demo/feat/x']))
+    expect(mocks.docker).toHaveBeenLastCalledWith(expect.arrayContaining(['ps']), host, { timeout: 1000 })
+    mocks.docker.mockResolvedValue(`${projectName}\texited\tExited (137) 1 minute ago`)
+    expect(await runningEnvironmentNames(plugin, 1000)).toEqual(new Set())
+    mocks.docker.mockResolvedValue(`${projectName}\trunning\tUp 1 minute`)
     expect(await inspectEnvironment('feat/x', plugin)).toMatchObject({
       name: 'feat/x',
       path: pluginWorktree,

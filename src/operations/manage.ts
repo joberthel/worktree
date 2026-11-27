@@ -89,7 +89,7 @@ export async function listEnvironments(cwd: string) {
 }
 
 /** Reads all Compose containers once and returns a summary lookup by project name. */
-export async function dockerStatuses(cwd: string) {
+export async function dockerStatuses(cwd: string, timeout?: number) {
   const output = await docker([
     'ps',
     '-a',
@@ -97,7 +97,7 @@ export async function dockerStatuses(cwd: string) {
     'label=com.docker.compose.project',
     '--format',
     '{{.Label "com.docker.compose.project"}}\t{{.State}}\t{{.Status}}',
-  ], cwd)
+  ], cwd, { timeout })
   const rows = output.split('\n').map(row => row.split('\t'))
   return (projectName: string) => {
     const statuses = rows.filter(([project]) => project === projectName)

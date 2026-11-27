@@ -9,6 +9,7 @@ function sources(): CompletionSources {
       { name: 'feature/login', branch: 'feature/login' },
       { name: 'review', branch: '' },
     ]),
+    running: vi.fn(async () => new Set(['review'])),
     branches: vi.fn(async () => ['main', 'origin/topic']),
   }
 }
@@ -61,12 +62,29 @@ describe('complete: environments', () => {
 
   it.each([
     'info',
-    'start',
-    'stop',
-    'restart',
     'reset',
-  ])('offers environment names for %s', async (command) => {
-    expect(await valuesFor(command, '')).toEqual(['feature/login', 'review'])
+    'rm',
+  ])('offers all environment names for %s without asking Docker', async (command) => {
+    const given = sources()
+    const completion = await complete([command, ''], given)
+    expect(completion.kind === 'values' && completion.values.map(({ value }) => value)).toEqual(['feature/login', 'review'])
+    expect(given.running).not.toHaveBeenCalled()
+  })
+
+  it('offers only running environments for stop and restart', async () => {
+    expect(await valuesFor('stop', '')).toEqual(['review'])
+    expect(await valuesFor('restart', '')).toEqual(['review'])
+  })
+
+  it('offers only environments that do not run for start', async () => {
+    expect(await valuesFor('start', '')).toEqual(['feature/login'])
+  })
+
+  it('offers all environments when Docker cannot tell which run', async () => {
+    const given = sources()
+    vi.mocked(given.running).mockRejectedValue(new Error('timed out'))
+    const completion = await complete(['stop', ''], given)
+    expect(completion.kind === 'values' && completion.values.map(({ value }) => value)).toEqual(['feature/login', 'review'])
   })
 
   it('offers nothing for the new name of create or after the name', async () => {

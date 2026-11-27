@@ -91,6 +91,26 @@ export async function listEnvironmentNames(cwd: string) {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/**
+ * Names of the environments whose Compose services run. It asks Docker once
+ * and gives up after `timeout` milliseconds, so it suits shell completion.
+ */
+export async function runningEnvironmentNames(cwd: string, timeout: number) {
+  const { gitCommonDir } = await repositoryInfo(cwd)
+  const [own, attached, dockerStatus] = await Promise.all([
+    new StateStore(gitCommonDir).list(),
+    new AttachedStore(gitCommonDir).list(),
+    manage.dockerStatuses(cwd, timeout),
+  ])
+  const projects = [
+    ...own,
+    ...await Promise.all(attached.map(async state => ({ name: state.name, projectName: (await attachedHost(state))?.projectName }))),
+  ]
+  return new Set(projects
+    .filter(({ projectName }) => projectName !== undefined && dockerStatus(projectName).startsWith('running'))
+    .map(({ name }) => name))
+}
+
 export async function inspectEnvironment(name: string, cwd: string) {
   const target = await findAttached(name, cwd)
   if (target === undefined)

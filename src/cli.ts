@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util'
 import { commands, extractWorkingDir, isCommand, parseOptions, shells, UsageError, workingDirectory } from './cli-spec.js'
 import { complete, completionScripts, formatCompletion } from './completion.js'
 import { listBranches } from './git/repository.js'
-import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName } from './operations/commands.js'
+import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './operations/commands.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { formatEnvironmentInfo } from './ui/environment-info.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
@@ -75,10 +75,14 @@ function printBuiltin(command: string | undefined, [topic]: string[]) {
   return false
 }
 
+/** How long completion waits for Docker before it offers every environment. */
+const completionDockerTimeout = 1500
+
 /** Answers the shell completion scripts. It prints nothing on failure, so a broken repository never garbles the prompt. */
 async function printCompletion(words: string[]) {
   const completion = await complete(words, {
     environments: listEnvironmentNames,
+    running: async cwd => runningEnvironmentNames(cwd, completionDockerTimeout),
     branches: listBranches,
   }).catch(() => undefined)
   if (completion !== undefined)

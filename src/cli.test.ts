@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   removeEnvironment: vi.fn(),
   resetEnvironment: vi.fn(),
   resolveEnvironmentName: vi.fn(),
+  runningEnvironmentNames: vi.fn(),
 }))
 
 vi.mock('./operations/commands.js', () => mocks)
@@ -283,6 +284,17 @@ describe('cLI dispatch', () => {
     ])
     await cli('__complete', '--', 'info', '')
     expect(stdout).toHaveBeenCalledWith('values\nreview\ttopic\n')
+  })
+
+  it('completes only running environments for stop and bounds the Docker query', async () => {
+    mocks.listEnvironmentNames.mockResolvedValue([
+      { name: 'review', branch: 'topic' },
+      { name: 'idle', branch: 'main' },
+    ])
+    mocks.runningEnvironmentNames.mockResolvedValue(new Set(['review']))
+    await cli('__complete', '--', 'stop', '')
+    expect(stdout).toHaveBeenCalledWith('values\nreview\ttopic\n')
+    expect(mocks.runningEnvironmentNames).toHaveBeenCalledWith(process.cwd(), expect.any(Number))
   })
 
   it('prints nothing when completion fails', async () => {

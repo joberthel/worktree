@@ -94,7 +94,7 @@ source <(wt completion zsh)
 eval "$(wt completion bash)"
 ```
 
-In zsh you can instead save the script as `_wt` in a directory on your `fpath`. In bash, use `eval` as shown: the bash 3.2 that ships with macOS cannot `source` a process substitution. Worktree names are read from `wt`'s state files, not from Docker, so completion stays fast.
+In zsh you can instead save the script as `_wt` in a directory on your `fpath`. In bash, use `eval` as shown: the bash 3.2 that ships with macOS cannot `source` a process substitution. Worktree names are read from `wt`'s state files. Only `wt start`, `wt stop` and `wt restart` also ask Docker, to offer just the worktrees that are stopped or running. If Docker does not answer within 1.5 seconds, they offer every worktree.
 
 ### JSON output
 
