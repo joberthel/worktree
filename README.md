@@ -10,9 +10,15 @@
 - `wt` discovers the running Compose project for the current checkout. Start that project with the Git checkout root as the Compose project directory before creating a worktree.
 - State and Compose volume overrides are stored in the repository's shared Git metadata, so they are available from any linked worktree.
 
-## Install from this repository
+## Install
 
-Supported platforms are macOS and Linux. You need Node.js 22 or newer, Git, and Docker Compose 2.24.4 or newer. From a clone of this repository, use pnpm to build and install a packaged copy:
+Supported platforms are macOS and Linux. You need Node.js 22 or newer, Git, and Docker Compose 2.24.4 or newer. Install the CLI globally from npm:
+
+```sh
+npm install --global @joberthel/worktree
+```
+
+To install from a clone of this repository instead, build and install a packaged copy with pnpm:
 
 ```sh
 pnpm install
