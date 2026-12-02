@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 import type { Command, Shell } from './cli-spec.js'
+import type { ListFilter } from './list-filter.js'
 import type { ConfirmationHandler } from './operations/confirmation.js'
 import type { ProgressReporter } from './operations/progress.js'
 import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
-import { commands, extractWorkingDir, isCommand, parseOptions, shells, UsageError, workingDirectory } from './cli-spec.js'
+import { commandOptions, commands, extractWorkingDir, isCommand, parseOptions, shells, UsageError, workingDirectory } from './cli-spec.js'
 import { complete, completionScripts, formatCompletion } from './completion.js'
 import { listBranches } from './git/repository.js'
+import { hasListFilter, matchesListFilter, parseListFilter } from './list-filter.js'
 import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './operations/commands.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { formatEnvironmentInfo } from './ui/environment-info.js'
@@ -38,15 +40,26 @@ function usage(command?: Command) {
   if (command !== undefined) {
     const { usage: args, summary, shared } = commands[command]
     const options = [
+      ...commandOptions(command).map(([name, { value, description }]) => [
+        value === undefined
+          ? `--${name}`
+          : `--${name} ${value}`,
+        description,
+      ]),
       ...(command === 'completion'
         ? []
-        : ['  -w, --working-dir <dir>  Run as if wt was started in <dir>']),
+        : [
+            ['-w, --working-dir <dir>', 'Run as if wt was started in <dir>'],
+          ]),
       ...(shared
-        ? ['  --format <text|json>     Output format (default: text)']
+        ? [
+            ['--format <text|json>', 'Output format (default: text)'],
+          ]
         : []),
     ]
+    const width = Math.max(...options.map(([flags]) => flags.length))
     const optionList = options.length
-      ? `\n\nOptions:\n${options.join('\n')}`
+      ? `\n\nOptions:\n${options.map(([flags, text]) => `  ${flags.padEnd(width)}  ${text}`).join('\n')}`
       : ''
     return `Usage: ${`wt ${command} ${args}`.trimEnd()}\n\n${summary}${optionList}`
   }
@@ -128,8 +141,9 @@ async function main(argv: string[], signal: AbortSignal, interrupt: () => void) 
     await dispatchDocker(args, cwd)
     return
   }
-  const { format, positionals, values } = parseCommandArgs(action, args)
+  const { format, filter, positionals, values } = parseCommandArgs(action, args)
   const result = await showOperation(`Running wt ${action}`, async (report, confirm) => withOperationSignal(signal, async () => runCommand(action, positionals, values, cwd, {
+    filter,
     report,
     confirm,
     signal,
@@ -174,7 +188,10 @@ function parseCommandArgs(action: OperationCommand, args: string[]) {
   const format = values.format ?? 'text'
   if (!isFormat(format))
     throw new UsageError(`Unknown format ${String(format)}. Use --format text or --format json.`)
-  return { format, positionals, values }
+  const filter = parseListFilter(Array.isArray(values.filter)
+    ? values.filter as string[]
+    : [])
+  return { format, filter, positionals, values }
 }
 
 function isFormat(value: unknown): value is Format {
@@ -186,7 +203,7 @@ async function runCommand(
   [name]: string[],
   values: Record<string, unknown>,
   cwd: string,
-  { report, confirm, signal }: { report: ProgressReporter, confirm?: ConfirmationHandler, signal: AbortSignal },
+  { filter, report, confirm, signal }: { filter: ListFilter, report: ProgressReporter, confirm?: ConfirmationHandler, signal: AbortSignal },
 ): Promise<CommandResult> {
   if (action === 'create') {
     const options = { branch: values.branch as string | undefined, from: values.from as string | undefined }
@@ -203,11 +220,13 @@ async function runCommand(
     }
   }
   if (action === 'ls') {
-    const states = await listEnvironments(cwd)
+    const states = (await listEnvironments(cwd)).filter(state => matchesListFilter(state, filter))
     return {
       text: states.length
         ? formatEnvironmentTable(states)
-        : 'No managed worktrees. Create one with wt create <name>.',
+        : hasListFilter(filter)
+          ? 'No managed worktrees match the filter.'
+          : 'No managed worktrees. Create one with wt create <name>.',
       json: environmentListJson(states),
     }
   }

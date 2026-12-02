@@ -15,7 +15,7 @@ The fields on this page are part of the public interface and only change in a ne
 
 ## `wt ls`
 
-An array with one object per environment, sorted by name:
+An array with one object per environment, sorted by name. With [`--filter`](commands.md#filtering-the-list), only the matching environments:
 
 ```json
 [

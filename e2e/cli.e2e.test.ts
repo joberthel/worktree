@@ -52,6 +52,23 @@ describe('wt CLI', () => {
       })
   })
 
+  it('documents the ls filter and rejects unknown filters', async () => {
+    const { stdout } = await execFileAsync(process.execPath, [executable, 'ls', '--help'])
+    expect(stdout).toContain('--filter <key=value>')
+    await expect(execFileAsync(process.execPath, [
+      executable,
+      'ls',
+      '--filter',
+      'colour=red',
+    ]))
+      .rejects
+      .toMatchObject({
+        code: 2,
+        stdout: '',
+        stderr: expect.stringContaining('Unknown filter colour=red'),
+      })
+  })
+
   it('does not expose UI helpers as invokable commands', async () => {
     for (const helper of ['finish-operation', 'report-error', 'use-confirmation']) {
       await expect(execFileAsync(process.execPath, [executable, helper]))

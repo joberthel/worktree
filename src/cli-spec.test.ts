@@ -9,6 +9,13 @@ describe('parseOptions', () => {
     })
   })
 
+  it('lets repeatable options be given several times', () => {
+    expect(parseOptions('ls')).toEqual({
+      filter: { type: 'string', multiple: true },
+      format: { type: 'string' },
+    })
+  })
+
   it('leaves out --format for commands that do not share it', () => {
     expect(parseOptions('docker')).toEqual({})
     expect(parseOptions('completion')).toEqual({})
