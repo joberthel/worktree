@@ -65,13 +65,13 @@ wt rm feature/login
 | --- | --- |
 | `wt create <name> [--branch <branch> \| --from <ref>]` | Create a worktree, branch, and isolated Compose environment. |
 | `wt ls [--filter <key=value>...]` | List managed worktrees, their Docker status and, with OrbStack, their main URL. Filter by `name`, `branch` or `state`. |
-| `wt info [name]` | Show a worktree's branch, path, status, services, OrbStack domains and volumes. |
+| `wt info [name]` | Show a worktree's branch, path, status, services, published ports, OrbStack domains and volumes. |
 | `wt start [name]` | Start its Compose services. |
 | `wt stop [name]` | Stop its Compose services. |
 | `wt restart [name]` | Restart its Compose services. |
 | `wt docker [name] -- <compose args...>` | Run a Docker Compose command in that worktree's project. |
-| `wt reset [name] [--force]` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
-| `wt rm <name> [--force]` | Remove the managed environment and Git worktree while keeping its branch. |
+| `wt reset [name] [--force \| --dry-run]` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
+| `wt rm <name> [--force \| --dry-run]` | Remove the managed environment and Git worktree while keeping its branch. |
 | `wt completion <zsh\|bash>` | Print a shell completion script. |
 
 Run them from any worktree of the repository. Commands with an optional `[name]` default to the worktree that contains the current directory.
@@ -84,9 +84,9 @@ wt docker -- exec app sh   # from inside the feature/login worktree
 Two options are shared by the commands:
 
 - `-w <dir>` or `--working-dir <dir>` runs `wt` as if it was started in `<dir>`, for example for a repository in a subdirectory. It can go before or after the command, but not after `--`.
-- `--format json` prints the result as JSON on stdout, for every command except `wt docker` and `wt completion`. See [JSON output](docs/json-output.md).
+- `--format json` prints the result, or an error with a stable code, as JSON on stdout, for every command except `wt docker` and `wt completion`. Set `WT_FORMAT=json` to make it the default. See [JSON output](docs/json-output.md).
 
-`wt reset` and `wt rm` ask before they change anything. Pass `--force` to skip the question, for example in scripts. See [Commands](docs/commands.md) for how branches are resolved, the confirmation prompt, and the progress view.
+`wt reset` and `wt rm` ask before they change anything. Pass `--force` to skip the question, for example in scripts, or `--dry-run` to only see what would change. See [Commands](docs/commands.md) for how branches are resolved, the confirmation prompt, and the progress view.
 
 ### Shell completion
 
@@ -99,6 +99,16 @@ source <(wt completion zsh)
 # ~/.bashrc
 eval "$(wt completion bash)"
 ```
+
+### Coding agents
+
+The repository ships an [agent skill](skills/wt/SKILL.md) that teaches coding agents such as Claude Code, Codex or Cursor when and how to use `wt`: create an isolated environment for a task, find its ports and URLs, run Compose commands in it, and remove it only after asking you. Install it with the [`skills`](https://github.com/vercel-labs/skills) CLI:
+
+```sh
+npx skills add joberthel/worktree
+```
+
+Agents work with the [JSON output](docs/json-output.md): results, published ports, dry runs of `rm` and `reset`, and errors with stable codes.
 
 ## Configuration
 
@@ -129,12 +139,12 @@ Before you clone a database volume, stop writes to it or stop the source service
 - [Commands](docs/commands.md): branches, confirmations, progress, and shell completion in detail.
 - [Configuration](docs/configuration.md): `.wt.yml`, hooks, environment variables, and Docker volumes.
 - [Nested repositories](docs/nested-repositories.md): worktrees of a repository that lives inside another checkout.
-- [JSON output](docs/json-output.md): the output of `--format json` for scripts and coding agents.
+- [JSON output](docs/json-output.md): the output of `--format json` for scripts and coding agents, including error codes.
 - [Troubleshooting](docs/troubleshooting.md): recovering from a failed create or reset and stale locks.
 
 ## Versioning
 
-`wt` follows [Semantic Versioning](https://semver.org). Breaking changes to the following need a new major version: commands and their options, the `.wt.yml` format, the environment variables passed to hooks, and the JSON output. The state files in the Git metadata are internal and may change in any release. See the [changelog](CHANGELOG.md) for what changed.
+`wt` follows [Semantic Versioning](https://semver.org). Breaking changes to the following need a new major version: commands and their options, the `.wt.yml` format, the environment variables passed to hooks, and the JSON output including its error codes. The state files in the Git metadata are internal and may change in any release. See the [changelog](CHANGELOG.md) for what changed.
 
 ## Contributing
 

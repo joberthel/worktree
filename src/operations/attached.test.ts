@@ -228,6 +228,10 @@ describe('managing attached worktrees', () => {
     setTTY(false)
     await expect(removeEnvironment('feat/x', plugin)).rejects.toThrow('wt rm requires an interactive terminal')
     await expect(resetEnvironment('feat/x', plugin)).rejects.toThrow('wt reset requires an interactive terminal')
+    const preview = vi.fn(async () => false)
+    await expect(removeEnvironment('feat/x', plugin, false, preview)).resolves.toBe(false)
+    await expect(resetEnvironment('feat/x', plugin, false, preview)).resolves.toBe(false)
+    expect(preview).toHaveBeenCalledTimes(2)
   })
 
   it('lists no replaced paths when neither checkout copies files', async () => {

@@ -1,4 +1,5 @@
 import type { EnvironmentInfo } from './environment-info.js'
+import { portAddress } from '../docker/ports.js'
 
 /*
  * Machine-readable output for `--format json`. Each function maps internal
@@ -48,13 +49,17 @@ export function environmentInfoJson(info: EnvironmentInfo) {
           name: info.host.name,
           path: missing(info.host.path),
         },
-    containers: info.containers.map(({ name, service, state, status, address }) => ({
+    containers: info.containers.map(({ name, service, state, status, address, ports }) => ({
       name,
       service,
       state,
       status,
       hostname: address?.hostname ?? null,
       urls: address?.urls ?? [],
+      ports: ports.map(port => ({
+        ...port,
+        address: portAddress(port),
+      })),
     })),
     volumes: info.volumes,
   }

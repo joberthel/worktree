@@ -1,5 +1,6 @@
 import type { WtConfig } from '../config/schema.js'
 import type { ContainerAddress } from '../docker/orbstack.js'
+import type { PublishedPort } from '../docker/ports.js'
 import type { EnvironmentState } from '../state/store.js'
 import type { ConfirmationHandler, ConfirmationRequest } from './confirmation.js'
 import type { HookLayer } from './hooks.js'
@@ -12,6 +13,8 @@ import { createInterface } from 'node:readline/promises'
 import { configPath, loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeFilesForWorktree, docker, prepareVolumeCopy, resolveSourceVolumes, runCompose, writeVolumeOverride } from '../docker/compose.js'
 import { containerAddresses, domainsLabel, orbstackNetwork, parseDomains } from '../docker/orbstack.js'
+import { parsePorts } from '../docker/ports.js'
+import { WtError } from '../errors.js'
 import { git, repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
@@ -131,19 +134,22 @@ export interface ContainerInfo {
   status: string
   /** Custom domains from the `dev.orbstack.domains` label. */
   domains: string[]
+  /** Ports published on the host. */
+  ports: PublishedPort[]
   /** OrbStack addresses of the container, only when Docker runs on OrbStack. */
   address?: ContainerAddress
 }
 
 export function parseContainers(output: string): ContainerInfo[] {
   return output.split('\n').filter(Boolean).map((line) => {
-    const [name, service, domains = '', state, ...status] = line.split('\t')
+    const [name, service, domains = '', ports = '', state, ...status] = line.split('\t')
     return {
       name,
       service: service || name,
       state: state ?? '',
       status: status.join('\t'),
       domains: parseDomains(domains),
+      ports: parsePorts(ports),
     }
   }).sort((a, b) => a.service.localeCompare(b.service) || a.name.localeCompare(b.name))
 }
@@ -156,7 +162,7 @@ export async function inspectState(state: EnvironmentState, cwd: string) {
       '--filter',
       `label=com.docker.compose.project=${state.projectName}`,
       '--format',
-      `{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "${domainsLabel}"}}\t{{.State}}\t{{.Status}}`,
+      `{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "${domainsLabel}"}}\t{{.Ports}}\t{{.State}}\t{{.Status}}`,
     ], cwd),
     orbstackNetwork(cwd),
   ])
@@ -180,7 +186,7 @@ export async function resolveEnvironmentName(name: string | undefined, cwd: stri
     if (path === here)
       return state.name
   }
-  throw new Error('Current directory is not inside a managed worktree; pass a worktree name.')
+  throw new WtError('not_in_worktree', 'Current directory is not inside a managed worktree; pass a worktree name.')
 }
 
 export async function composeOperation(name: string, action: 'start' | 'stop' | 'restart' | 'docker', args: string[], cwd: string, progress?: ProgressReporter) {
@@ -201,7 +207,7 @@ export async function runManagedCompose(state: EnvironmentState, action: 'start'
     throw new Error(`Worktree directory is missing: ${state.path}`)
   const incomplete = state.status !== 'ready' && (state.status !== 'failed' || !await exists(state.overridePath))
   if (incomplete && action !== 'docker')
-    throw new Error(`Worktree ${name} is ${state.status}. Run wt reset ${name} to retry setup or wt rm ${name} to remove it.`)
+    throw new WtError('not_ready', `Worktree ${name} is ${state.status}. Run wt reset ${name} to retry setup or wt rm ${name} to remove it.`)
   const files = await composeFilesForWorktree(state.composeFiles, state.sourceWorktreePath, state.path)
   const command = action === 'docker'
     ? args
@@ -241,9 +247,9 @@ export async function removeEnvironment(name: string, cwd: string, force = false
   const target = await realpath(state.path).catch(() => resolve(state.path))
   const rel = relative(target, here)
   if (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-    throw new Error(`Current directory is inside ${target}; change directory before removing it.`)
-  if (!force && !process.stdin.isTTY)
-    throw new Error('wt rm requires an interactive terminal or --force.')
+    throw new WtError('inside_worktree', `Current directory is inside ${target}; change directory before removing it.`)
+  if (!force && confirm === undefined && !process.stdin.isTTY)
+    throw new WtError('confirmation_required', 'wt rm requires an interactive terminal or --force. Run it with --dry-run to see what it removes.')
   const dependents = (await store.list()).filter(item => item.sourceProject === state.projectName)
   if (!force) {
     const request = {
@@ -307,8 +313,8 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
   const { store, state } = await managed(name, cwd)
   await checkNotHosting(state, 'reset')
   const { sourceRoot, config } = await prepareReset(state, cwd)
-  if (!force && !process.stdin.isTTY)
-    throw new Error('wt reset requires an interactive terminal or --force.')
+  if (!force && confirm === undefined && !process.stdin.isTTY)
+    throw new WtError('confirmation_required', 'wt reset requires an interactive terminal or --force. Run it with --dry-run to see what it replaces.')
   if (!force) {
     const request = {
       title: `Reset worktree ${name}?`,
@@ -328,7 +334,7 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
     checkInterrupted()
     await checkUnchanged(store, state)
     if (state.status === 'removing')
-      throw new Error(`Removal of ${name} is incomplete. Retry wt rm ${name}.`)
+      throw new WtError('not_ready', `Removal of ${name} is incomplete. Retry wt rm ${name}.`)
     await resetLocked({ ...state, sourceWorktreePath: sourceRoot }, store, config, cwd, { progress })
     return true
   }
@@ -436,7 +442,7 @@ export async function exists(path: string) {
 
 export async function checkUnchanged<T extends { name: string }>(store: { get: (name: string) => Promise<T> }, state: T) {
   if (JSON.stringify(await store.get(state.name)) !== JSON.stringify(state))
-    throw new Error(`Worktree ${state.name} changed while waiting. Retry the command.`)
+    throw new WtError('changed', `Worktree ${state.name} changed while waiting. Retry the command.`)
 }
 
 async function downEnvironment(state: EnvironmentState, cwd: string, removeImages: boolean) {

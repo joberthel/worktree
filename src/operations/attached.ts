@@ -9,6 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import process from 'node:process'
 import { loadConfig } from '../config/load.js'
 import { worktreeResourceName } from '../docker/compose.js'
+import { WtError } from '../errors.js'
 import { git, repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
@@ -97,7 +98,7 @@ export async function createAttached(
   const { host, mountPath } = await locateHost(root, config.host!.path, progress)
   const attached = new AttachedStore(gitCommonDir)
   if ((await attached.list()).some(item => item.name.toLowerCase() === name.toLowerCase()))
-    throw new Error(`Worktree ${name} is already managed.`)
+    throw new WtError('already_exists', `Worktree ${name} is already managed.`)
   const plan = await planCheckout(name, options, root, progress)
   await validateHookRevision(config, root, plan.revision)
   await validateSourceHooks(config.hooks, root)
@@ -201,9 +202,9 @@ export async function removeAttached({ state, attached, store }: AttachedTarget,
   const outer = await realpath(host?.path ?? state.path).catch(() => resolve(host?.path ?? state.path))
   const here = await realpath(cwd)
   if (here === outer || isInside(outer, here))
-    throw new Error(`Current directory is inside ${outer}; change directory before removing it.`)
-  if (!force && !process.stdin.isTTY)
-    throw new Error('wt rm requires an interactive terminal or --force.')
+    throw new WtError('inside_worktree', `Current directory is inside ${outer}; change directory before removing it.`)
+  if (!force && confirm === undefined && !process.stdin.isTTY)
+    throw new WtError('confirmation_required', 'wt rm requires an interactive terminal or --force. Run it with --dry-run to see what it removes.')
   if (!force) {
     const changes = await uncommittedChanges(state.path)
     const request = {
@@ -268,8 +269,8 @@ export async function resetAttached({ state, attached, store }: AttachedTarget, 
   const config = await loadConfig(sourceRoot, state.configurationPath)
   const { sourceRoot: hostSource, config: hostConfig } = await prepareReset(host, state.host.repositoryRoot, name)
   await validateCopyAndHooks(config, sourceRoot, state.path)
-  if (!force && !process.stdin.isTTY)
-    throw new Error('wt reset requires an interactive terminal or --force.')
+  if (!force && confirm === undefined && !process.stdin.isTTY)
+    throw new WtError('confirmation_required', 'wt reset requires an interactive terminal or --force. Run it with --dry-run to see what it replaces.')
   if (!force) {
     const request = {
       title: `Reset worktree ${name}?`,
@@ -292,7 +293,7 @@ export async function resetAttached({ state, attached, store }: AttachedTarget, 
     await checkUnchanged(attached, state)
     await checkUnchanged(hostStore, host)
     if (host.status === 'removing' || state.status === 'removing')
-      throw new Error(`Removal of ${name} is incomplete. Retry wt rm ${name}.`)
+      throw new WtError('not_ready', `Removal of ${name} is incomplete. Retry wt rm ${name}.`)
     await attached.save({ ...state, status: 'resetting' })
     try {
       if (config.copy.length > 0)

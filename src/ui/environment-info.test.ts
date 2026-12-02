@@ -10,6 +10,7 @@ function container(service: string, state: string, status: string, name = `p-${s
     state,
     status,
     domains: [],
+    ports: [],
   }
 }
 
@@ -130,6 +131,57 @@ describe('formatEnvironmentInfo domains', () => {
       '  database  database.p.orb.local',
       '  web       https://shop.orb.local',
       '            https://de.shop.orb.local',
+      '',
+      'Volumes  none',
+    ])
+  })
+})
+
+describe('formatEnvironmentInfo ports', () => {
+  it('lists the published ports of each service with their host address', () => {
+    expect(formatEnvironmentInfo({
+      name: 'shop',
+      branch: 'shop',
+      status: 'ready',
+      path: '/shop',
+      projectName: 'p',
+      containers: [
+        {
+          ...container('database', 'running', 'Up 1 minute'),
+          ports: [
+            {
+              hostIp: '127.0.0.1',
+              hostPort: 55002,
+              containerPort: 3306,
+              protocol: 'tcp',
+            },
+          ],
+        },
+        {
+          ...container('web', 'running', 'Up 1 minute'),
+          ports: [
+            {
+              hostIp: '0.0.0.0',
+              hostPort: 55000,
+              containerPort: 80,
+              protocol: 'tcp',
+            },
+            {
+              hostIp: '0.0.0.0',
+              hostPort: 55001,
+              containerPort: 443,
+              protocol: 'tcp',
+            },
+          ],
+        },
+      ],
+      volumes: {},
+    }).split('\n').slice(-7)).toEqual([
+      '',
+      'Ports',
+      '  database  127.0.0.1:55002 → 3306/tcp',
+      '  web       localhost:55000 → 80/tcp',
+      '            localhost:55001 → 443/tcp',
       '',
       'Volumes  none',
     ])

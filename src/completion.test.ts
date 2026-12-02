@@ -138,6 +138,7 @@ describe('complete: options', () => {
     ])
     expect(await valuesFor('rm', 'x', '--')).toEqual([
       '--force',
+      '--dry-run',
       '--format',
       '--working-dir',
       '--help',

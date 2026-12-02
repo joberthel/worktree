@@ -51,6 +51,14 @@ describe('json output', () => {
           state: 'running',
           status: 'Up 2 minutes',
           domains: ['feature.orb.local'],
+          ports: [
+            {
+              hostIp: '0.0.0.0',
+              hostPort: 55000,
+              containerPort: 80,
+              protocol: 'tcp',
+            },
+          ],
           address: {
             hostname: 'web.wt-feature.orb.local',
             urls: ['https://feature.orb.local'],
@@ -66,6 +74,15 @@ describe('json output', () => {
         status: 'Up 2 minutes',
         hostname: 'web.wt-feature.orb.local',
         urls: ['https://feature.orb.local'],
+        ports: [
+          {
+            hostIp: '0.0.0.0',
+            hostPort: 55000,
+            containerPort: 80,
+            protocol: 'tcp',
+            address: 'localhost:55000',
+          },
+        ],
       },
     ])
   })
@@ -84,6 +101,7 @@ describe('json output', () => {
           service: 'app',
           state: 'running',
           status: 'Up 2 minutes',
+          ports: [],
           extra: 'internal',
         } as never,
       ],
@@ -104,6 +122,7 @@ describe('json output', () => {
           status: 'Up 2 minutes',
           hostname: null,
           urls: [],
+          ports: [],
         },
       ],
       volumes: { db: 'db-clone' },

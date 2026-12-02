@@ -71,8 +71,16 @@ describe('requiring confirmation for rm and reset', () => {
       projectName: 'another',
     })
     await withTTY(false, async () => {
-      await expect(removeEnvironment('feature', source)).rejects.toThrow('requires an interactive terminal')
-      await expect(resetEnvironment('feature', source)).rejects.toThrow('requires an interactive terminal')
+      await expect(removeEnvironment('feature', source)).rejects.toMatchObject({
+        code: 'confirmation_required',
+        message: expect.stringContaining('requires an interactive terminal'),
+      })
+      await expect(resetEnvironment('feature', source)).rejects.toMatchObject({ code: 'confirmation_required' })
+      // A handler, such as the one of --dry-run, can answer without a terminal.
+      const preview = vi.fn().mockResolvedValue(false)
+      await expect(removeEnvironment('feature', source, false, preview)).resolves.toBe(false)
+      await expect(resetEnvironment('feature', source, false, preview)).resolves.toBe(false)
+      expect(preview).toHaveBeenCalledTimes(2)
     })
     await withTTY(true, async () => {
       const decline = vi.fn().mockResolvedValue(false)

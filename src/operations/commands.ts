@@ -5,6 +5,7 @@ import type { ProgressReporter } from './progress.js'
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { projectUrls } from '../docker/orbstack.js'
+import { WtError } from '../errors.js'
 import { repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { attachedHost, createAttached, removeAttached, resetAttached } from './attached.js'
@@ -157,7 +158,7 @@ export async function composeOperation(name: string, action: 'start' | 'stop' | 
     return manage.composeOperation(name, action, args, cwd, progress)
   const { state } = target
   if (state.status !== 'ready' && action !== 'docker')
-    throw new Error(`Worktree ${name} is ${state.status}. Run wt reset ${name} to retry setup or wt rm ${name} to remove it.`)
+    throw new WtError('not_ready', `Worktree ${name} is ${state.status}. Run wt reset ${name} to retry setup or wt rm ${name} to remove it.`)
   const hostStore = new StateStore(state.host.gitCommonDir)
   const unlock = action === 'docker'
     ? undefined

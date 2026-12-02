@@ -6,6 +6,7 @@ import { access, lstat, mkdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { configPath, loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeFilesForWorktree, discoverComposeSource, overridePath, prepareVolumeCopy, repositoryIdentifier, resolveSourceVolumes, worktreeResourceName, writeVolumeOverride } from '../docker/compose.js'
+import { UsageError, WtError } from '../errors.js'
 import { git, refExists, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
@@ -42,11 +43,11 @@ const namePattern = /^\w[\w.-]*(?:\/\w[\w.-]*)*$/
 
 export function validateCreateInput(name: string, options: CreateOptions): void {
   if (!namePattern.test(name))
-    throw new Error('Name must be a slash-separated path of letters, digits, dots, underscores, or hyphens.')
+    throw new WtError('invalid_name', 'Name must be a slash-separated path of letters, digits, dots, underscores, or hyphens.')
   if (name.split('/').some(segment => segment.includes('..') || segment.endsWith('.') || segment.endsWith('.lock')))
-    throw new Error('Name segments must not contain .. or end with . or .lock.')
+    throw new WtError('invalid_name', 'Name segments must not contain .. or end with . or .lock.')
   if (options.branch !== undefined && options.from !== undefined)
-    throw new Error('--branch and --from cannot be used together.')
+    throw new UsageError('--branch and --from cannot be used together.')
 }
 
 export async function createEnvironment(name: string, options: CreateOptions, cwd: string, progress?: ProgressReporter) {
@@ -157,7 +158,7 @@ export async function createEnvironmentLocked(
     if (worktreeMade || await isRegistered(target, root)) {
       await store.save({ ...state, status: 'failed', error: (error as Error).message })
       const retry = nested?.retryName ?? name
-      throw new Error(`${(error as Error).message}\nRun wt reset ${retry} to retry setup or wt rm ${retry} to discard the worktree.`, { cause: error })
+      throw new WtError('setup_failed', `${(error as Error).message}\nRun wt reset ${retry} to retry setup or wt rm ${retry} to discard the worktree.`, { cause: error })
     }
     throw error
   }
@@ -166,7 +167,7 @@ export async function createEnvironmentLocked(
 async function planTarget(name: string, config: WtConfig, gitCommonDir: string, repositoryRoot: string) {
   const resourceName = worktreeResourceName(name)
   if (!resourceName)
-    throw new Error('Worktree name must contain a letter, digit, or underscore.')
+    throw new WtError('invalid_name', 'Worktree name must contain a letter, digit, or underscore.')
   const directory = await canonicalDirectory(resolveWorktreeDirectory(config.worktrees.directory, repositoryRoot))
   const repoId = repositoryIdentifier(gitCommonDir, repositoryRoot)
   return {
@@ -192,17 +193,17 @@ async function validateTarget(gitCommonDir: string, target: string, name: string
   if ((!isAbsolute(gitRelative) && gitRelative !== '..' && !gitRelative.startsWith(`..${sep}`)) || target.split(sep).some(part => part.toLowerCase() === '.git'))
     throw new Error(`Target is inside a Git directory: ${target}`)
   if (existingStates.some(item => item.name.toLowerCase() === name.toLowerCase()))
-    throw new Error(`Worktree ${name} is already managed.`)
+    throw new WtError('already_exists', `Worktree ${name} is already managed.`)
   for (const item of existingStates) {
     const path = await realpath(item.path).catch(() => resolve(item.path))
     if (path === target || item.projectName === projectName)
-      throw new Error(`Worktree ${name} collides with managed worktree ${item.name}.`)
+      throw new WtError('already_exists', `Worktree ${name} collides with managed worktree ${item.name}.`)
     if (target.startsWith(`${path}${sep}`))
       throw new Error(`Target is inside managed worktree ${item.name}.`)
   }
   try {
     await lstat(target)
-    throw new Error(`Target already exists: ${target}`)
+    throw new WtError('already_exists', `Target already exists: ${target}`)
   }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
@@ -218,7 +219,7 @@ async function worktreeAdd(name: string, options: CreateOptions & { detach?: boo
     '-z',
   ], root)
   if (existingWorktrees.split('\0').includes(`worktree ${target}`))
-    throw new Error(`A Git worktree already exists at ${target}.`)
+    throw new WtError('already_exists', `A Git worktree already exists at ${target}.`)
   const plan = await planCheckout(name, options, root, progress)
   return {
     ...plan,
@@ -257,7 +258,7 @@ export async function planCheckout(name: string, options: CreateOptions & { deta
     : await runStep(progress, `Resolving branch ${options.branch}`, async () => resolveExistingBranch(options.branch as string, root))
   const branch = existing?.branch ?? name
   if (existing === undefined && await refExists(`refs/heads/${branch}`, root))
-    throw new Error(`Branch ${branch} already exists; use --branch ${branch}.`)
+    throw new WtError('branch_exists', `Branch ${branch} already exists; use --branch ${branch}.`)
   const startPoint = existing === undefined
     ? await git([
         'rev-parse',

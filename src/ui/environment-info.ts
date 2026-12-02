@@ -1,4 +1,5 @@
 import type { ContainerInfo } from '../operations/manage.js'
+import { portAddress } from '../docker/ports.js'
 import { colorize } from './format-status.js'
 
 type Variant = 'success' | 'warning' | 'error' | 'plain'
@@ -107,6 +108,11 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
   const domains = addresses.flatMap(({ name, values }) => values.map((value, index) => `${(index === 0
     ? name
     : '').padEnd(addressWidth)}  ${value}`))
+  const published = info.containers.flatMap((container, index) => container.ports.map(port => ({ name: names[index], port })))
+  const portWidth = Math.max(0, ...published.map(({ name }) => name.length))
+  const ports = published.map(({ name, port }, index) => `${(index > 0 && published[index - 1].name === name
+    ? ''
+    : name).padEnd(portWidth)}  ${portAddress(port)} → ${port.containerPort}/${port.protocol}`)
   const volumes = Object.entries(info.volumes)
   const volumeWidth = Math.max(0, ...volumes.map(([logical]) => logical.length))
   return [
@@ -117,6 +123,12 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
     ...(domains.length
       ? [
           ...section('Domains', domains),
+          '',
+        ]
+      : []),
+    ...(ports.length
+      ? [
+          ...section('Ports', ports),
           '',
         ]
       : []),

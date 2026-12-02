@@ -88,6 +88,14 @@ wt rm feature/login --force
 
 Without a terminal, `reset` and `rm` need `--force`.
 
+To see what a command would change without changing anything, pass `--dry-run`. It prints the confirmation, without the question, and also works without a terminal, so a script or coding agent can show it to you before it runs the command with `--force`:
+
+```sh
+wt rm feature/login --dry-run
+```
+
+`--dry-run` and `--force` cannot be used together.
+
 ## Progress
 
 Long-running commands show the current step and the completed steps, including when each configured hook starts and finishes. The progress view identifies hooks such as `worktree.before_create` and `source.after_create` by their executable path or as an inline script. Progress goes to stderr, so stdout stays free for the result.

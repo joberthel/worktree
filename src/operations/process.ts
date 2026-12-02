@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { constants } from 'node:os'
 import process from 'node:process'
+import { WtError } from '../errors.js'
 
 export type ProcessOutputHandler = (chunk: string, stream: 'stdout' | 'stderr') => void
 
@@ -31,11 +32,11 @@ export function checkInterrupted() {
   operationSignal.getStore()?.throwIfAborted()
 }
 
-export class ProcessFailure extends Error {
+export class ProcessFailure extends WtError {
   readonly exitCode: number
 
   constructor(command: string, operation: string, code: number | null, signal: NodeJS.Signals | null, stderr: string) {
-    super(`${command} ${operation} failed (${signal ?? code})${stderr
+    super('command_failed', `${command} ${operation} failed (${signal ?? code})${stderr
       ? `: ${stderr}`
       : ''}`)
     this.exitCode = signal

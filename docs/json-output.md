@@ -7,8 +7,10 @@ wt ls --format json
 wt info feature/login --format json | jq -r .path
 ```
 
+To get JSON without passing `--format` each time, set the environment variable `WT_FORMAT=json`. A `--format` option takes precedence over it.
+
 - Progress still goes to stderr.
-- Errors are printed to stderr as text, and the exit status is not zero.
+- A failure prints an [error object](#errors) on stdout, its message as text on stderr, and exits with a status other than zero.
 - Values that are absent, such as the branch of a detached checkout, are `null`.
 
 The fields on this page are part of the public interface and only change in a new major version. New fields can be added in any release, so ignore fields you do not know.
@@ -61,7 +63,10 @@ One object for the environment:
       "state": "running",
       "status": "Up 2 hours (healthy)",
       "hostname": "app.wt-1a2b3c-feature--login.orb.local",
-      "urls": ["https://feature--login.orb.local"]
+      "urls": ["https://feature--login.orb.local"],
+      "ports": [
+        { "hostIp": "0.0.0.0", "hostPort": 55001, "containerPort": 80, "protocol": "tcp", "address": "localhost:55001" }
+      ]
     }
   ],
   "volumes": {
@@ -75,8 +80,22 @@ One object for the environment:
 | `name`, `branch`, `path`, `status`, `projectName` | As for `wt ls`. |
 | `error` | The error of the last failed create or reset, or `null`. |
 | `host` | For a [nested repository](nested-repositories.md), the host worktree as `{ "name", "path" }`. Otherwise `null`. |
-| `containers` | The project's containers: the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), and the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack). |
+| `containers` | The project's containers: the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
 | `volumes` | The cloned volumes, from the volume name in the Compose file to the Docker volume of this environment. |
+
+## Published ports
+
+`ports` lists the container ports that are published on the host, sorted by container port. Ports that are only exposed are left out, and a port published on both IPv4 and IPv6 is listed once.
+
+| Field | Value |
+| --- | --- |
+| `hostIp` | The host address the port is bound to, such as `0.0.0.0`, `::` or `127.0.0.1`. |
+| `hostPort` | The port on the host. With dynamic host ports it changes when the container is recreated. |
+| `containerPort` | The port inside the container. |
+| `protocol` | `tcp`, `udp` or `sctp`. |
+| `address` | Where to reach the port from the host: `localhost:<hostPort>` for a port bound to all addresses, otherwise `<hostIp>:<hostPort>`. |
+
+The text output of `wt info` shows them in a `Ports` section.
 
 ## OrbStack domains
 
@@ -114,12 +133,98 @@ To test for running services, check whether `dockerStatus` starts with `running`
 
 ## Commands that change an environment
 
-`wt create`, `start`, `stop`, `restart`, `reset`, and `rm` print one object:
+`wt create`, `start`, `stop`, `restart`, `reset`, and `rm` print one object with the environment's `name`, the `action` (the command name), and whether it `completed`. `wt rm` prints only these three fields:
 
 ```json
-{ "name": "feature/login", "action": "create", "completed": true, "path": "/code/worktrees/feature--login", "projectName": "wt-1a2b3c-feature--login" }
+{ "name": "feature/login", "action": "rm", "completed": true }
 ```
 
-- `action` is the command name.
-- Only `create` includes `path` and `projectName`.
-- A declined `reset` or `rm` prints `"completed": false` and exits with status 0. Without a terminal, `reset` and `rm` need `--force`.
+The other commands add the fields of [`wt info`](#wt-info) as they are after the change, so you can read the new ports and URLs without another command:
+
+```json
+{ "name": "feature/login", "action": "create", "completed": true, "branch": "feature/login", "path": "/code/worktrees/feature--login", "status": "ready", "projectName": "wt-1a2b3c-feature--login", "error": null, "host": null, "containers": [], "volumes": {} }
+```
+
+If the environment cannot be inspected after the change, for example because Docker stopped answering, only `name`, `action` and `completed` are printed, and for `create` also `path` and `projectName`.
+
+A declined `reset` or `rm` prints `"completed": false` and exits with status 0. Without a terminal, `reset` and `rm` need `--force`.
+
+### Dry run
+
+`wt rm --dry-run` and `wt reset --dry-run` change nothing and print what the confirmation would show. They work without a terminal:
+
+```json
+{
+  "name": "feature/login",
+  "action": "rm",
+  "completed": false,
+  "dryRun": true,
+  "plan": {
+    "title": "Remove worktree feature/login?",
+    "details": [
+      { "label": "Directory", "value": "/code/worktrees/feature--login" },
+      { "label": "Compose project", "value": "wt-1a2b3c-feature--login" },
+      { "label": "Volumes", "value": "wt-1a2b3c-feature--login-0f8e2c1a-5b7d-4c3e-9a61-2d4f8b6e1c90" }
+    ],
+    "note": "Uncommitted changes in the worktree and all data in its volumes will be lost. The branch feature/login is kept."
+  }
+}
+```
+
+The `details` labels are meant to be read, not matched: they can change in any release.
+
+## Errors
+
+With JSON output, a failure prints one object on stdout. The message is also printed as text on stderr:
+
+```json
+{ "error": { "code": "not_found", "message": "No managed worktree named feature/logn. Run wt ls to see the available worktrees." } }
+```
+
+React to the `code`. Messages are for people and can change in any release. A usage error exits with status 2, an interrupted command with 130 (SIGINT) or 143 (SIGTERM), and every other failure with 1.
+
+| `code` | Meaning |
+| --- | --- |
+| `usage` | The command line is invalid. Run `wt <command> --help`. |
+| `invalid_name` | The name given to `wt create` is not allowed. |
+| `not_found` | No managed worktree has that name. Run `wt ls`. |
+| `not_in_worktree` | No name was given and the current directory is not inside a managed worktree. |
+| `already_exists` | The worktree, its directory, or its Compose project exists already. |
+| `branch_exists` | `wt create <name>` would create a branch that exists already. Pass `--branch <name>` to check it out. |
+| `branch_not_found` | The branch given to `--branch` exists neither locally nor on a remote. |
+| `branch_ambiguous` | The branch given to `--branch` exists on several remotes. Pass `<remote>/<branch>`. |
+| `not_ready` | The environment is not `ready`. Run `wt reset` or `wt rm`. |
+| `setup_failed` | `wt create` made the worktree, but its setup failed. Run `wt reset` to retry or `wt rm` to discard it. |
+| `confirmation_required` | `wt rm` or `wt reset` ran without a terminal and without `--force`. |
+| `inside_worktree` | The current directory is inside the worktree that would be removed. |
+| `locked` | Another `wt` command holds the repository lock. Retry when it has finished. |
+| `changed` | The environment changed while the command waited. Retry it. |
+| `no_compose_project` | No single running Compose project belongs to the source checkout. Start it with `docker compose up -d` from the checkout root. |
+| `invalid_config` | `.wt.yml` is missing, is not valid YAML, or has invalid settings. |
+| `not_a_repository` | The directory is not inside a Git checkout. |
+| `command_failed` | Git or Docker exited with an error. The message has its output. |
+| `interrupted` | The command was interrupted. |
+| `error` | Any other failure. |
+
+New codes can be added in any release, so treat a code you do not know like `error`.
+
+## Help
+
+`wt --help --format json` describes every command, and `wt <command> --help --format json` or `wt help <command> --format json` describes one:
+
+```json
+{
+  "name": "rm",
+  "usage": "wt rm <name> [--force | --dry-run]",
+  "summary": "Remove an environment and keep its branch",
+  "options": [
+    { "name": "--force", "alias": null, "value": null, "description": "Skip the confirmation", "repeatable": false },
+    { "name": "--dry-run", "alias": null, "value": null, "description": "Show what would change, without changing anything", "repeatable": false },
+    { "name": "--working-dir", "alias": "-w", "value": "<dir>", "description": "Run as if wt was started in <dir>", "repeatable": false },
+    { "name": "--format", "alias": null, "value": "<text|json>", "description": "Output format (default: text, or WT_FORMAT)", "repeatable": false }
+  ],
+  "formats": ["text", "json"]
+}
+```
+
+`options` includes the shared `--working-dir` and `--format` options of the command. `formats` lists the output formats the command supports. `wt --version --format json` prints `{ "version": "1.2.3" }`.
