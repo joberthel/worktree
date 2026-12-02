@@ -55,7 +55,7 @@ describe('process failures and operation signals', () => {
   })
 
   it('falls back to a generic exit code when a failure has neither code nor signal', () => {
-    expect(new ProcessFailure('git', 'status', null, null, '')).toMatchObject({ message: 'git status failed (null)', exitCode: 1 })
+    expect(new ProcessFailure('git', 'status', null, null, '')).toMatchObject({ message: 'git status failed (null)', exitCode: 1, code: 'command_failed' })
   })
 
   it('exposes the operation signal only inside the operation', async () => {

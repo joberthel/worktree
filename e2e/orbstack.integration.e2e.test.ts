@@ -253,6 +253,41 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     expect(await worktreeDocker('feat/foo', 'exec', '-T', 'app', 'printenv', 'CONFIG_MARKER')).toBe('feat--foo')
     expect(await wt(['stop', 'feat/foo'])).toContain('Stopped feat/foo')
     expect(await wt(['start', 'feat/foo'])).toContain('Started feat/foo')
+    const restarted = JSON.parse(await wt([
+      'restart',
+      'feat/foo',
+      '--format',
+      'json',
+    ])) as { completed: boolean, containers: { service: string, ports: { containerPort: number, address: string }[] }[] }
+    const published = restarted.containers.find(({ service }) => service === 'app')?.ports.find(({ containerPort }) => containerPort === 80)
+    expect(published?.address).toMatch(/^localhost:\d+$/)
+    expect(await command('curl', [
+      '--silent',
+      '--noproxy',
+      '*',
+      '--fail',
+      '--show-error',
+      '--max-time',
+      '3',
+      '--retry',
+      '5',
+      '--retry-connrefused',
+      `http://${published?.address}/`,
+    ], root)).toContain('Welcome to nginx!')
+    await expect(wt(['rm', 'feat/foo', '--format', 'json'])).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining('"code": "confirmation_required"'),
+    })
+    const plan = JSON.parse(await wt([
+      'rm',
+      'feat/foo',
+      '--dry-run',
+      '--format',
+      'json',
+    ])) as { completed: boolean, dryRun: boolean, plan: { details: { label: string, value: string }[] } }
+    expect(plan).toMatchObject({ completed: false, dryRun: true })
+    expect(plan.plan.details).toContainEqual({ label: 'Directory', value: await realpath(worktreePath) })
+    await access(worktreePath)
     expect(await wt(['rm', 'feat/foo', '--force'])).toContain('Removed feat/foo')
     await expect(readFile(join(root, '.git', 'wt', 'feat%2Ffoo.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   }, 180_000)

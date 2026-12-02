@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { access, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
+import { WtError } from '../errors.js'
 import { repositoryInfo } from '../git/repository.js'
 import { run } from '../operations/process.js'
 import { writeAtomicFile } from '../state/atomic-file.js'
@@ -93,7 +94,7 @@ async function composeContainerLabels(worktree: string) {
 
 function singleComposeSource(projects: Map<string, ComposeSource>) {
   if (projects.size !== 1)
-    throw new Error(projects.size ? 'Multiple Compose projects match this worktree; stop or disambiguate them.' : 'No Compose project found for this worktree. Start it with the Git checkout root as the Compose project directory.')
+    throw new WtError('no_compose_project', projects.size ? 'Multiple Compose projects match this worktree; stop or disambiguate them.' : 'No Compose project found for this worktree. Start it with the Git checkout root as the Compose project directory.')
   const [source] = projects.values()
   if (source.files.length === 0)
     throw new Error(`No Compose config files found for project ${source.project}.`)

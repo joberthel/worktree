@@ -51,7 +51,10 @@ describe('worktree state', () => {
     expect(await store.get(example.name)).toEqual({ ...example, status: 'resetting' })
     expect(await readdir(store.directory)).toEqual(['feature%2Flogin.json'])
     await store.remove(example.name)
-    await expect(store.get(example.name)).rejects.toThrow('No managed worktree named feature/login')
+    await expect(store.get(example.name)).rejects.toMatchObject({
+      code: 'not_found',
+      message: expect.stringContaining('No managed worktree named feature/login'),
+    })
   })
 
   it('skips and reports corrupt, incompatible, and misnamed records', async () => {
@@ -141,6 +144,7 @@ describe('repository lock', () => {
     const error = await store.lock('repository').catch((error: unknown) => error as Error)
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toMatch(/locked at .*repository\.lock\. Retry when it exits\./)
+    expect(error).toMatchObject({ code: 'locked' })
   })
 
   it('propagates other lock failures and cleans up after them', async () => {

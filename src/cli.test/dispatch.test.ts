@@ -1,60 +1,21 @@
 import type { MockInstance } from 'vitest'
-import type { ConfirmationHandler, ConfirmationRequest } from './operations/confirmation.js'
-import type { ProgressReporter } from './operations/progress.js'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { cli, originalListeners, setupCli, signalHandler } from './harness.js'
 
-const mocks = vi.hoisted(() => ({
-  composeOperation: vi.fn(),
-  createEnvironment: vi.fn(),
-  inspectEnvironment: vi.fn(),
-  listEnvironmentNames: vi.fn(),
-  listEnvironments: vi.fn(),
-  removeEnvironment: vi.fn(),
-  resetEnvironment: vi.fn(),
-  resolveEnvironmentName: vi.fn(),
-  runningEnvironmentNames: vi.fn(),
-}))
+const mocks = await vi.hoisted(async () => (await import('./harness.js')).commandMocks())
 
-vi.mock('./operations/commands.js', () => mocks)
+vi.mock('../operations/commands.js', () => mocks)
 
 describe('cLI dispatch', () => {
-  const originalArgv = process.argv
-  const originalListeners = new Set(process.stdout.listeners('error'))
-
+  const io = setupCli(mocks)
   let stdout: MockInstance
   let stderr: MockInstance
 
   beforeEach(() => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
-    stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-    mocks.resolveEnvironmentName.mockImplementation(async (name?: string) => name ?? 'detected')
-    mocks.composeOperation.mockResolvedValue(undefined)
-    process.exitCode = 0
+    ({ stdout, stderr } = io)
   })
-
-  afterEach(() => {
-    vi.restoreAllMocks()
-    process.argv = originalArgv
-    process.exitCode = 0
-    for (const listener of process.stdout.listeners('error')) {
-      if (!originalListeners.has(listener))
-        process.stdout.off('error', listener)
-    }
-  })
-
-  async function cli(...args: string[]) {
-    process.argv = ['node', 'wt', ...args]
-    await import('./cli.js')
-  }
-
-  /** The handler wt installed for `signal`, called directly so the test runner never sees the signal. */
-  function signalHandler(signal: 'SIGINT' | 'SIGTERM') {
-    return process.listeners(signal).at(-1) as () => void
-  }
 
   it.each([
     [],
@@ -78,7 +39,7 @@ describe('cLI dispatch', () => {
   })
 
   it('returns the Compose exit status quietly', async () => {
-    const { ProcessFailure: Failure } = await import('./operations/process.js')
+    const { ProcessFailure: Failure } = await import('../operations/process.js')
     mocks.composeOperation.mockRejectedValueOnce(new Failure('docker', 'compose', 42, null, ''))
     await cli('docker', '--', 'ps')
     expect(process.exitCode).toBe(42)
@@ -119,6 +80,8 @@ describe('cLI dispatch', () => {
           service: 'app',
           state: 'running',
           status: 'Up 1 minute',
+          domains: [],
+          ports: [],
         },
       ],
       volumes: { db: 'db-clone' },
@@ -172,44 +135,6 @@ describe('cLI dispatch', () => {
     expect(stdout).toHaveBeenCalledWith(expect.stringContaining('Usage: wt reset'))
   })
 
-  it('prints the create result as JSON', async () => {
-    mocks.createEnvironment.mockResolvedValue({ path: '/feature', projectName: 'test' })
-    await cli('create', 'feature', '--format=json')
-    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({
-      name: 'feature',
-      action: 'create',
-      completed: true,
-      path: '/feature',
-      projectName: 'test',
-    })
-  })
-
-  it('lists environments as JSON with null for missing values', async () => {
-    mocks.listEnvironments.mockResolvedValue([
-      {
-        name: 'a',
-        branch: '',
-        path: '/a',
-        status: 'ready',
-        dockerStatus: 'running',
-        projectName: 'wt-a',
-        overridePath: '/internal',
-      },
-    ])
-    await cli('ls', '--format', 'json')
-    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual([
-      {
-        name: 'a',
-        branch: null,
-        path: '/a',
-        status: 'ready',
-        dockerStatus: 'running',
-        projectName: 'wt-a',
-        url: null,
-      },
-    ])
-  })
-
   it('filters the list', async () => {
     mocks.listEnvironments.mockResolvedValue([
       {
@@ -261,35 +186,6 @@ describe('cLI dispatch', () => {
     expect(process.exitCode).toBe(2)
     expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Unknown filter colour=red'))
     expect(mocks.listEnvironments).not.toHaveBeenCalled()
-  })
-
-  it('prints an empty list as a JSON array', async () => {
-    mocks.listEnvironments.mockResolvedValue([])
-    await cli('ls', '--format=json')
-    expect(stdout).toHaveBeenCalledWith('[]\n')
-  })
-
-  it('reports a cancelled removal as incomplete in JSON', async () => {
-    mocks.removeEnvironment.mockResolvedValue(false)
-    await cli('rm', 'topic', '--format=json')
-    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({ name: 'topic', action: 'rm', completed: false })
-  })
-
-  it('prints a Compose action result as JSON', async () => {
-    await cli('stop', '--format=json')
-    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({ name: 'detected', action: 'stop', completed: true })
-  })
-
-  it('rejects an unknown format before running the command', async () => {
-    await cli('create', 'feature', '--format=yaml')
-    expect(process.exitCode).toBe(2)
-    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Unknown format yaml'))
-    expect(mocks.createEnvironment).not.toHaveBeenCalled()
-  })
-
-  it('documents the format option in command help', async () => {
-    await cli('info', '--help')
-    expect(stdout).toHaveBeenCalledWith(expect.stringContaining('--format <text|json>'))
   })
 
   it.each([
@@ -466,44 +362,5 @@ describe('cLI dispatch', () => {
     const listener = process.stdout.listeners('error').find(candidate => !originalListeners.has(candidate)) as (error: Error) => void
     expect(() => listener(Object.assign(new Error('closed'), { code: 'EPIPE' }))).not.toThrow()
     expect(() => listener(Object.assign(new Error('disk full'), { code: 'ENOSPC' }))).toThrow('disk full')
-  })
-
-  describe('with a terminal that can ask for confirmation', () => {
-    const confirm = vi.fn<ConfirmationHandler>()
-    const request: ConfirmationRequest = {
-      title: 'Remove worktree topic?',
-      details: [],
-      note: '',
-      action: 'Remove',
-    }
-
-    beforeEach(() => {
-      vi.doMock('./ui/show-operation.js', () => ({
-        showOperation: async <T>(_label: string, operation: (report: ProgressReporter, confirm?: ConfirmationHandler) => Promise<T>) => operation(() => {}, confirm),
-      }))
-      mocks.removeEnvironment.mockImplementation(async (_name: string, _cwd: string, _force: boolean, ask: ConfirmationHandler) => ask(request))
-    })
-
-    afterEach(() => {
-      vi.doUnmock('./ui/show-operation.js')
-    })
-
-    it('removes the environment once the answer is yes', async () => {
-      confirm.mockResolvedValue(true)
-      await cli('rm', 'topic')
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(request)
-      expect(stdout).toHaveBeenCalledWith('✓ Removed topic\n')
-    })
-
-    it('stops waiting for the answer when interrupted', async () => {
-      confirm.mockImplementation(async () => {
-        setTimeout(signalHandler('SIGINT'), 0)
-        return new Promise<boolean>(() => {})
-      })
-      await cli('rm', 'topic')
-      expect(process.exitCode).toBe(130)
-      expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Interrupted by SIGINT.'))
-      expect(stdout).not.toHaveBeenCalled()
-    })
   })
 })

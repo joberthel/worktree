@@ -53,7 +53,7 @@ describe('listing managed worktrees', () => {
     ])
     mocks.docker.mockRejectedValueOnce(new Error('daemon unavailable'))
     await expect(listEnvironments(source)).rejects.toThrow('daemon unavailable')
-    mocks.docker.mockResolvedValueOnce('p-web-1\tweb\t\trunning\tUp 1 second\np-db-1\tdb\t\trunning\tUp 2 seconds (healthy)\nloose\t\t\texited\tExited (1) 1 minute ago')
+    mocks.docker.mockResolvedValueOnce('p-web-1\tweb\t\t\trunning\tUp 1 second\np-db-1\tdb\t\t\trunning\tUp 2 seconds (healthy)\nloose\t\t\t\texited\tExited (1) 1 minute ago')
     expect(await inspectEnvironment('feature', source)).toMatchObject({
       containers: [
         {
@@ -82,8 +82,8 @@ describe('listing managed worktrees', () => {
     const { source, state } = fixture
     mocks.orbstackNetwork.mockResolvedValueOnce({ scheme: 'https' })
     mocks.docker.mockResolvedValueOnce([
-      'p-web-1\tweb\tshop.orb.local, *.shop.orb.local\trunning\tUp 1 second',
-      'p-db-1\tdb\t\trunning\tUp 1 second',
+      'p-web-1\tweb\tshop.orb.local, *.shop.orb.local\t0.0.0.0:55000->80/tcp\trunning\tUp 1 second',
+      'p-db-1\tdb\t\t\trunning\tUp 1 second',
     ].join('\n'))
     const { containers } = await inspectEnvironment('feature', source)
     expect(mocks.docker).toHaveBeenCalledWith(expect.arrayContaining([`label=com.docker.compose.project=${state.projectName}`]), source)
@@ -132,13 +132,14 @@ describe('listing managed worktrees', () => {
 
 describe('parsing containers', () => {
   it('fills in missing container fields and orders containers of one service by name', () => {
-    expect(parseContainers('p-web-2\tweb\tweb.orb.local\trunning\tUp 1 second\nbare\np-web-1\tweb\t\texited\tExited (0)\tlong ago\n')).toEqual([
+    expect(parseContainers('p-web-2\tweb\tweb.orb.local\t0.0.0.0:55000->80/tcp, [::]:55000->80/tcp\trunning\tUp 1 second\nbare\np-web-1\tweb\t\t\texited\tExited (0)\tlong ago\n')).toEqual([
       {
         name: 'bare',
         service: 'bare',
         state: '',
         status: '',
         domains: [],
+        ports: [],
       },
       {
         name: 'p-web-1',
@@ -146,6 +147,7 @@ describe('parsing containers', () => {
         state: 'exited',
         status: 'Exited (0)\tlong ago',
         domains: [],
+        ports: [],
       },
       {
         name: 'p-web-2',
@@ -153,6 +155,14 @@ describe('parsing containers', () => {
         state: 'running',
         status: 'Up 1 second',
         domains: ['web.orb.local'],
+        ports: [
+          {
+            hostIp: '0.0.0.0',
+            hostPort: 55000,
+            containerPort: 80,
+            protocol: 'tcp',
+          },
+        ],
       },
     ])
   })

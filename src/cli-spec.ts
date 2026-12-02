@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import process from 'node:process'
+import { UsageError } from './errors.js'
 
 /*
  * The commands and options of the CLI. Help, argument parsing and shell
@@ -21,6 +22,11 @@ interface OptionSpec {
 const force = {
   type: 'boolean',
   description: 'Skip the confirmation',
+} as const satisfies OptionSpec
+
+const dryRun = {
+  type: 'boolean',
+  description: 'Show what would change, without changing anything',
 } as const satisfies OptionSpec
 
 interface CommandSpec {
@@ -94,16 +100,16 @@ export const commands = {
     shared: false,
   },
   reset: {
-    usage: '[name] [--force]',
+    usage: '[name] [--force | --dry-run]',
     summary: 'Refresh files and volumes from the source',
-    options: { force },
+    options: { force, 'dry-run': dryRun },
     environment: 'any',
     shared: true,
   },
   rm: {
-    usage: '<name> [--force]',
+    usage: '<name> [--force | --dry-run]',
     summary: 'Remove an environment and keep its branch',
-    options: { force },
+    options: { force, 'dry-run': dryRun },
     environment: 'any',
     shared: true,
   },
@@ -149,7 +155,35 @@ export function parseOptions(command: Command) {
   ]))
 }
 
-export class UsageError extends Error {}
+export { UsageError } from './errors.js'
+
+export const formats = ['text', 'json'] as const
+export type Format = typeof formats[number]
+
+export function isFormat(value: unknown): value is Format {
+  return formats.includes(value as Format)
+}
+
+/**
+ * The output format asked for: the last `--format` before any `--`
+ * separator, or else the `WT_FORMAT` environment variable. It is not
+ * validated, so help and errors can use it before the arguments are parsed.
+ */
+export function requestedFormat(args: string[], env: NodeJS.ProcessEnv = process.env): string | undefined {
+  let format: string | undefined
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index]
+    if (token === '--')
+      break
+    if (token === '--format')
+      format = args[++index]
+    else if (token.startsWith('--format='))
+      format = token.slice('--format='.length)
+  }
+  return format ?? (env.WT_FORMAT === ''
+    ? undefined
+    : env.WT_FORMAT)
+}
 
 /**
  * Removes `-w`/`--working-dir` from the arguments. It may appear before or

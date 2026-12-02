@@ -1,6 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import process from 'node:process'
+import { WtError } from '../errors.js'
 import { checkInterrupted, run } from '../operations/process.js'
 import { StateStore } from '../state/store.js'
 
@@ -52,7 +53,7 @@ export async function listBranches(cwd: string) {
 export async function repositoryInfo(cwd: string) {
   const common = await git(['rev-parse', '--git-common-dir'], cwd).catch((error: unknown) => {
     if (error instanceof Error && /not a git repository/i.test(error.message))
-      throw new Error('Run wt from a Git checkout or its repository directory.', { cause: error })
+      throw new WtError('not_a_repository', 'Run wt from a Git checkout or its repository directory.', { cause: error })
     throw error
   })
   const gitCommonDir = isAbsolute(common)
@@ -201,7 +202,7 @@ export async function resolveExistingBranch(name: string, cwd: string): Promise<
     }))
     const found = matches.filter(match => match.tracked || match.tip !== undefined)
     if (found.length > 1)
-      throw new Error(`Branch ${name} exists on several remotes; use --branch with one of ${found.map(({ candidate }) => `${candidate.remote}/${candidate.branch}`).join(', ')}.`)
+      throw new WtError('branch_ambiguous', `Branch ${name} exists on several remotes; use --branch with one of ${found.map(({ candidate }) => `${candidate.remote}/${candidate.branch}`).join(', ')}.`)
     if (found.length === 1) {
       const [{ candidate, tip }] = found
       if (tip !== undefined)
@@ -211,7 +212,7 @@ export async function resolveExistingBranch(name: string, cwd: string): Promise<
         : { branch: candidate.branch, track: `refs/remotes/${candidate.remote}/${candidate.branch}` }
     }
   }
-  throw new Error(`Branch ${name} was not found locally or on a reachable remote.`)
+  throw new WtError('branch_not_found', `Branch ${name} was not found locally or on a reachable remote.`)
 }
 
 export function resolveWorktreeDirectory(directory: string, repositoryRoot: string): string {

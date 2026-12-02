@@ -3,6 +3,7 @@ import { link, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import process from 'node:process'
 import { z } from 'zod'
+import { WtError } from '../errors.js'
 import { writeAtomicFile } from './atomic-file.js'
 
 const status = z.enum([
@@ -94,14 +95,14 @@ class JsonStore<T extends { name: string }> {
       return undefined
     })
     if (state !== undefined && state.name !== name)
-      throw new Error(`No managed worktree named ${name}. Did you mean ${state.name}?`)
+      throw new WtError('not_found', `No managed worktree named ${name}. Did you mean ${state.name}?`)
     return state
   }
 
   async get(name: string): Promise<T> {
     const state = await this.find(name)
     if (state === undefined)
-      throw new Error(`No managed worktree named ${name}. Run wt ls to see the available worktrees.`)
+      throw new WtError('not_found', `No managed worktree named ${name}. Run wt ls to see the available worktrees.`)
     return state
   }
 
@@ -150,7 +151,7 @@ export class StateStore extends JsonStore<EnvironmentState> {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
         throw error
       const owner = await readFile(path, 'utf8').catch(() => '')
-      throw new Error(`Worktree operations are locked at ${path}${owner.trim()
+      throw new WtError('locked', `Worktree operations are locked at ${path}${owner.trim()
         ? ` by PID ${owner.trim()}`
         : ''}. Retry when it exits. If the lock is stale, verify the owner has exited before removing the lock file.`)
     }

@@ -19,11 +19,25 @@ export function detailRows(details: ConfirmationRequest['details']) {
   }))
 }
 
-export function formatConfirmation(request: ConfirmationRequest) {
+function formatRequest(request: ConfirmationRequest) {
   return [
     request.title,
     ...detailRows(request.details).map(row => `  ${row.label}  ${row.value}`),
     request.note,
+  ]
+}
+
+export function formatConfirmation(request: ConfirmationRequest) {
+  return [
+    ...formatRequest(request),
     `${request.action}? [y/N] `,
+  ].join('\n')
+}
+
+/** What `--dry-run` prints: the confirmation that would be asked, without the question. */
+export function formatDryRun(request: ConfirmationRequest) {
+  return [
+    ...formatRequest(request),
+    'Dry run: nothing was changed.',
   ].join('\n')
 }
