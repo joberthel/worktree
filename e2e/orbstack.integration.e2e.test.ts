@@ -166,6 +166,16 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
         'http://app.feature.orb.local/',
       ], root)
       expect(html).toContain('Welcome to nginx!')
+      const info = JSON.parse(await wt(['info', 'feature', '--format', 'json'])) as { projectName: string, containers: { service: string, hostname: string | null, urls: string[] }[] }
+      expect(info.containers.find(({ service }) => service === 'app')).toMatchObject({
+        hostname: `app.${info.projectName}.orb.local`,
+        urls: [
+          expect.stringMatching(/^https?:\/\/app\.feature\.orb\.local$/),
+          expect.stringMatching(/^https?:\/\/de\.feature\.orb\.local$/),
+        ],
+      })
+      const listed = JSON.parse(await wt(['ls', '--format', 'json'])) as { name: string, url: string | null }[]
+      expect(listed.find(({ name }) => name === 'feature')?.url).toMatch(/^https?:\/\/app\.feature\.orb\.local$/)
     }
     await worktreeDocker('feature', 'exec', '-T', 'app', 'sh', '-c', 'printf changed > /data/.hidden')
     expect(await composeExec('app', 'cat', '/data/.hidden')).toBe('source')

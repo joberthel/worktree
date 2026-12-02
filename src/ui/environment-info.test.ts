@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { containerIndicator, formatEnvironmentInfo } from './environment-info.js'
 
 function container(service: string, state: string, status: string, name = `p-${service}-1`): ContainerInfo {
-  return { name, service, state, status }
+  return {
+    name,
+    service,
+    state,
+    status,
+    domains: [],
+  }
 }
 
 function withTTY(run: () => void) {
@@ -92,6 +98,41 @@ describe('formatEnvironmentInfo', () => {
     })
     expect(output).toContain('  ● p-worker-1  Up 1 minute')
     expect(output).toContain('  ● p-worker-2  Up 1 minute')
+  })
+})
+
+describe('formatEnvironmentInfo domains', () => {
+  it('lists the custom URLs of a service, or its OrbStack hostname', () => {
+    expect(formatEnvironmentInfo({
+      name: 'shop',
+      branch: 'shop',
+      status: 'ready',
+      path: '/shop',
+      projectName: 'p',
+      containers: [
+        {
+          ...container('database', 'running', 'Up 1 minute'),
+          address: { hostname: 'database.p.orb.local', urls: [] },
+        },
+        {
+          ...container('web', 'running', 'Up 1 minute'),
+          address: {
+            hostname: 'web.p.orb.local',
+            urls: ['https://shop.orb.local', 'https://de.shop.orb.local'],
+          },
+        },
+      ],
+      volumes: {},
+    }).split('\n').slice(-8)).toEqual([
+      '  ● web       Up 1 minute',
+      '',
+      'Domains',
+      '  database  database.p.orb.local',
+      '  web       https://shop.orb.local',
+      '            https://de.shop.orb.local',
+      '',
+      'Volumes  none',
+    ])
   })
 })
 

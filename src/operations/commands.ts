@@ -4,6 +4,7 @@ import type { CreateOptions } from './create.js'
 import type { ProgressReporter } from './progress.js'
 import { realpath } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { projectUrls } from '../docker/orbstack.js'
 import { repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { attachedHost, createAttached, removeAttached, resetAttached } from './attached.js'
@@ -46,6 +47,17 @@ export async function resolveEnvironmentName(name: string | undefined, cwd: stri
 }
 
 export async function listEnvironments(cwd: string) {
+  const [rows, url] = await Promise.all([
+    listedEnvironments(cwd),
+    projectUrls(cwd),
+  ])
+  return rows.map(row => ({
+    ...row,
+    url: url(row.projectName),
+  }))
+}
+
+async function listedEnvironments(cwd: string) {
   const own = await manage.listEnvironments(cwd)
   const { gitCommonDir } = await repositoryInfo(cwd)
   const states = await new AttachedStore(gitCommonDir).list()

@@ -6,6 +6,8 @@ export interface EnvironmentRow {
   dockerStatus: string
   status?: string
   projectName: string
+  /** Main OrbStack URL of the environment, if it has one. */
+  url?: string
 }
 
 const states = {
@@ -16,9 +18,11 @@ const unknownState = { icon: '!', variant: 'error' } as const
 
 /**
  * Formats managed worktrees as an aligned table. Cells are padded before they
- * are colored so escape sequences never shift the columns.
+ * are colored so escape sequences never shift the columns. The URL column only
+ * appears when at least one environment has a URL.
  */
 export function formatEnvironmentTable(items: EnvironmentRow[]) {
+  const withUrls = items.some(item => item.url !== undefined)
   const rows = items.map((item) => {
     const status = item.status !== undefined && item.status !== 'ready'
       ? item.status
@@ -32,11 +36,22 @@ export function formatEnvironmentTable(items: EnvironmentRow[]) {
         item.branch || '(detached)',
         `${state.icon} ${status}`,
         item.projectName,
+        ...(withUrls
+          ? [item.url ?? '-']
+          : []),
       ],
       variant: state.variant,
     }
   })
-  const header = ['NAME', 'BRANCH', 'STATE', 'PROJECT']
+  const header = [
+    'NAME',
+    'BRANCH',
+    'STATE',
+    'PROJECT',
+    ...(withUrls
+      ? ['URL']
+      : []),
+  ]
   const widths = header.map((title, column) => Math.max(title.length, ...rows.map(row => row.cells[column].length)))
   const line = (cells: string[], variant?: 'success' | 'warning' | 'error') => cells.map((cell, column) => {
     const padded = column === cells.length - 1

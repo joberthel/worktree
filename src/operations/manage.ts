@@ -1,4 +1,5 @@
 import type { WtConfig } from '../config/schema.js'
+import type { ContainerAddress } from '../docker/orbstack.js'
 import type { EnvironmentState } from '../state/store.js'
 import type { ConfirmationHandler, ConfirmationRequest } from './confirmation.js'
 import type { HookLayer } from './hooks.js'
@@ -10,6 +11,7 @@ import process from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { configPath, loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeFilesForWorktree, docker, prepareVolumeCopy, resolveSourceVolumes, runCompose, writeVolumeOverride } from '../docker/compose.js'
+import { containerAddresses, domainsLabel, orbstackNetwork, parseDomains } from '../docker/orbstack.js'
 import { git, repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
@@ -127,32 +129,44 @@ export interface ContainerInfo {
   state: string
   /** Human-readable status such as `Up 2 hours (healthy)`. */
   status: string
+  /** Custom domains from the `dev.orbstack.domains` label. */
+  domains: string[]
+  /** OrbStack addresses of the container, only when Docker runs on OrbStack. */
+  address?: ContainerAddress
 }
 
 export function parseContainers(output: string): ContainerInfo[] {
   return output.split('\n').filter(Boolean).map((line) => {
-    const [name, service, state, ...status] = line.split('\t')
+    const [name, service, domains = '', state, ...status] = line.split('\t')
     return {
       name,
       service: service || name,
       state: state ?? '',
       status: status.join('\t'),
+      domains: parseDomains(domains),
     }
   }).sort((a, b) => a.service.localeCompare(b.service) || a.name.localeCompare(b.name))
 }
 
 export async function inspectState(state: EnvironmentState, cwd: string) {
-  const containers = await docker([
-    'ps',
-    '-a',
-    '--filter',
-    `label=com.docker.compose.project=${state.projectName}`,
-    '--format',
-    '{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.State}}\t{{.Status}}',
-  ], cwd)
+  const [output, network] = await Promise.all([
+    docker([
+      'ps',
+      '-a',
+      '--filter',
+      `label=com.docker.compose.project=${state.projectName}`,
+      '--format',
+      `{{.Names}}\t{{.Label "com.docker.compose.service"}}\t{{.Label "${domainsLabel}"}}\t{{.State}}\t{{.Status}}`,
+    ], cwd),
+    orbstackNetwork(cwd),
+  ])
+  const containers = parseContainers(output)
+  const addresses = network && containerAddresses(containers, state.projectName, network)
   return {
     ...state,
-    containers: parseContainers(containers),
+    containers: addresses
+      ? containers.map((container, index) => ({ ...container, address: addresses[index] }))
+      : containers,
   }
 }
 

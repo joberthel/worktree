@@ -93,6 +93,20 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
     const { icon, variant } = containerIndicator(container)
     return `${colorize(icon, variant)} ${names[index].padEnd(nameWidth)}  ${container.status}`
   })
+  const addresses = info.containers.flatMap((container, index) => container.address === undefined
+    ? []
+    : [
+        {
+          name: names[index],
+          values: container.address.urls.length
+            ? container.address.urls
+            : [container.address.hostname],
+        },
+      ])
+  const addressWidth = Math.max(0, ...addresses.map(({ name }) => name.length))
+  const domains = addresses.flatMap(({ name, values }) => values.map((value, index) => `${(index === 0
+    ? name
+    : '').padEnd(addressWidth)}  ${value}`))
   const volumes = Object.entries(info.volumes)
   const volumeWidth = Math.max(0, ...volumes.map(([logical]) => logical.length))
   return [
@@ -100,6 +114,12 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
     '',
     ...section('Services', services),
     '',
+    ...(domains.length
+      ? [
+          ...section('Domains', domains),
+          '',
+        ]
+      : []),
     ...section('Volumes', volumes.map(([logical, volume]) => `${logical.padEnd(volumeWidth)} → ${volume}`)),
   ].join('\n')
 }

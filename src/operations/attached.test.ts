@@ -21,6 +21,11 @@ vi.mock('../docker/compose.js', async original => ({
   ...await original<typeof import('../docker/compose.js')>(),
   ...mocks,
 }))
+vi.mock('../docker/orbstack.js', async original => ({
+  ...await original<typeof import('../docker/orbstack.js')>(),
+  orbstackNetwork: async () => undefined,
+  projectUrls: async () => () => undefined,
+}))
 
 const gitVariables = {
   GIT_CONFIG_GLOBAL: '/dev/null',

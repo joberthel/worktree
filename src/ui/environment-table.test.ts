@@ -102,4 +102,28 @@ describe('environment table', () => {
       ])
     })
   })
+
+  it('adds a URL column when an environment has an OrbStack URL', () => {
+    withTTY(false, () => {
+      expect(formatEnvironmentTable([
+        {
+          name: 'shop',
+          branch: 'shop',
+          dockerStatus: 'running',
+          projectName: 'wt-shop',
+          url: 'https://shop.orb.local',
+        },
+        {
+          name: 'api',
+          branch: 'api',
+          dockerStatus: 'stopped',
+          projectName: 'p',
+        },
+      ]).split('\n')).toEqual([
+        'NAME  BRANCH  STATE      PROJECT  URL',
+        'shop  shop    ● running  wt-shop  https://shop.orb.local',
+        'api   api     ○ stopped  p        -',
+      ])
+    })
+  })
 })

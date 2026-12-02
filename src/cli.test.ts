@@ -198,6 +198,7 @@ describe('cLI dispatch', () => {
         status: 'ready',
         dockerStatus: 'running',
         projectName: 'wt-a',
+        url: null,
       },
     ])
   })

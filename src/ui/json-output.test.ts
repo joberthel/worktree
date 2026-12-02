@@ -19,6 +19,53 @@ describe('json output', () => {
         status: null,
         dockerStatus: 'missing',
         projectName: null,
+        url: null,
+      },
+    ])
+  })
+
+  it('keeps the main URL of a listed environment', () => {
+    expect(environmentListJson([
+      {
+        name: 'feature',
+        branch: 'feature',
+        dockerStatus: 'running',
+        projectName: 'wt-feature',
+        url: 'https://feature.orb.local',
+      },
+    ])).toEqual([
+      expect.objectContaining({ url: 'https://feature.orb.local' }),
+    ])
+  })
+
+  it('reports the OrbStack hostname and URLs of a container', () => {
+    expect(environmentInfoJson({
+      name: 'feature',
+      branch: 'feature',
+      path: '/feature',
+      projectName: 'wt-feature',
+      containers: [
+        {
+          name: 'wt-feature-web-1',
+          service: 'web',
+          state: 'running',
+          status: 'Up 2 minutes',
+          domains: ['feature.orb.local'],
+          address: {
+            hostname: 'web.wt-feature.orb.local',
+            urls: ['https://feature.orb.local'],
+          },
+        },
+      ],
+      volumes: {},
+    }).containers).toEqual([
+      {
+        name: 'wt-feature-web-1',
+        service: 'web',
+        state: 'running',
+        status: 'Up 2 minutes',
+        hostname: 'web.wt-feature.orb.local',
+        urls: ['https://feature.orb.local'],
       },
     ])
   })
@@ -55,6 +102,8 @@ describe('json output', () => {
           service: 'app',
           state: 'running',
           status: 'Up 2 minutes',
+          hostname: null,
+          urls: [],
         },
       ],
       volumes: { db: 'db-clone' },

@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   resolveSourceVolumes: vi.fn(),
   prepareVolumeCopy: vi.fn(),
   runCompose: vi.fn(),
+  orbstackNetwork: vi.fn(),
 }))
 vi.mock('../../git/repository.js', async original => ({
   ...await original<typeof import('../../git/repository.js')>(),
@@ -27,10 +28,16 @@ vi.mock('../../docker/compose.js', async original => ({
   runCompose: mocks.runCompose,
 }))
 
+vi.mock('../../docker/orbstack.js', async original => ({
+  ...await original<typeof import('../../docker/orbstack.js')>(),
+  orbstackNetwork: mocks.orbstackNetwork,
+}))
+
 let fixture: ManageFixture
 
 beforeEach(async () => {
   fixture = await createFixture(mocks)
+  mocks.orbstackNetwork.mockResolvedValue(undefined)
 })
 
 afterEach(async () => {
@@ -46,7 +53,7 @@ describe('listing managed worktrees', () => {
     ])
     mocks.docker.mockRejectedValueOnce(new Error('daemon unavailable'))
     await expect(listEnvironments(source)).rejects.toThrow('daemon unavailable')
-    mocks.docker.mockResolvedValueOnce('p-web-1\tweb\trunning\tUp 1 second\np-db-1\tdb\trunning\tUp 2 seconds (healthy)\nloose\t\texited\tExited (1) 1 minute ago')
+    mocks.docker.mockResolvedValueOnce('p-web-1\tweb\t\trunning\tUp 1 second\np-db-1\tdb\t\trunning\tUp 2 seconds (healthy)\nloose\t\t\texited\tExited (1) 1 minute ago')
     expect(await inspectEnvironment('feature', source)).toMatchObject({
       containers: [
         {
@@ -69,6 +76,32 @@ describe('listing managed worktrees', () => {
         },
       ],
     })
+  })
+
+  it('adds OrbStack addresses to the containers when Docker runs on OrbStack', async () => {
+    const { source, state } = fixture
+    mocks.orbstackNetwork.mockResolvedValueOnce({ scheme: 'https' })
+    mocks.docker.mockResolvedValueOnce([
+      'p-web-1\tweb\tshop.orb.local, *.shop.orb.local\trunning\tUp 1 second',
+      'p-db-1\tdb\t\trunning\tUp 1 second',
+    ].join('\n'))
+    const { containers } = await inspectEnvironment('feature', source)
+    expect(mocks.docker).toHaveBeenCalledWith(expect.arrayContaining([`label=com.docker.compose.project=${state.projectName}`]), source)
+    expect(containers.map(({ service, domains, address }) => ({ service, domains, address }))).toEqual([
+      {
+        service: 'db',
+        domains: [],
+        address: { hostname: `db.${state.projectName}.orb.local`, urls: [] },
+      },
+      {
+        service: 'web',
+        domains: ['shop.orb.local'],
+        address: {
+          hostname: `web.${state.projectName}.orb.local`,
+          urls: ['https://shop.orb.local'],
+        },
+      },
+    ])
   })
 
   it('lists nothing without asking Docker when no worktree is managed', async () => {
@@ -99,24 +132,27 @@ describe('listing managed worktrees', () => {
 
 describe('parsing containers', () => {
   it('fills in missing container fields and orders containers of one service by name', () => {
-    expect(parseContainers('p-web-2\tweb\trunning\tUp 1 second\nbare\np-web-1\tweb\texited\tExited (0)\tlong ago\n')).toEqual([
+    expect(parseContainers('p-web-2\tweb\tweb.orb.local\trunning\tUp 1 second\nbare\np-web-1\tweb\t\texited\tExited (0)\tlong ago\n')).toEqual([
       {
         name: 'bare',
         service: 'bare',
         state: '',
         status: '',
+        domains: [],
       },
       {
         name: 'p-web-1',
         service: 'web',
         state: 'exited',
         status: 'Exited (0)\tlong ago',
+        domains: [],
       },
       {
         name: 'p-web-2',
         service: 'web',
         state: 'running',
         status: 'Up 1 second',
+        domains: ['web.orb.local'],
       },
     ])
   })
