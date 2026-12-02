@@ -32,6 +32,7 @@ pinact run --check
 - `pnpm test:coverage` enforces the unit coverage thresholds.
 - `pnpm test:e2e` builds the CLI and runs the CLI and Docker lifecycle tests. It needs a running Docker daemon.
 - `pnpm lint` allows no warnings.
+- `pnpm test` fails when [`schema/wt.schema.json`](schema/wt.schema.json) no longer matches the configuration schema in `src/config/schema.ts`. Regenerate it with `pnpm schema`.
 - `pinact run --check` verifies the pinned GitHub Actions. Install [pinact](https://github.com/suzuki-shunsuke/pinact) separately.
 
 ## Commits and releases

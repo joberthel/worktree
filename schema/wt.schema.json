@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unpkg.com/@joberthel/worktree@1/schema/wt.schema.json",
+  "title": "wt configuration",
+  "description": "Configuration for wt, read from .wt.yml at the root of the source checkout.",
+  "type": "object",
+  "properties": {
+    "host": {
+      "description": "Runs this repository inside the Docker environment of a host repository. Cannot be combined with `worktrees`.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Root of the host checkout, absolute or relative to this checkout."
+        },
+        "from": {
+          "description": "Host ref to check out. Defaults to the host checkout's HEAD.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "worktrees": {
+      "description": "Worktree placement.",
+      "default": {
+        "directory": "../worktrees"
+      },
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "directory": {
+              "default": "../worktrees",
+              "description": "Where worktrees are created, absolute or relative to the main checkout.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "copy": {
+      "description": "Relative files and directories copied from the source checkout into each new worktree. Entries must not overlap.",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "hooks": {
+      "description": "Commands run by `wt create` and `wt reset`.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "worktree": {
+              "description": "Hooks that run in the new worktree.",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "before_create": {
+                      "description": "Runs after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.",
+                      "anyOf": [
+                        {
+                          "description": "Path to an executable, relative to the directory the hook runs in.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "script": {
+                              "type": "string",
+                              "description": "Inline shell script run with /bin/sh. Start it with `set -eu` to stop at the first failure."
+                            }
+                          },
+                          "required": [
+                            "script"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "after_create": {
+                      "description": "Runs after Docker Compose has started the services.",
+                      "anyOf": [
+                        {
+                          "description": "Path to an executable, relative to the directory the hook runs in.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "script": {
+                              "type": "string",
+                              "description": "Inline shell script run with /bin/sh. Start it with `set -eu` to stop at the first failure."
+                            }
+                          },
+                          "required": [
+                            "script"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "source": {
+              "description": "Hooks that run in the source checkout.",
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "before_create": {
+                      "description": "Runs after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.",
+                      "anyOf": [
+                        {
+                          "description": "Path to an executable, relative to the directory the hook runs in.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "script": {
+                              "type": "string",
+                              "description": "Inline shell script run with /bin/sh. Start it with `set -eu` to stop at the first failure."
+                            }
+                          },
+                          "required": [
+                            "script"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "after_create": {
+                      "description": "Runs after Docker Compose has started the services.",
+                      "anyOf": [
+                        {
+                          "description": "Path to an executable, relative to the directory the hook runs in.",
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "script": {
+                              "type": "string",
+                              "description": "Inline shell script run with /bin/sh. Start it with `set -eu` to stop at the first failure."
+                            }
+                          },
+                          "required": [
+                            "script"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "not": {
+    "required": [
+      "host",
+      "worktrees"
+    ]
+  }
+}

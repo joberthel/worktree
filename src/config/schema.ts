@@ -6,9 +6,9 @@ const relativePath = z.string().min(1).transform(value => value.split('/').filte
   return value.split('/').every(part => part !== '..' && part.toLowerCase() !== '.git' && part !== '')
 }, 'must be a normalized relative path without ..')
 const hook = z.union([
-  relativePath,
+  relativePath.meta({ description: 'Path to an executable, relative to the directory the hook runs in.' }),
   z.object({
-    script: z.string().refine(value => value.trim().length > 0, 'must not be empty'),
+    script: z.string().refine(value => value.trim().length > 0, 'must not be empty').meta({ description: 'Inline shell script run with /bin/sh. Start it with `set -eu` to stop at the first failure.' }),
   }).strict(),
 ])
 
@@ -18,26 +18,28 @@ function emptySection(input: unknown) {
     : input
 }
 
-const hookGroup = z.preprocess(emptySection, z.object({
-  before_create: hook.optional(),
-  after_create: hook.optional(),
-}).strict().optional())
+function hookGroup(description: string) {
+  return z.preprocess(emptySection, z.object({
+    before_create: hook.optional().meta({ description: 'Runs after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.' }),
+    after_create: hook.optional().meta({ description: 'Runs after Docker Compose has started the services.' }),
+  }).strict().optional()).meta({ description })
+}
 
 const host = z.object({
-  path: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to this checkout'),
-  from: z.string().min(1).optional(),
+  path: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to this checkout').meta({ description: 'Root of the host checkout, absolute or relative to this checkout.' }),
+  from: z.string().min(1).optional().meta({ description: 'Host ref to check out. Defaults to the host checkout\'s HEAD.' }),
 }).strict()
 
 export const configSchema = z.object({
-  host: host.optional(),
+  host: host.optional().meta({ description: 'Runs this repository inside the Docker environment of a host repository. Cannot be combined with `worktrees`.' }),
   worktrees: z.preprocess(emptySection, z.object({
-    directory: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to the main checkout').default('../worktrees'),
-  }).strict().default({ directory: '../worktrees' })),
-  copy: z.preprocess(emptySection, z.array(relativePath).default([])),
+    directory: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to the main checkout').default('../worktrees').meta({ description: 'Where worktrees are created, absolute or relative to the main checkout.' }),
+  }).strict().default({ directory: '../worktrees' })).meta({ description: 'Worktree placement.' }),
+  copy: z.preprocess(emptySection, z.array(relativePath).default([])).meta({ description: 'Relative files and directories copied from the source checkout into each new worktree. Entries must not overlap.' }),
   hooks: z.preprocess(emptySection, z.object({
-    worktree: hookGroup,
-    source: hookGroup,
-  }).strict().default({})),
+    worktree: hookGroup('Hooks that run in the new worktree.'),
+    source: hookGroup('Hooks that run in the source checkout.'),
+  }).strict().default({})).meta({ description: 'Commands run by `wt create` and `wt reset`.' }),
 }).strict().superRefine((config, ctx) => {
   const paths = new Set<string>()
   for (const path of config.copy) {

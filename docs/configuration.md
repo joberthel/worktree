@@ -7,6 +7,7 @@
 A full example:
 
 ```yaml
+# yaml-language-server: $schema=https://unpkg.com/@joberthel/worktree@1/schema/wt.schema.json
 worktrees:
   directory: ../worktrees
 
@@ -29,6 +30,16 @@ hooks:
 ```
 
 Unknown keys are rejected, so a typo fails early instead of being ignored. For the `host` key, see [Nested repositories](nested-repositories.md).
+
+## Editor support
+
+`wt` publishes a [JSON Schema](../schema/wt.schema.json) for `.wt.yml`. Add this comment as the first line of the file to get completion, descriptions, and validation in editors that read this comment, such as VS Code with the Red Hat YAML extension:
+
+```yaml
+# yaml-language-server: $schema=https://unpkg.com/@joberthel/worktree@1/schema/wt.schema.json
+```
+
+The schema catches unknown keys and wrong types. `wt` still checks the rest when it loads the file, such as paths that leave the repository or overlapping `copy` entries.
 
 ## `worktrees.directory`
 

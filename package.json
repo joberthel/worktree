@@ -26,7 +26,8 @@
     "wt": "./dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "schema"
   ],
   "engines": {
     "node": ">=22"
@@ -39,6 +40,7 @@
     "test:unit": "vitest run --exclude 'e2e/**/*.e2e.test.ts'",
     "test:coverage": "pnpm test:unit --coverage",
     "test:e2e": "pnpm build && vitest run e2e",
+    "schema": "vitest run src/config/json-schema.test.ts --update",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "commitlint": "commitlint",
