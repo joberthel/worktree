@@ -18,9 +18,13 @@
 - Make sure the source project's volumes still exist. They survive `docker compose down`, but not `docker compose down --volumes`.
 - Removing a source worktree leaves the worktrees created from it running, but they cannot be reset anymore.
 
-## Commands fail with "Worktree operations are locked"
+## Commands fail with "Worktree … is busy" or "Worktree operations are locked"
 
-`wt` locks the repository's state while it changes an environment. If the process is killed before it can release the lock, the next command that changes an environment fails with this error. It names the lock file and the PID of its owner. Check that this process has exited, then delete the lock file.
+`wt` locks a worktree while `create`, `reset`, `rm`, `start`, `stop` or `restart` changes it. `create` and `reset` also lock the managed worktree they copy from, if there is one. Commands on other worktrees run at the same time. A second command on a busy worktree fails at once with "Worktree … is busy".
+
+`wt` also takes a short repository lock while it registers a new worktree or adds or removes a Git worktree. A command waits up to a minute for it and fails with "Worktree operations are locked" when it is not released in time.
+
+Both errors name the lock file and its owner: the PID, its start time and the `wt` command. Usually that command is still running, for example a long `wt create`; retry when it has finished. If the process was killed before it could release the lock, the lock stays. Check that the PID no longer runs, then delete the lock file. Worktree locks are in `.git/wt/locks/`.
 
 ## Containers conflict with the source project
 

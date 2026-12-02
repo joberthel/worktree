@@ -224,3 +224,42 @@ describe('confirming a removal', () => {
     expect(mocks.docker).not.toHaveBeenCalled()
   })
 })
+
+describe('locking while removing', () => {
+  it('removes a worktree while another one is busy and holds the repository lock only for Git', async () => {
+    const { source, state, store } = fixture
+    const busy = await store.lockWorktree('other')
+    mocks.git.mockImplementation(async (args: string[]) => {
+      await expect(store.lockRepository(0)).rejects.toMatchObject({ code: 'locked' })
+      if (args[1] === 'list')
+        return `worktree ${state.path}\0`
+      await rm(state.path, { recursive: true })
+      return ''
+    })
+    mocks.docker.mockImplementation(async (args: string[]) => {
+      if (args[1] === 'inspect') {
+        await (await store.lockRepository(0))()
+        await expect(store.lockWorktree('feature')).rejects.toMatchObject({ code: 'locked' })
+        return '{"com.wt.repository":"repo","com.wt.worktree":"feature"}'
+      }
+      return ''
+    })
+    await expect(removeEnvironment('feature', source, true)).resolves.toBe(true)
+    expect(mocks.git).toHaveBeenCalledWith([
+      'worktree',
+      'remove',
+      '--force',
+      state.path,
+    ], source)
+    await busy()
+  })
+
+  it('refuses a worktree that another command holds', async () => {
+    const { source, store } = fixture
+    const unlock = await store.lockWorktree('feature')
+    await expect(removeEnvironment('feature', source, true)).rejects.toMatchObject({ code: 'locked' })
+    await unlock()
+    expect(mocks.docker).not.toHaveBeenCalled()
+    expect(await store.get('feature')).toMatchObject({ status: 'ready' })
+  })
+})

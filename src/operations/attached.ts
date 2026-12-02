@@ -13,10 +13,10 @@ import { WtError } from '../errors.js'
 import { git, repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
-import { createEnvironmentLocked, loadCreateConfig, planCheckout, validateHookRevision } from './create.js'
+import { createManagedEnvironment, loadCreateConfig, planCheckout, validateHookRevision } from './create.js'
 import { validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkUnchanged, exists, prepareReset, removeLocked, requestConfirmation, resetLocked, validateCopyAndHooks } from './manage.js'
-import { checkInterrupted } from './process.js'
 import { runStep } from './progress.js'
 
 type RepositoryInfo = Awaited<ReturnType<typeof repositoryInfo>>
@@ -25,7 +25,7 @@ type RepositoryInfo = Awaited<ReturnType<typeof repositoryInfo>>
 export interface AttachedTarget {
   state: AttachedState
   attached: AttachedStore
-  /** Holds the repository lock of the attached worktree's repository. */
+  /** Holds the locks of the attached worktree's repository. */
   store: StateStore
 }
 
@@ -86,11 +86,25 @@ async function checkAbsent(path: string) {
 /**
  * Creates a worktree of this repository nested in a new detached worktree of
  * its host repository, with the host's Docker environment. The host checkout
- * gets no branch; the attached worktree gets the requested one.
+ * gets no branch; the attached worktree gets the requested one. The attached
+ * worktree stays locked while it is set up.
  */
 export async function createAttached(
   name: string,
   options: CreateOptions,
+  settings: { repository: RepositoryInfo, config: WtConfig, configurationPath: string | null },
+  progress?: ProgressReporter,
+) {
+  const store = new StateStore(settings.repository.gitCommonDir)
+  return withLocks([
+    worktreeLock(store, name),
+  ], async () => createAttachedLocked(name, options, store, settings, progress))
+}
+
+async function createAttachedLocked(
+  name: string,
+  options: CreateOptions,
+  store: StateStore,
   { repository, config, configurationPath }: { repository: RepositoryInfo, config: WtConfig, configurationPath: string | null },
   progress?: ProgressReporter,
 ) {
@@ -105,7 +119,6 @@ export async function createAttached(
   for (const path of config.copy) await access(resolve(root, path))
   const hostName = `${worktreeResourceName(basename(mountPath)) || 'attached'}/${name}`
   const hostStore = new StateStore(host.gitCommonDir)
-  const unlock = await hostStore.lock('repository')
   let state: AttachedState | undefined
   try {
     const hostConfig = await loadCreateConfig(host, progress)
@@ -132,7 +145,7 @@ export async function createAttached(
         const { path } = state!
         await checkAbsent(path)
         await mkdir(dirname(path), { recursive: true })
-        await runStep(progress, `Creating Git worktree ${name} at ${mountPath}`, async () => git(plan.args(path), root))
+        await store.withRepositoryLock(async () => runStep(progress, `Creating Git worktree ${name} at ${mountPath}`, async () => git(plan.args(path), root)))
         if (config.copy.length > 0)
           await runStep(progress, `Copying configured files into ${mountPath}`, async () => copyConfiguredPaths(root, path, config.copy))
         await validateWorktreeHooks(config.hooks, path)
@@ -141,7 +154,7 @@ export async function createAttached(
         attachedLayer(config, state!, environment),
       ],
     }
-    const result = await createEnvironmentLocked(hostName, { detach: true, from: config.host!.from }, host, hostStore, { ...hostConfig, nested, progress })
+    const result = await createManagedEnvironment(hostName, { detach: true, from: config.host!.from }, host, hostStore, { ...hostConfig, nested, progress })
     await attached.save({ ...state!, status: 'ready' })
     return { path: state!.path, projectName: result.projectName }
   }
@@ -154,7 +167,6 @@ export async function createAttached(
     }
     throw error
   }
-  finally { await unlock() }
 }
 
 async function hostOf(state: AttachedState) {
@@ -177,19 +189,6 @@ async function isRegistered(path: string, cwd: string) {
     '-z',
   ], cwd)
   return listed.split('\0').includes(`worktree ${target}`)
-}
-
-async function withLocks<T>(store: StateStore, hostStore: StateStore, work: () => Promise<T>) {
-  const unlock = await store.lock('repository')
-  try {
-    const unlockHost = await hostStore.lock('repository')
-    try {
-      checkInterrupted()
-      return await work()
-    }
-    finally { await unlockHost() }
-  }
-  finally { await unlock() }
 }
 
 /**
@@ -232,20 +231,25 @@ export async function removeAttached({ state, attached, store }: AttachedTarget,
     if (!await requestConfirmation(request, confirm))
       return false
   }
-  await withLocks(store, hostStore, async () => {
+  await withLocks([
+    worktreeLock(store, name),
+    worktreeLock(hostStore, state.host.name),
+  ], async () => {
     await checkUnchanged(attached, state)
     await attached.save({ ...state, status: 'removing' })
-    if (await isRegistered(state.path, state.sourceWorktreePath)) {
-      await runStep(progress, `Removing Git worktree ${name}`, async () => git([
-        'worktree',
-        'remove',
-        '--force',
-        state.path,
-      ], state.sourceWorktreePath))
-    }
-    else if (await exists(state.path)) {
-      throw new Error(`Unregistered directory still exists at ${state.path}. Move it out of the way and retry wt rm ${name}.`)
-    }
+    await store.withRepositoryLock(async () => {
+      if (await isRegistered(state.path, state.sourceWorktreePath)) {
+        await runStep(progress, `Removing Git worktree ${name}`, async () => git([
+          'worktree',
+          'remove',
+          '--force',
+          state.path,
+        ], state.sourceWorktreePath))
+      }
+      else if (await exists(state.path)) {
+        throw new Error(`Unregistered directory still exists at ${state.path}. Move it out of the way and retry wt rm ${name}.`)
+      }
+    })
     const current = await hostStore.find(state.host.name)
     if (current !== undefined)
       await removeLocked(current, hostStore, state.host.repositoryRoot, progress, name)
@@ -289,7 +293,11 @@ export async function resetAttached({ state, attached, store }: AttachedTarget, 
     if (!await requestConfirmation(request, confirm))
       return false
   }
-  await withLocks(store, hostStore, async () => {
+  await withLocks([
+    worktreeLock(store, name),
+    worktreeLock(hostStore, state.host.name),
+    sourceLock(hostStore, host.sourceProject, state.host.name),
+  ], async () => {
     await checkUnchanged(attached, state)
     await checkUnchanged(hostStore, host)
     if (host.status === 'removing' || state.status === 'removing')

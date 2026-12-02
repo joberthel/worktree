@@ -120,6 +120,41 @@ describe('swapping volumes', () => {
   })
 })
 
+describe('locking while resetting', () => {
+  it('locks the worktree and its managed source but not the repository', async () => {
+    const { source, state, store } = fixture
+    await store.save({
+      ...state,
+      name: 'parent',
+      projectName: 'parent',
+      path: source,
+    })
+    mocks.cloneNamedVolumes.mockImplementation(async () => {
+      await expect(store.lockWorktree('feature')).rejects.toMatchObject({ code: 'locked' })
+      await expect(store.lockWorktree('parent')).rejects.toMatchObject({ code: 'locked' })
+      await (await store.lockRepository(0))()
+      return { db: 'fresh' }
+    })
+    await expect(resetEnvironment('feature', source, true)).resolves.toBe(true)
+    await (await store.lockWorktree('parent'))()
+  })
+
+  it('refuses while the source worktree is busy', async () => {
+    const { source, state, store } = fixture
+    await store.save({
+      ...state,
+      name: 'parent',
+      projectName: 'parent',
+      path: source,
+    })
+    const unlock = await store.lockWorktree('parent')
+    await expect(resetEnvironment('feature', source, true)).rejects.toThrow('Worktree parent is busy')
+    await unlock()
+    expect(mocks.cloneNamedVolumes).not.toHaveBeenCalled()
+    await (await store.lockWorktree('feature'))()
+  })
+})
+
 describe('refreshing configured files and hooks', () => {
   it('describes the replaced paths and recreated volumes and resets once confirmed', async () => {
     const { source, state, store } = fixture
@@ -219,7 +254,7 @@ describe('refusing a reset that cannot succeed', () => {
     await store.save({ ...state, status: 'removing' })
     await expect(resetEnvironment('feature', source, true)).rejects.toThrow('Removal of feature is incomplete. Retry wt rm feature.')
     expect(mocks.cloneNamedVolumes).not.toHaveBeenCalled()
-    const unlock = await store.lock('repository')
+    const unlock = await store.lockWorktree('feature')
     await unlock()
   })
 

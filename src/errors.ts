@@ -29,7 +29,7 @@ export const errorCodes = [
   'confirmation_required',
   /** The current directory is inside the worktree that would be removed. */
   'inside_worktree',
-  /** Another wt command holds the repository lock. */
+  /** Another wt command holds the lock of the worktree, its source, or the repository. */
   'locked',
   /** The worktree changed while the command waited; retry it. */
   'changed',

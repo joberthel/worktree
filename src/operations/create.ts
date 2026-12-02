@@ -1,4 +1,5 @@
 import type { WtConfig } from '../config/schema.js'
+import type { ComposeSource } from '../docker/compose.js'
 import type { EnvironmentState } from '../state/store.js'
 import type { HookEnvironment, HookLayer } from './hooks.js'
 import type { ProgressReporter } from './progress.js'
@@ -11,6 +12,7 @@ import { git, refExists, repositoryInfo, resolveExistingBranch, resolveWorktreeD
 import { StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
 import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, withoutOperationSignal } from './process.js'
 import { runStep } from './progress.js'
 
@@ -51,12 +53,12 @@ export function validateCreateInput(name: string, options: CreateOptions): void 
 }
 
 export async function createEnvironment(name: string, options: CreateOptions, cwd: string, progress?: ProgressReporter) {
-  return withCreateContext(name, options, cwd, progress, async (repository, store, loaded) => createEnvironmentLocked(name, options, repository, store, { ...loaded, progress }))
+  return withCreateContext(name, options, cwd, progress, async (repository, store, loaded) => createManagedEnvironment(name, options, repository, store, { ...loaded, progress }))
 }
 
 /**
- * Validates the input, locks the repository that contains `cwd`, loads its
- * configuration, and runs `create` while the lock is held.
+ * Validates the input, locates the repository that contains `cwd`, loads its
+ * configuration, and runs `create` with them.
  */
 export async function withCreateContext<T>(
   name: string,
@@ -67,12 +69,7 @@ export async function withCreateContext<T>(
 ) {
   validateCreateInput(name, options)
   const repository = await runStep(progress, 'Locating Git repository', async () => repositoryInfo(cwd))
-  const store = new StateStore(repository.gitCommonDir)
-  const unlock = await store.lock('repository')
-  try {
-    return await create(repository, store, await loadCreateConfig(repository, progress))
-  }
-  finally { await unlock() }
+  return create(repository, new StateStore(repository.gitCommonDir), await loadCreateConfig(repository, progress))
 }
 
 export async function loadCreateConfig({ root, repositoryRoot }: RepositoryInfo, progress?: ProgressReporter) {
@@ -84,84 +81,111 @@ export async function loadCreateConfig({ root, repositoryRoot }: RepositoryInfo,
 }
 
 /**
- * Creates the worktree and its Docker environment while the repository lock
- * is held. A detached environment checks out `options.from` without creating
- * a branch. A nested checkout is added inside it before its hooks run.
+ * Creates the worktree and its Docker environment. It locks the new worktree
+ * and a managed source worktree for the whole setup, and the repository only
+ * while it checks the target and registers the worktree, so commands on other
+ * worktrees can run meanwhile. A detached environment checks out
+ * `options.from` without creating a branch. A nested checkout is added
+ * inside it before its hooks run.
  */
-export async function createEnvironmentLocked(
+export async function createManagedEnvironment(
+  name: string,
+  options: CreateOptions & { detach?: boolean },
+  repository: RepositoryInfo,
+  store: StateStore,
+  settings: CreateSettings,
+) {
+  const { root } = repository
+  const source = await runStep(settings.progress, 'Inspecting running Docker Compose project', async () => discoverComposeSource(root))
+  return withLocks([
+    worktreeLock(store, name),
+    sourceLock(store, source.project, name),
+  ], async () => createLocked(name, options, repository, store, { ...settings, source }))
+}
+
+async function createLocked(
   name: string,
   options: CreateOptions & { detach?: boolean },
   { root, gitCommonDir, repositoryRoot }: RepositoryInfo,
   store: StateStore,
-  { config, configurationPath, nested, progress }: CreateSettings,
+  { config, configurationPath, nested, progress, source }: CreateSettings & { source: ComposeSource },
 ) {
-  const source = await runStep(progress, 'Inspecting running Docker Compose project', async () => discoverComposeSource(root))
   const { directory, target, repoId, projectName } = await planTarget(name, config, gitCommonDir, repositoryRoot)
-  await validateTarget(gitCommonDir, target, name, projectName, await store.list())
   for (const path of config.copy) await access(resolve(root, path))
   await validateSourceHooks(config.hooks, root)
-  const { branch, revision, args: add } = await worktreeAdd(name, options, root, target, progress)
-  const attachment = await nested?.planned(target)
-  await validateHookRevision(config, root, revision)
   const sources = await resolveSourceVolumes(source.project, root, source.files, source.sourceVolumes)
   const image = Object.keys(sources).length
     ? await prepareVolumeCopy(root)
     : ''
-  await mkdir(directory, { recursive: true })
-  const state: EnvironmentState = {
-    schemaVersion: 1,
-    repositoryId: repoId,
-    repositoryRoot,
-    name,
-    path: target,
-    branch,
-    sourceWorktreePath: root,
-    sourceProject: source.project,
-    configurationPath,
-    composeFiles: source.files,
-    overridePath: overridePath(gitCommonDir, name),
-    projectName,
-    volumes: {},
-    attachment,
-    status: 'creating',
-  }
+  let state: EnvironmentState | undefined
   let worktreeMade = false
   try {
-    await runStep(progress, `Creating Git worktree ${name}`, async () => git(add, root))
-    worktreeMade = true
-    await store.save(state)
+    const created = await store.withRepositoryLock(async () => {
+      await validateTarget(gitCommonDir, target, name, projectName, await store.list())
+      const { branch, revision, args: add } = await worktreeAdd(name, options, root, target, progress)
+      await validateHookRevision(config, root, revision)
+      const attachment = await nested?.planned(target)
+      await mkdir(directory, { recursive: true })
+      state = {
+        schemaVersion: 1,
+        repositoryId: repoId,
+        repositoryRoot,
+        name,
+        path: target,
+        branch,
+        sourceWorktreePath: root,
+        sourceProject: source.project,
+        configurationPath,
+        composeFiles: source.files,
+        overridePath: overridePath(gitCommonDir, name),
+        projectName,
+        volumes: {},
+        attachment,
+        status: 'creating',
+      }
+      const planned = state
+      await runStep(progress, `Creating Git worktree ${name}`, async () => git(add, root))
+      worktreeMade = true
+      await store.save(planned)
+      return planned
+    })
     if (config.copy.length > 0)
       await runStep(progress, 'Copying configured files', async () => copyConfiguredPaths(root, target, config.copy))
     await nested?.checkedOut(target)
     const targetComposeFiles = await composeFilesForWorktree(source.files, source.workingDir, target)
     await validateWorktreeHooks(config.hooks, target)
-    state.volumes = await runStep(progress, 'Cloning named Docker volumes (live writes may cause inconsistent data)', async () => cloneNamedVolumes(sources, state, root, image, async (_volume, volumes) => {
-      state.volumes = volumes
-      await store.save(state)
+    created.volumes = await runStep(progress, 'Cloning named Docker volumes (live writes may cause inconsistent data)', async () => cloneNamedVolumes(sources, created, root, image, async (_volume, volumes) => {
+      created.volumes = volumes
+      await store.save(created)
     }))
-    await writeVolumeOverride(state.overridePath, state.volumes)
+    await writeVolumeOverride(created.overridePath, created.volumes)
     const environment = {
-      ...state,
+      ...created,
       targetComposeFiles,
-      sourceComposeFiles: [
-        ...source.files,
-        ...(source.sourceOverride !== undefined
-          ? [source.sourceOverride]
-          : []),
-      ],
+      sourceComposeFiles: sourceComposeFiles(source),
     }
     await startWithHooks(config.hooks, environment, progress, nested?.layers(environment))
-    await store.save({ ...state, status: 'ready' })
+    await store.save({ ...created, status: 'ready' })
     return { path: target, projectName }
   }
   catch (error) {
-    if (worktreeMade || await isRegistered(target, root)) {
+    if (state !== undefined && (worktreeMade || await isRegistered(target, root))) {
       await store.save({ ...state, status: 'failed', error: (error as Error).message })
       const retry = nested?.retryName ?? name
       throw new WtError('setup_failed', `${(error as Error).message}\nRun wt reset ${retry} to retry setup or wt rm ${retry} to discard the worktree.`, { cause: error })
     }
     throw error
   }
+}
+
+/** Compose files of the source project, with the override of a managed source worktree. */
+function sourceComposeFiles(source: ComposeSource) {
+  return source.sourceOverride === undefined
+    ? source.files
+    : [
+        ...source.files,
+        source.sourceOverride,
+      ]
 }
 
 async function planTarget(name: string, config: WtConfig, gitCommonDir: string, repositoryRoot: string) {

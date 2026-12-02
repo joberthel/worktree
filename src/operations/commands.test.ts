@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   },
   store: {
     list: vi.fn(),
-    lock: vi.fn(),
+    lockWorktree: vi.fn(),
     get: vi.fn(),
   },
   storeDirectories: [] as string[],
@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   createAttached: vi.fn(),
   removeAttached: vi.fn(),
   resetAttached: vi.fn(),
-  createEnvironmentLocked: vi.fn(),
+  createManagedEnvironment: vi.fn(),
   withCreateContext: vi.fn(),
   manage: {
     composeOperation: vi.fn(),
@@ -45,7 +45,7 @@ vi.mock('../state/store.js', () => ({
   },
   StateStore: class {
     list = mocks.store.list
-    lock = mocks.store.lock
+    lockWorktree = mocks.store.lockWorktree
     get = mocks.store.get
 
     constructor(gitCommonDir: string) {
@@ -60,7 +60,7 @@ vi.mock('./attached.js', () => ({
   resetAttached: mocks.resetAttached,
 }))
 vi.mock('./create.js', () => ({
-  createEnvironmentLocked: mocks.createEnvironmentLocked,
+  createManagedEnvironment: mocks.createManagedEnvironment,
   withCreateContext: mocks.withCreateContext,
 }))
 vi.mock('./manage.js', () => mocks.manage)
@@ -121,10 +121,10 @@ describe('createEnvironment', () => {
 
   it('creates an environment of the current repository when it has no host', async () => {
     withContext({})
-    mocks.createEnvironmentLocked.mockResolvedValue('created')
+    mocks.createManagedEnvironment.mockResolvedValue('created')
     await expect(createEnvironment('feature', { branch: 'topic' }, cwd, progress)).resolves.toBe('created')
     expect(mocks.withCreateContext).toHaveBeenCalledWith('feature', { branch: 'topic' }, cwd, progress, expect.any(Function))
-    expect(mocks.createEnvironmentLocked).toHaveBeenCalledWith('feature', { branch: 'topic' }, repository, store, {
+    expect(mocks.createManagedEnvironment).toHaveBeenCalledWith('feature', { branch: 'topic' }, repository, store, {
       config: {},
       configurationPath: '/repo/main/.wt.yml',
       progress,
@@ -144,7 +144,7 @@ describe('createEnvironment', () => {
       config,
       configurationPath: '/repo/main/.wt.yml',
     }, progress)
-    expect(mocks.createEnvironmentLocked).not.toHaveBeenCalled()
+    expect(mocks.createManagedEnvironment).not.toHaveBeenCalled()
   })
 })
 
@@ -356,15 +356,15 @@ describe('composeOperation', () => {
     expect(mocks.manage.composeOperation).toHaveBeenCalledWith('feature', 'stop', [], cwd, progress)
   })
 
-  it('runs Compose for the host environment under the host repository lock', async () => {
+  it('runs Compose for the host environment under the lock of the host worktree', async () => {
     const unlock = vi.fn()
     mocks.attached.find.mockResolvedValue(attachedState('plugin'))
-    mocks.store.lock.mockResolvedValue(unlock)
+    mocks.store.lockWorktree.mockResolvedValue(unlock)
     mocks.store.get.mockResolvedValue(host)
     mocks.manage.runManagedCompose.mockResolvedValue('started')
     await expect(composeOperation('plugin', 'start', ['db'], cwd)).resolves.toBe('started')
     expect(mocks.storeDirectories).toContain('/host/.git')
-    expect(mocks.store.lock).toHaveBeenCalledWith('repository')
+    expect(mocks.store.lockWorktree).toHaveBeenCalledWith('host-plugin')
     expect(mocks.store.get).toHaveBeenCalledWith('host-plugin')
     expect(mocks.manage.runManagedCompose).toHaveBeenCalledWith(host, 'start', ['db'], undefined)
     expect(unlock).toHaveBeenCalledOnce()
@@ -373,7 +373,7 @@ describe('composeOperation', () => {
   it('releases the host lock when Compose fails', async () => {
     const unlock = vi.fn()
     mocks.attached.find.mockResolvedValue(attachedState('plugin'))
-    mocks.store.lock.mockResolvedValue(unlock)
+    mocks.store.lockWorktree.mockResolvedValue(unlock)
     mocks.store.get.mockResolvedValue(host)
     mocks.manage.runManagedCompose.mockRejectedValue(new Error('compose failed'))
     await expect(composeOperation('plugin', 'restart', [], cwd)).rejects.toThrow('compose failed')
@@ -383,7 +383,7 @@ describe('composeOperation', () => {
   it('refuses lifecycle actions for an attached worktree that is not ready', async () => {
     mocks.attached.find.mockResolvedValue(attachedState('plugin', { status: 'failed' }))
     await expect(composeOperation('plugin', 'start', [], cwd)).rejects.toThrow('Worktree plugin is failed. Run wt reset plugin to retry setup or wt rm plugin to remove it.')
-    expect(mocks.store.lock).not.toHaveBeenCalled()
+    expect(mocks.store.lockWorktree).not.toHaveBeenCalled()
   })
 
   it('passes Docker commands through without a lock, even when the worktree is not ready', async () => {
@@ -391,7 +391,7 @@ describe('composeOperation', () => {
     mocks.store.get.mockResolvedValue(host)
     mocks.manage.runManagedCompose.mockResolvedValue('logs')
     await expect(composeOperation('plugin', 'docker', ['logs'], cwd)).resolves.toBe('logs')
-    expect(mocks.store.lock).not.toHaveBeenCalled()
+    expect(mocks.store.lockWorktree).not.toHaveBeenCalled()
   })
 })
 
@@ -415,7 +415,7 @@ describe('removeEnvironment and resetEnvironment', () => {
     const target = {
       state,
       attached: expect.objectContaining({ find: mocks.attached.find }),
-      store: expect.objectContaining({ lock: mocks.store.lock }),
+      store: expect.objectContaining({ lockWorktree: mocks.store.lockWorktree }),
     }
     await removeEnvironment('plugin', cwd, true, confirm, progress)
     expect(mocks.removeAttached).toHaveBeenCalledWith(target, cwd, true, confirm, progress)

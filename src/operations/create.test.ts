@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseConfig } from '../config/schema.js'
 import { repositoryIdentifier } from '../docker/compose.js'
 import { StateStore } from '../state/store.js'
-import { createEnvironment, createEnvironmentLocked, planCheckout, validateCreateInput, validateHookRevision } from './create.js'
+import { createEnvironment, createManagedEnvironment, planCheckout, validateCreateInput, validateHookRevision } from './create.js'
 
 const mocks = vi.hoisted(() => ({
   git: vi.fn(),
@@ -215,7 +215,7 @@ describe('setting up a new environment', () => {
 describe('validating the target', () => {
   it('refuses a name without a usable resource name', async () => {
     const repository = { root, gitCommonDir: common, repositoryRoot: root }
-    await expect(createEnvironmentLocked('.', {}, repository, store, {
+    await expect(createManagedEnvironment('.', {}, repository, store, {
       config: parseConfig({}),
       configurationPath: null,
     })).rejects.toThrow('Worktree name must contain a letter, digit, or underscore.')
@@ -393,5 +393,46 @@ describe('validateHookRevision', () => {
       message: 'hooks.worktree.after_create: scripts/after.sh is missing in the selected Git revision. Commit the executable script or include it in copy.',
       cause: missing,
     })
+  })
+})
+
+describe('locking while creating', () => {
+  it('holds the repository lock only while it adds the Git worktree', async () => {
+    mocks.git.mockImplementation(async (args: string[]) => {
+      if (args[0] === 'worktree' && args[1] === 'add') {
+        await expect(store.lockRepository(0)).rejects.toMatchObject({ code: 'locked' })
+        await mkdir(args.at(-2)!, { recursive: true })
+      }
+      return ''
+    })
+    mocks.cloneNamedVolumes.mockImplementation(async () => {
+      await (await store.lockRepository(0))()
+      await (await store.lockWorktree('other'))()
+      await expect(store.lockWorktree('topic')).rejects.toMatchObject({ code: 'locked' })
+      return {}
+    })
+    await createEnvironment('topic', {}, root)
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledOnce()
+    await (await store.lockWorktree('topic'))()
+  })
+
+  it('locks a managed source worktree for the whole setup', async () => {
+    await store.save(managed({ name: 'parent', projectName: 'source' }))
+    checkOutOnAdd()
+    mocks.cloneNamedVolumes.mockImplementation(async () => {
+      await expect(store.lockWorktree('parent')).rejects.toMatchObject({ code: 'locked' })
+      return {}
+    })
+    await createEnvironment('topic', {}, root)
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledOnce()
+    await (await store.lockWorktree('parent'))()
+  })
+
+  it('refuses a worktree that another command holds without creating anything', async () => {
+    const unlock = await store.lockWorktree('Topic')
+    await expect(createEnvironment('topic', {}, root)).rejects.toMatchObject({ code: 'locked' })
+    await unlock()
+    expect(mocks.git).not.toHaveBeenCalled()
+    expect(await store.list()).toEqual([])
   })
 })
