@@ -32,7 +32,7 @@ describe('progress view', () => {
         }}
       />,
     )
-    expect(output).toContain('Completed setup')
+    expect(output).toContain('✔ Completed setup')
     expect(output).toContain('Starting services')
   })
 
@@ -83,7 +83,7 @@ describe('progress view', () => {
         }}
       />,
     )
-    expect(output).toContain('Failed setup')
+    expect(output).toContain('✘ Failed setup')
     expect(output).not.toContain('Preparing')
   })
 })
