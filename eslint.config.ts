@@ -38,6 +38,7 @@ export default antfu(
       'ts/no-unsafe-call': 'off',
       'ts/no-unsafe-argument': 'off',
       'ts/no-unsafe-return': 'off',
+      'max-lines-per-function': 'off',
     },
   },
 ) as any

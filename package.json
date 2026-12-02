@@ -39,7 +39,7 @@
     "test:unit": "vitest run --exclude 'e2e/**/*.e2e.test.ts'",
     "test:coverage": "pnpm test:unit --coverage",
     "test:e2e": "pnpm build && vitest run e2e",
-    "lint": "eslint . --max-warnings 15",
+    "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "commitlint": "commitlint",
     "typecheck": "tsc -p tsconfig.eslint.json --noEmit"

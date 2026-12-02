@@ -45,23 +45,9 @@ export async function discoverComposeSource(worktree: string): Promise<ComposeSo
   const managedStates = repository
     ? await new StateStore(repository.gitCommonDir).list()
     : []
-  const label = (key: string) => `{{json (.Label "com.docker.compose.project${key}")}}`
-  const rows = await docker([
-    'ps',
-    '-a',
-    '--filter',
-    'label=com.docker.compose.project.working_dir',
-    '--format',
-    [
-      label(''),
-      label('.working_dir'),
-      label('.config_files'),
-    ].join('\t'),
-  ], worktree)
   const projects = new Map<string, ComposeSource>()
   const paths = new Map<string, string>()
-  for (const row of rows.split('\n').filter(Boolean)) {
-    const [project, labeledDirectory, labeledFiles] = row.split('\t').map(field => JSON.parse(field) as string)
+  for (const [project, labeledDirectory, labeledFiles] of await composeContainerLabels(worktree)) {
     if (!project || !labeledDirectory)
       continue
     const canonicalDirectory = paths.get(labeledDirectory) ?? await realpath(labeledDirectory).catch(() => resolve(labeledDirectory))
@@ -85,6 +71,27 @@ export async function discoverComposeSource(worktree: string): Promise<ComposeSo
       sourceOverride: managed?.overridePath,
     })
   }
+  return singleComposeSource(projects)
+}
+
+async function composeContainerLabels(worktree: string) {
+  const label = (key: string) => `{{json (.Label "com.docker.compose.project${key}")}}`
+  const rows = await docker([
+    'ps',
+    '-a',
+    '--filter',
+    'label=com.docker.compose.project.working_dir',
+    '--format',
+    [
+      label(''),
+      label('.working_dir'),
+      label('.config_files'),
+    ].join('\t'),
+  ], worktree)
+  return rows.split('\n').filter(Boolean).map(row => row.split('\t').map(field => JSON.parse(field) as string))
+}
+
+function singleComposeSource(projects: Map<string, ComposeSource>) {
   if (projects.size !== 1)
     throw new Error(projects.size ? 'Multiple Compose projects match this worktree; stop or disambiguate them.' : 'No Compose project found for this worktree. Start it with the Git checkout root as the Compose project directory.')
   const [source] = projects.values()
