@@ -1,0 +1,130 @@
+# Configuration
+
+`wt` reads `.wt.yml` from the root of the source checkout, the checkout you run `wt create` from. If the source checkout has no config file, `wt create` uses the main checkout's file. Without any file, `wt` uses the defaults: an adjacent `../worktrees` directory, no copied paths, and no hooks.
+
+`wt reset` reloads the same configuration path that was used at creation. If that file is missing, restore it before retrying.
+
+A full example:
+
+```yaml
+worktrees:
+  directory: ../worktrees
+
+copy:
+  - .env
+  - storage
+
+hooks:
+  worktree:
+    before_create:
+      script: |
+        set -eu
+        echo "Preparing $WORKTREE_NAME at $WORKTREE_PATH"
+    after_create:
+      script: |
+        set -eu
+        echo "Started $COMPOSE_PROJECT_NAME"
+  source:
+    after_create: scripts/register-worktree.sh
+```
+
+Unknown keys are rejected, so a typo fails early instead of being ignored. For the `host` key, see [Nested repositories](nested-repositories.md).
+
+## `worktrees.directory`
+
+The directory where worktrees are created. The default is `../worktrees`.
+
+Relative paths are resolved from the main checkout, or from the parent of the Git directory for a bare repository. When an existing linked checkout uses a separate Git directory and Git cannot identify its main checkout, `wt` uses the main checkout recorded in its state or falls back to the current checkout.
+
+## `copy`
+
+Relative files and directories copied from the source checkout into each new worktree. Use this for files that Git does not track, such as `.env` or seed data. Docker volumes are cloned separately; see [Docker volumes](#docker-volumes).
+
+`wt reset` replaces these paths with fresh copies from the source checkout. Paths must stay inside the repository, and overlapping entries such as `storage` and `storage/app` are not allowed.
+
+## `hooks`
+
+Hooks run while `wt create` sets up an environment and again when `wt reset` rebuilds it. They do not run for `wt start`, `wt stop`, or `wt restart`.
+
+There are two events:
+
+- `before_create`: after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.
+- `after_create`: after Docker Compose has started the services.
+
+Hooks are grouped by where they run:
+
+- `hooks.worktree` runs in the new worktree directory. Use it for per-worktree setup.
+- `hooks.source` runs in the source checkout, the checkout `wt create` was run from and the same directory as `SOURCE_WORKTREE_PATH`. Use it for work that belongs to the originating repository, such as dumping data or registering the new environment in a shared proxy config.
+
+A hook is an executable path or an inline shell script:
+
+```yaml
+hooks:
+  worktree:
+    before_create: scripts/before-create.sh
+    after_create:
+      script: |
+        ./bin/clear-cache
+  source:
+    after_create:
+      script: |
+        echo "$WORKTREE_NAME is up at $WORKTREE_PATH" >> .wt-environments.log
+```
+
+Executable paths are relative to the directory the hook runs in. Executable source hooks are checked before anything is created or reset. Inline scripts run with `/bin/sh` and need `set -e` if they should stop at the first failure.
+
+Hooks run with stdin closed and no terminal. If a hook starts background jobs, redirect their output to a file to keep their logs. Hooks execute repository commands during create and reset, so use them only with repositories you trust.
+
+### Order
+
+Source hooks wrap the worktree hooks:
+
+1. `source.before_create`
+2. `worktree.before_create`
+3. Docker Compose startup
+4. `worktree.after_create`
+5. `source.after_create`
+
+Because `wt reset` runs every hook again, keep them safe to repeat.
+
+### Variables
+
+All hooks receive these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `WORKTREE_NAME` | A Docker-safe slug of the worktree name, for example `feature--login` for `feature/login`. |
+| `WORKTREE_ORIGINAL_NAME` | The name given to `wt`, including any slashes. |
+| `WORKTREE_BRANCH` | The checked-out Git branch. |
+| `WORKTREE_PATH` | Absolute path to the worktree. |
+| `WORKTREE_COMPOSE_PROJECT_NAME` | Compose project name of the new environment. |
+| `WORKTREE_COMPOSE_FILE` | Compose files of the new environment. |
+| `SOURCE_WORKTREE_PATH` | Absolute path to the source checkout. |
+| `SOURCE_COMPOSE_PROJECT_NAME` | Compose project name of the running source environment. |
+| `SOURCE_COMPOSE_FILE` | Compose files of the source environment. |
+| `COMPOSE_PROJECT_NAME`, `COMPOSE_FILE` | The project of the checkout the hook runs in. |
+
+The `*_COMPOSE_FILE` and `COMPOSE_FILE` lists are separated by `COMPOSE_PATH_SEPARATOR`, or by `:` if it is not set. The worktree's list includes the override file that points the project at its cloned volumes.
+
+Because `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` are set, a worktree hook can use plain `docker compose run` or `docker compose exec` and reaches the new environment with its cloned volumes.
+
+The slug is useful in hostnames and resource names. Use the original name for commands such as `wt info "$WORKTREE_ORIGINAL_NAME"`.
+
+[Nested repositories](nested-repositories.md#hook-variables) receive additional `HOST_*` variables.
+
+## Docker volumes
+
+`wt` clones the non-external named volumes declared in the source Compose configuration, including volumes that currently have no container attached.
+
+- External volumes remain shared between the source and all worktrees.
+- Anonymous volumes start empty and are removed when you reset or remove a worktree.
+- `wt reset` can read volumes that the source project kept after `docker compose down`. If source data is missing, reset stops before it tears down the target or removes its old volumes.
+
+Stop writes to a database volume, or stop the source services, before cloning it if you need a consistent snapshot. Use dynamic host ports and leave out fixed `container_name` values, so the source and worktree projects can run side by side.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `WT_VOLUME_COPY_IMAGE` | The image that copies volumes. The default is a digest-pinned Debian image. A replacement needs Bash and GNU tar with sparse file, extended attribute, and ACL support. |
+| `NO_COLOR` | Turns off colored output. |

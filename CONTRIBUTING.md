@@ -1,0 +1,47 @@
+# Contributing
+
+Thanks for helping with `wt`. Please open an issue before a larger change, so we can agree on the approach first.
+
+## Setup
+
+You need Node.js (see [`.nvmrc`](.nvmrc)), pnpm, Git, and Docker for the end-to-end tests.
+
+```sh
+pnpm install
+pnpm build
+node dist/cli.js --help
+```
+
+Read the [Coding Guidelines](CODING_GUIDELINES.md) before you change code.
+
+## Checks
+
+Run these before you open a pull request. CI runs them too.
+
+```sh
+pnpm build
+pnpm typecheck
+pnpm test
+pnpm test:coverage
+WT_DOCKER_INTEGRATION=1 pnpm test:e2e
+pnpm lint
+pnpm audit
+pinact run --check
+```
+
+- `pnpm test:coverage` enforces the unit coverage thresholds.
+- `pnpm test:e2e` builds the CLI and runs the CLI and Docker lifecycle tests. It needs a running Docker daemon.
+- `pnpm lint` allows no warnings.
+- `pinact run --check` verifies the pinned GitHub Actions. Install [pinact](https://github.com/suzuki-shunsuke/pinact) separately.
+
+## Commits and releases
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org) without scopes; see the [Coding Guidelines](CODING_GUIDELINES.md#commits-and-git-hygiene) for the allowed types. Check a message with:
+
+```sh
+echo "docs: explain nested repositories" | pnpm run commitlint
+```
+
+Releases are automated. [Release Please](https://github.com/googleapis/release-please) opens a release pull request from the commit messages. Merging it tags the release, updates the [changelog](CHANGELOG.md), and publishes the package to npm. `feat` commits raise the minor version, `fix` and `perf` commits the patch version, and a `BREAKING CHANGE` footer the major version.
+
+Update the documentation in [README.md](README.md) and [docs/](docs) in the same pull request as the change it describes.

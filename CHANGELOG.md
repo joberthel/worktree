@@ -18,7 +18,6 @@
 * complete only stopped or running worktrees for start, stop and restart ([b92c807](https://github.com/joberthel/worktree/commit/b92c8076dcaaf67e425bcdac3bf8518684642c0a))
 * implement attached worktree functionality ([8c48969](https://github.com/joberthel/worktree/commit/8c48969abd89ab53dc9473c5b2e5004823250461))
 * improve worktree environment setup and isolation ([843a7ec](https://github.com/joberthel/worktree/commit/843a7ec72d4da66e0db0295a724db5e06e648770))
-* initial commit ([53c9633](https://github.com/joberthel/worktree/commit/53c9633ea80e3f9cc7f165a712c00d7444a6e171))
 * show wt info services by name with status indicators ([c80f228](https://github.com/joberthel/worktree/commit/c80f2281b97181a7e1819de0ac471516b3b7a1fd))
 
 
