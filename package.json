@@ -45,7 +45,6 @@
     "typecheck": "tsc -p tsconfig.eslint.json --noEmit"
   },
   "dependencies": {
-    "@inkjs/ui": "^2.0.0",
     "ink": "^8.0.0",
     "react": "^19.3.1",
     "yaml": "^2.9.1",
