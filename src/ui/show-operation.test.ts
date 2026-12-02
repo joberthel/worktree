@@ -120,4 +120,13 @@ describe('interactive command progress', () => {
     expect(instance.clear).not.toHaveBeenCalled()
     expect(instance.unmount).toHaveBeenCalledOnce()
   })
+
+  it('passes a render failure on without starting the operation', async () => {
+    render.mockImplementation(() => {
+      throw new Error('no terminal')
+    })
+    const operation = vi.fn()
+    await expect(showOperation('Preparing', operation, vi.fn())).rejects.toThrow('no terminal')
+    expect(operation).not.toHaveBeenCalled()
+  })
 })

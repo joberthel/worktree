@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { environmentInfoJson, environmentListJson } from './json-output.js'
+import { environmentInfoJson, environmentListJson, formatJson } from './json-output.js'
 
 describe('json output', () => {
   it('maps missing list values to null', () => {
@@ -76,5 +76,11 @@ describe('json output', () => {
       error: null,
       host: { name: 'main', path: null },
     })
+  })
+})
+
+describe('formatJson', () => {
+  it('formats JSON with two-space indentation', () => {
+    expect(formatJson({ name: 'topic', host: null })).toBe('{\n  "name": "topic",\n  "host": null\n}')
   })
 })

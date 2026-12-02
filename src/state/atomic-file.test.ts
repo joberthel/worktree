@@ -18,3 +18,14 @@ it('cleans staging if replacement fails and preserves the original entry', async
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it('rejects with the write error when the directory is missing', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'wt-atomic-'))
+  try {
+    await expect(writeAtomicFile(join(directory, 'missing', 'file'), 'new')).rejects.toMatchObject({ code: 'ENOENT', syscall: 'open' })
+    expect(await readdir(directory)).toEqual([])
+  }
+  finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

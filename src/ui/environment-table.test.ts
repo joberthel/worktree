@@ -77,4 +77,29 @@ describe('environment table', () => {
       expect(lines[0]).not.toContain('\u001B')
     })
   })
+
+  it('shows a pending worktree state instead of the Docker state and marks a detached HEAD', () => {
+    withTTY(false, () => {
+      expect(formatEnvironmentTable([
+        {
+          name: 'a',
+          branch: '',
+          dockerStatus: 'running',
+          status: 'creating',
+          projectName: 'p',
+        },
+        {
+          name: 'b',
+          branch: 'b',
+          dockerStatus: 'running',
+          status: 'ready',
+          projectName: 'p',
+        },
+      ]).split('\n')).toEqual([
+        'NAME  BRANCH      STATE       PROJECT',
+        'a     (detached)  ! creating  p',
+        'b     b           ● running   p',
+      ])
+    })
+  })
 })

@@ -80,7 +80,8 @@ export async function repositoryInfo(cwd: string) {
 }
 
 async function mainCheckout(root: string, common: string, listedPath: string) {
-  const listed = await realpath(listedPath).catch(() => resolve(listedPath))
+  // Git derives the listed main path from the common directory, which exists.
+  const listed = await realpath(listedPath)
   if (listed !== common)
     return listed
 

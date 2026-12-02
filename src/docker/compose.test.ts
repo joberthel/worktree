@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverComposeSource, overridePath, prepareVolumeCopy, repositoryIdentifier, resolveSourceVolumes, runCompose, writeVolumeOverride } from './compose.js'
+import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverComposeSource, isExternalComposeVolume, overridePath, prepareVolumeCopy, repositoryIdentifier, resolveSourceVolumes, runCompose, writeVolumeOverride } from './compose.js'
 
 const mocks = vi.hoisted(() => ({
   run: vi.fn(),
@@ -105,6 +105,83 @@ describe('compose resources', () => {
     }))
   })
 
+  it('maps a config file to the target worktree only when the target has it', async () => {
+    const source = join(cwd, 'source')
+    const target = join(cwd, 'target')
+    await mkdir(join(source, 'docker'), { recursive: true })
+    await mkdir(target)
+    await writeFile(join(source, 'docker', 'compose.yml'), '')
+    await writeFile(join(source, 'compose.yml'), '')
+    await writeFile(join(target, 'compose.yml'), '')
+    expect(await composeFilesForWorktree([
+      join(source, 'compose.yml'),
+      join(source, 'docker', 'compose.yml'),
+    ], source, target)).toEqual([
+      join(target, 'compose.yml'),
+      join(source, 'docker', 'compose.yml'),
+    ])
+  })
+
+  it('fails when a target config file cannot be checked', async () => {
+    const source = join(cwd, 'source')
+    const target = join(cwd, 'target')
+    await mkdir(join(source, 'docker'), { recursive: true })
+    await mkdir(target)
+    await writeFile(join(target, 'docker'), 'not a directory')
+    await expect(composeFilesForWorktree([
+      join(source, 'docker', 'compose.yml'),
+    ], source, target)).rejects.toMatchObject({ code: 'ENOTDIR' })
+  })
+
+  it('discovers a project outside a Git checkout and ignores rows without Compose labels', async () => {
+    const missing = join(cwd, 'missing')
+    mocks.repositoryInfo.mockRejectedValue(new Error('not a git repository'))
+    mocks.run.mockResolvedValue([
+      [null, missing, '/a.yml'].map(value => JSON.stringify(value)).join('\t'),
+      [
+        JSON.stringify('unlabeled'),
+        'null',
+        JSON.stringify('/b.yml'),
+      ].join('\t'),
+      row('outside', missing, '/compose.yml'),
+    ].join('\n'))
+    expect(await discoverComposeSource(missing)).toEqual({
+      project: 'outside',
+      workingDir: missing,
+      files: ['/compose.yml'],
+      sourceVolumes: undefined,
+      sourceOverride: undefined,
+    })
+    expect(mocks.list).not.toHaveBeenCalled()
+  })
+
+  it('refuses an unmanaged project that uses a wt volume override', async () => {
+    mocks.run.mockResolvedValue(row('orphan', cwd, `/compose.yml,${overridePath(join(cwd, '.git'), 'orphan')}`))
+    await expect(discoverComposeSource(cwd)).rejects.toThrow('Compose project orphan uses a wt volume override but its state is unavailable.')
+  })
+
+  it('fails when the project reports no config files', async () => {
+    mocks.run.mockResolvedValue(row('empty', cwd, ''))
+    await expect(discoverComposeSource(cwd)).rejects.toThrow('No Compose config files found for project empty.')
+  })
+
+  it('recognizes external volume definitions', () => {
+    expect(isExternalComposeVolume({ external: true })).toBe(true)
+    expect(isExternalComposeVolume({
+      external: { name: 'shared' },
+    })).toBe(true)
+    expect(isExternalComposeVolume({ external: false })).toBe(false)
+    expect(isExternalComposeVolume({ name: 'local' })).toBe(false)
+    expect(isExternalComposeVolume(null)).toBe(false)
+    expect(isExternalComposeVolume('shared')).toBe(false)
+  })
+
+  it('fails when the copy image cannot be inspected', async () => {
+    mocks.run.mockRejectedValueOnce(new Error('Cannot connect to the Docker daemon'))
+    await expect(prepareVolumeCopy(cwd)).rejects.toThrow('Cannot connect to the Docker daemon')
+    expect(mocks.run).toHaveBeenCalledOnce()
+  })
+
   it('preflights the pinned copy image and obtains it when it is missing', async () => {
     mocks.run.mockRejectedValueOnce(new Error('no such image')).mockResolvedValueOnce('')
     const image = await prepareVolumeCopy(cwd)
@@ -134,6 +211,30 @@ describe('compose resources', () => {
       },
     })).mockResolvedValueOnce('')
     await expect(resolveSourceVolumes('project', cwd, ['compose.yml'], {}, { vanished: 'old' })).rejects.toThrow(/vanished, db/)
+  })
+
+  it('resolves no volumes for a project without volume definitions', async () => {
+    mocks.run.mockResolvedValueOnce('{}').mockResolvedValueOnce('')
+    expect(await resolveSourceVolumes('project', cwd, ['compose.yml'])).toEqual({})
+    expect(mocks.run).toHaveBeenCalledTimes(2)
+  })
+
+  it('treats a volume that vanished after listing as missing and surfaces other inspect failures', async () => {
+    const config = JSON.stringify({
+      volumes: {
+        db: { name: 'project_db' },
+      },
+    })
+    mocks.run.mockResolvedValueOnce(config).mockResolvedValueOnce('project_db').mockRejectedValueOnce(new Error('Error: No such volume: project_db'))
+    await expect(resolveSourceVolumes('project', cwd, ['compose.yml'])).rejects.toThrow('Source project project is missing volume data for: db.')
+    mocks.run.mockResolvedValueOnce(config).mockResolvedValueOnce('project_db').mockRejectedValueOnce(new Error('permission denied'))
+    await expect(resolveSourceVolumes('project', cwd, ['compose.yml'])).rejects.toThrow('permission denied')
+  })
+
+  it('refuses to clone into a volume that reports no labels', async () => {
+    mocks.run.mockResolvedValue('')
+    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', vi.fn())).rejects.toThrow('ownership labels do not match')
+    expect(mocks.run.mock.calls.some(call => call[1][0] === 'run')).toBe(false)
   })
 
   it('records a unique target before cloning, checks ownership and detects source replacement', async () => {

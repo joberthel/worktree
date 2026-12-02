@@ -1,4 +1,6 @@
 import type { MockInstance } from 'vitest'
+import type { ConfirmationHandler, ConfirmationRequest } from './operations/confirmation.js'
+import type { ProgressReporter } from './operations/progress.js'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -47,6 +49,11 @@ describe('cLI dispatch', () => {
   async function cli(...args: string[]) {
     process.argv = ['node', 'wt', ...args]
     await import('./cli.js')
+  }
+
+  /** The handler wt installed for `signal`, called directly so the test runner never sees the signal. */
+  function signalHandler(signal: 'SIGINT' | 'SIGTERM') {
+    return process.listeners(signal).at(-1) as () => void
   }
 
   it.each([
@@ -308,5 +315,134 @@ describe('cLI dispatch', () => {
   it('can print its own version', async () => {
     await cli('--version')
     expect(stdout).toHaveBeenCalledWith(expect.stringMatching(/^\d+\.\d+\.\d+\n$/))
+  })
+
+  it.each([
+    [],
+    ['-h'],
+    ['help'],
+  ])('prints the command overview for %j', async (...args) => {
+    await cli(...args)
+    const [[output]] = stdout.mock.calls as [[string]]
+    expect(output).toMatch(/^Manage isolated Git worktrees with Docker Compose\.\n\nUsage: wt \[-w <dir>\] <command>/)
+    expect(output).toMatch(/^ {2}create {5}<name> \[--branch <branch> \| --from <ref>\] +Create an environment$/m)
+    expect(output).toContain('-v, --version            Show the version')
+  })
+
+  it.each([
+    [
+      ['help', 'nope'],
+      'Unknown command nope',
+    ],
+    [
+      ['nope'],
+      'Unknown command nope',
+    ],
+    [
+      ['ls', 'extra'],
+      'Usage: wt ls',
+    ],
+    [
+      ['create'],
+      'Usage: wt create',
+    ],
+    [
+      ['info', 'a', 'b'],
+      'Usage: wt info',
+    ],
+  ])('rejects the invalid command line %j with a usage error', async (args, message) => {
+    await cli(...args)
+    expect(process.exitCode).toBe(2)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining(message))
+    expect(stdout).not.toHaveBeenCalled()
+  })
+
+  it('treats an unknown option as a usage error', async () => {
+    await cli('create', 'feature', '--bogus')
+    expect(process.exitCode).toBe(2)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('--bogus'))
+    expect(mocks.createEnvironment).not.toHaveBeenCalled()
+  })
+
+  it('reports a declined reset', async () => {
+    mocks.resetEnvironment.mockResolvedValue(false)
+    await cli('reset', 'topic')
+    expect(stdout).toHaveBeenCalledWith('Reset cancelled\n')
+    expect(process.exitCode).toBe(0)
+  })
+
+  it('answers completion requests without a separator', async () => {
+    await cli('__complete', 'res')
+    expect(stdout).toHaveBeenCalledWith(expect.stringMatching(/^values\n.*reset\tRefresh/s))
+  })
+
+  it('reports a failure that is not an Error', async () => {
+    mocks.listEnvironments.mockRejectedValue('docker went away')
+    await cli('ls')
+    expect(process.exitCode).toBe(1)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('docker went away'))
+  })
+
+  it('reports termination instead of the failure it caused', async () => {
+    mocks.createEnvironment.mockImplementation(async () => {
+      signalHandler('SIGTERM')()
+      throw new Error('compose aborted')
+    })
+    await cli('create', 'feature')
+    expect(process.exitCode).toBe(143)
+    expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Interrupted by SIGTERM.'))
+    expect(stdout).not.toHaveBeenCalled()
+  })
+
+  it('removes its signal handlers when it is done', async () => {
+    const before = [process.listeners('SIGINT').length, process.listeners('SIGTERM').length]
+    await cli('--version')
+    expect([process.listeners('SIGINT').length, process.listeners('SIGTERM').length]).toEqual(before)
+  })
+
+  it('ignores a closed stdout pipe but not other output errors', async () => {
+    await cli('--version')
+    const listener = process.stdout.listeners('error').find(candidate => !originalListeners.has(candidate)) as (error: Error) => void
+    expect(() => listener(Object.assign(new Error('closed'), { code: 'EPIPE' }))).not.toThrow()
+    expect(() => listener(Object.assign(new Error('disk full'), { code: 'ENOSPC' }))).toThrow('disk full')
+  })
+
+  describe('with a terminal that can ask for confirmation', () => {
+    const confirm = vi.fn<ConfirmationHandler>()
+    const request: ConfirmationRequest = {
+      title: 'Remove worktree topic?',
+      details: [],
+      note: '',
+      action: 'Remove',
+    }
+
+    beforeEach(() => {
+      vi.doMock('./ui/show-operation.js', () => ({
+        showOperation: async <T>(_label: string, operation: (report: ProgressReporter, confirm?: ConfirmationHandler) => Promise<T>) => operation(() => {}, confirm),
+      }))
+      mocks.removeEnvironment.mockImplementation(async (_name: string, _cwd: string, _force: boolean, ask: ConfirmationHandler) => ask(request))
+    })
+
+    afterEach(() => {
+      vi.doUnmock('./ui/show-operation.js')
+    })
+
+    it('removes the environment once the answer is yes', async () => {
+      confirm.mockResolvedValue(true)
+      await cli('rm', 'topic')
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(request)
+      expect(stdout).toHaveBeenCalledWith('✓ Removed topic\n')
+    })
+
+    it('stops waiting for the answer when interrupted', async () => {
+      confirm.mockImplementation(async () => {
+        setTimeout(signalHandler('SIGINT'), 0)
+        return new Promise<boolean>(() => {})
+      })
+      await cli('rm', 'topic')
+      expect(process.exitCode).toBe(130)
+      expect(stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Interrupted by SIGINT.'))
+      expect(stdout).not.toHaveBeenCalled()
+    })
   })
 })
