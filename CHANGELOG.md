@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.0](https://github.com/joberthel/worktree/compare/worktree-v1.0.1...worktree-v1.1.0) (2026-12-02)
+
+
+### Features
+
+* add docker-style --filter to wt ls ([58e0385](https://github.com/joberthel/worktree/commit/58e0385794a8783587631277def5af00fcc5be80))
+* add docker-style --filter to wt ls ([9a5d440](https://github.com/joberthel/worktree/commit/9a5d44091bfc85618b6e0158c1199e1112b5584e))
+* show OrbStack domains in wt info and wt ls ([eb16086](https://github.com/joberthel/worktree/commit/eb16086bee2e4035ccb173af8d71e766a2b98520))
+* show OrbStack domains in wt info and wt ls ([8a2286d](https://github.com/joberthel/worktree/commit/8a2286dc40e889481359b6c14b2af36d8097aa35))
+
 ## [1.0.1](https://github.com/joberthel/worktree/compare/worktree-v1.0.0...worktree-v1.0.1) (2026-12-02)
 
 
