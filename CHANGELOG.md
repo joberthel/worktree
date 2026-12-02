@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.1](https://github.com/joberthel/worktree/compare/worktree-v1.0.0...worktree-v1.0.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* render progress without @inkjs/ui so global pnpm installs work ([ebe5bed](https://github.com/joberthel/worktree/commit/ebe5beda16660ece26008b085be6c6a88b7b10fc))
+* render progress without @inkjs/ui so global pnpm installs work ([bce3124](https://github.com/joberthel/worktree/commit/bce31244650cb607432008676aa95b70886cab71))
+
 ## [1.0.0](https://github.com/joberthel/worktree/compare/worktree-v0.0.1...worktree-v1.0.0) (2026-12-02)
 
 
