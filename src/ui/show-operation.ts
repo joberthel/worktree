@@ -1,9 +1,7 @@
+import type { Instance } from 'ink'
 import type { ConfirmationHandler } from '../operations/confirmation.js'
 import type { ProgressReporter } from '../operations/progress.js'
 import process from 'node:process'
-import { render } from 'ink'
-import { createElement } from 'react'
-import { OperationView } from './operation-view.js'
 import { isHookLabel } from './progress-state.js'
 
 export async function showOperation<T>(
@@ -19,7 +17,13 @@ export async function showOperation<T>(
         process.stderr.write(`${event.label}\n`)
     })
   }
-  let instance: ReturnType<typeof render> | undefined
+  // Ink takes ~200 ms to load, so only load it when a terminal UI is drawn.
+  const [{ render }, { createElement }, { OperationView }] = await Promise.all([
+    import('ink'),
+    import('react'),
+    import('./operation-view.js'),
+  ])
+  let instance: Instance | undefined
   let props: Parameters<typeof OperationView>[0] | undefined
   // Hook output stays on screen after the operation; everything else is erased.
   let showsHookOutput = false
