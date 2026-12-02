@@ -1,10 +1,10 @@
 # JSON output
 
-Every command except `wt docker` and `wt completion` accepts `--format json` (or `--format=json`) and then prints its result as JSON on stdout. Use it from scripts and coding agents instead of parsing the tables.
+Every command except `wt docker`, `wt cd`, `wt completion` and `wt shell-init` accepts `--format json` (or `--format=json`) and then prints its result as JSON on stdout. Use it from scripts and coding agents instead of parsing the tables.
 
 ```sh
 wt ls --format json
-wt info feature/login --format json | jq -r .path
+wt info feature/login --format json | jq -r '.containers[].ports[].address'
 ```
 
 To get JSON without passing `--format` each time, set the environment variable `WT_FORMAT=json`. A `--format` option takes precedence over it.
@@ -130,6 +130,14 @@ Any status other than `ready` can be fixed with `wt reset` or `wt rm`; see [Trou
 | `missing` | The project has no containers. |
 
 To test for running services, check whether `dockerStatus` starts with `running`.
+
+## `wt path`
+
+The worktree's `name` and its absolute `path`, as in [`wt info`](#wt-info). `wt path` reads only the state files and never asks Docker, so use it when you only need the directory:
+
+```json
+{ "name": "feature/login", "path": "/code/worktrees/feature--login" }
+```
 
 ## Commands that change an environment
 

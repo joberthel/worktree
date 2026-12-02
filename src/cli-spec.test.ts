@@ -19,7 +19,9 @@ describe('parseOptions', () => {
 
   it('leaves out --format for commands that do not share it', () => {
     expect(parseOptions('docker')).toEqual({})
+    expect(parseOptions('cd')).toEqual({})
     expect(parseOptions('completion')).toEqual({})
+    expect(parseOptions('shell-init')).toEqual({})
   })
 })
 

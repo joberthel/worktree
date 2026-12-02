@@ -106,6 +106,16 @@ export async function listEnvironmentNames(cwd: string) {
 }
 
 /**
+ * The path of an environment's worktree, read from the state files only. It
+ * never asks Docker, so `wt path` and `wt cd` stay fast.
+ */
+export async function environmentPath(name: string, cwd: string) {
+  const { gitCommonDir } = await repositoryInfo(cwd)
+  const state = await new AttachedStore(gitCommonDir).find(name) ?? await new StateStore(gitCommonDir).get(name)
+  return state.path
+}
+
+/**
  * Names of the environments whose Compose services run. It asks Docker once
  * and gives up after `timeout` milliseconds, so it suits shell completion.
  */

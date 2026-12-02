@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './commands.js'
+import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './commands.js'
 
 const mocks = vi.hoisted(() => ({
   repositoryInfo: vi.fn(),
@@ -271,6 +271,38 @@ describe('listEnvironmentNames', () => {
     ])
     expect(mocks.storeDirectories).toEqual([gitCommonDir])
     expect(mocks.manage.dockerStatuses).not.toHaveBeenCalled()
+  })
+})
+
+describe('environmentPath', () => {
+  function expectNoDocker() {
+    expect(mocks.manage.dockerStatuses).not.toHaveBeenCalled()
+    expect(mocks.manage.inspectState).not.toHaveBeenCalled()
+    expect(mocks.projectUrls).not.toHaveBeenCalled()
+  }
+
+  it('reads the path of an own worktree from its state', async () => {
+    mocks.attached.find.mockResolvedValue(undefined)
+    mocks.store.get.mockResolvedValue(environment('feature'))
+    await expect(environmentPath('feature', cwd)).resolves.toBe('/repo/feature')
+    expect(mocks.repositoryInfo).toHaveBeenCalledExactlyOnceWith(cwd)
+    expect(mocks.storeDirectories).toEqual([gitCommonDir])
+    expect(mocks.store.get).toHaveBeenCalledWith('feature')
+    expectNoDocker()
+  })
+
+  it('reads the path of an attached worktree without looking at its host', async () => {
+    mocks.attached.find.mockResolvedValue(attachedState('plugin'))
+    await expect(environmentPath('plugin', cwd)).resolves.toBe('/plugin/plugin')
+    expect(mocks.store.get).not.toHaveBeenCalled()
+    expect(mocks.attachedHost).not.toHaveBeenCalled()
+    expectNoDocker()
+  })
+
+  it('fails like the other commands for an unknown name', async () => {
+    mocks.attached.find.mockResolvedValue(undefined)
+    mocks.store.get.mockRejectedValue(new Error('No managed worktree named nope.'))
+    await expect(environmentPath('nope', cwd)).rejects.toThrow('No managed worktree named nope.')
   })
 })
 

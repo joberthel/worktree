@@ -32,6 +32,8 @@ describe('complete: commands', () => {
       'create',
       'ls',
       'info',
+      'path',
+      'cd',
       'start',
       'stop',
       'restart',
@@ -39,6 +41,7 @@ describe('complete: commands', () => {
       'reset',
       'rm',
       'completion',
+      'shell-init',
     ])
     expect(values[0]).toEqual({ value: 'create', description: 'Create an environment' })
   })
@@ -62,6 +65,8 @@ describe('complete: environments', () => {
 
   it.each([
     'info',
+    'path',
+    'cd',
     'reset',
     'rm',
   ])('offers all environment names for %s without asking Docker', async (command) => {
@@ -144,10 +149,15 @@ describe('complete: options', () => {
       '--help',
     ])
     expect(await valuesFor('docker', '-')).toEqual(['--working-dir', '--help'])
+    expect(await valuesFor('path', '-')).toEqual(['--format', '--working-dir', '--help'])
+    expect(await valuesFor('cd', '-')).toEqual(['--working-dir', '--help'])
   })
 
-  it('offers only help as an option of completion, which ignores the working directory', async () => {
-    expect(await valuesFor('completion', '-')).toEqual(['--help'])
+  it.each([
+    'completion',
+    'shell-init',
+  ])('offers only help as an option of %s, which ignores the working directory', async (command) => {
+    expect(await valuesFor(command, '-')).toEqual(['--help'])
   })
 
   it('does not count option values as the environment name', async () => {
@@ -173,10 +183,12 @@ describe('complete: docker, working directory and help', () => {
     expect(given.environments).toHaveBeenCalledWith(resolve('src'))
   })
 
-  it('offers commands after help and the shells after completion', async () => {
+  it('offers commands after help and the shells after completion and shell-init', async () => {
     expect(await valuesFor('help', 'r')).toContain('reset')
     expect(await valuesFor('help', 'reset', '')).toEqual([])
     expect(await valuesFor('completion', '')).toEqual(['zsh', 'bash'])
+    expect(await valuesFor('shell-init', '')).toEqual(['zsh', 'bash'])
+    expect(await valuesFor('shell-init', 'zsh', '')).toEqual([])
   })
 
   it('offers nothing for an unknown command', async () => {

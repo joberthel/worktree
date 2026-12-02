@@ -60,6 +60,7 @@ The host's hooks see the host worktree as usual. Their `WORKTREE_BRANCH` is empt
 From the nested repository:
 
 - `wt ls`, `info`, `start`, `stop`, `restart`, and `docker` work on the host environment.
+- `wt path` and `wt cd` lead to the nested worktree inside the host worktree.
 - `wt reset` refreshes the host environment and the nested `copy` paths, and runs both sets of hooks again.
 - `wt rm` removes the nested worktree first, then the host worktree and its Docker resources. The nested branch is kept. The confirmation shows how many files in the nested worktree have uncommitted changes.
 

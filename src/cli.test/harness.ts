@@ -7,6 +7,7 @@ import { afterEach, beforeEach, vi } from 'vitest'
 export interface CommandMocks {
   composeOperation: Mock
   createEnvironment: Mock
+  environmentPath: Mock
   inspectEnvironment: Mock
   listEnvironmentNames: Mock
   listEnvironments: Mock
@@ -20,6 +21,7 @@ export function commandMocks(): CommandMocks {
   return {
     composeOperation: vi.fn(),
     createEnvironment: vi.fn(),
+    environmentPath: vi.fn(),
     inspectEnvironment: vi.fn(),
     listEnvironmentNames: vi.fn(),
     listEnvironments: vi.fn(),

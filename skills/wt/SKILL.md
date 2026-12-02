@@ -37,6 +37,8 @@ description: Use the wt CLI to give a task its own Git worktree with an isolated
 
 3. Work in the returned `path`. Edit files there, and run `wt` commands for it by name or from inside it. Use `-w <dir>` to run `wt` as if from another directory.
 
+   To find the directory of an existing worktree, run `wt path <name>`. It prints only the absolute path (`{ "name", "path" }` with `--format json`) and does not ask Docker, so prefer it over reading `path` from `wt info`. Do not use `wt cd`: it needs a shell function that agent shells usually do not load.
+
 4. Reach the services. `wt create`, `start`, `restart` and `info` return `containers`, each with:
    - `ports`: `[{ hostPort, containerPort, protocol, address }]`. Use `address` (such as `localhost:55001`) to connect from the host.
    - `urls` and `hostname`: OrbStack domains, when Docker runs on OrbStack.
