@@ -303,3 +303,7 @@ pnpm test:coverage
 pnpm lint
 pinact run --check
 ```
+
+## License
+
+[MIT](LICENSE)
