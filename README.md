@@ -301,6 +301,7 @@ pnpm typecheck
 WT_DOCKER_INTEGRATION=1 pnpm test:e2e
 pnpm test:coverage
 pnpm lint
+pnpm audit
 pinact run --check
 ```
 

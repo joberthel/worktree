@@ -28,7 +28,31 @@ jobs:
           verify_min_age: 'true'
           min_age: '7'
 
+  audit:
+    needs: pinact
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit dependencies
+        run: pnpm audit
+
   commitlint:
+    needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -75,6 +99,7 @@ jobs:
           fi
 
   test:
+    needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -114,6 +139,7 @@ jobs:
           fail_ci_if_error: true
 
   lint:
+    needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
