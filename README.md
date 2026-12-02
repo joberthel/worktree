@@ -102,7 +102,7 @@ eval "$(wt completion bash)"
 
 ### Coding agents
 
-The repository ships an [agent skill](skills/wt/SKILL.md) that teaches coding agents such as Claude Code, Codex or Cursor when and how to use `wt`: create an isolated environment for a task, find its ports and URLs, run Compose commands in it, and remove it only after asking you. Install it with the [`skills`](https://github.com/vercel-labs/skills) CLI:
+The repository ships an [agent skill](skills/wt/SKILL.md) that teaches coding agents such as Claude Code, Codex or Cursor when and how to use `wt`: create an isolated environment for a task, find its ports and URLs, run Compose commands in it, and remove it only after asking you. It also covers nested repositories and, when you ask for it, writing a `.wt.yml`. Install it with the [`skills`](https://github.com/vercel-labs/skills) CLI:
 
 ```sh
 npx skills add joberthel/worktree

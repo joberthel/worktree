@@ -1,6 +1,6 @@
 ---
 name: wt
-description: Use the wt CLI to give a task its own Git worktree with an isolated Docker Compose environment and its own copy of the database volumes. Use it when a repository is set up for wt (it has a .wt.yml, or `wt ls` lists worktrees), when the user mentions wt or worktree environments, or when work on another branch needs its own containers and data, for example to run migrations or tests without touching the main checkout. Covers creating, inspecting, reaching (ports and URLs), running Compose commands in, resetting, and removing these environments.
+description: Use the wt CLI to give a task its own Git worktree with an isolated Docker Compose environment and its own copy of the database volumes. Use it when a repository is set up for wt (it has a .wt.yml, or `wt ls` lists worktrees), when the user mentions wt or worktree environments, or when work on another branch needs its own containers and data, for example to run migrations or tests without touching the main checkout. Covers creating, inspecting, reaching (ports and URLs), running Compose commands in, resetting, and removing these environments, nested repositories that run inside a host checkout (such as Shopware plugins), and writing or changing a repository's .wt.yml.
 ---
 
 # wt: isolated worktree environments
@@ -59,7 +59,7 @@ description: Use the wt CLI to give a task its own Git worktree with an isolated
 
 6. Start, stop or restart services: `wt start|stop|restart [name] --format json`.
 
-7. Refresh files and volumes from the source checkout, after the user agreed:
+7. Refresh files and volumes from the source checkout, after the user agreed. Reset replaces the worktree's volumes and the paths listed under `copy` in `.wt.yml` (such as `.env`), so local edits to them are lost, and it runs the setup hooks again:
 
    ```sh
    wt reset feature/login --dry-run --format json   # show the plan to the user
@@ -72,6 +72,21 @@ description: Use the wt CLI to give a task its own Git worktree with an isolated
    wt rm feature/login --dry-run --format json   # show the plan to the user
    wt rm feature/login --force --format json     # only after the user agreed
    ```
+
+## Nested repositories
+
+Some repositories only run inside another checkout, such as a Shopware plugin under `custom/plugins/`. Their `.wt.yml` sets `host`, and they have no Docker environment of their own. `wt create` in such a repository creates a detached worktree of the host repository with the host's environment, and adds the nested worktree on the new branch at the same relative path inside it. For the agent this means:
+
+- Run every `wt` command from the nested repository, never from the host checkout. The host lists the host worktree as detached and refuses `wt rm` and `wt reset` for it.
+- The returned `path` is the nested worktree inside the host worktree, such as `…/worktrees/swagexample--feature--checkout/custom/plugins/SwagExample`. Work there. `wt info` returns the host worktree as `host: { name, path }`; for other repositories `host` is `null`.
+- `ls`, `info`, `start`, `stop`, `restart` and `docker` act on the host environment, so `wt docker <name> -- exec -T <service> …` reaches the host's containers.
+- `no_compose_project` refers to the host: its Compose project must run from the host checkout root, so `docker compose up -d` belongs there.
+- `wt rm` removes the nested worktree, then the host worktree with its containers and volumes. The nested branch is kept. Run it from outside the host worktree, for example from the nested repository's main checkout. The plan lists uncommitted changes in the nested worktree; point them out to the user.
+- `wt reset` refreshes the host environment and the nested `copy` paths, and runs the hooks of both repositories again.
+
+## Configuring a repository
+
+`wt` works without a `.wt.yml`. Write or change one only when the user asks, for example to copy `.env` files into new worktrees or to run setup commands after the containers start. Read [references/configuration.md](references/configuration.md) first; it covers the keys, hooks, nested repositories and what the Compose file needs.
 
 ## Errors
 
@@ -91,7 +106,7 @@ A failure prints `{ "error": { "code", "message" } }` on stdout and exits with a
 | `locked` | Another `wt` command is running. Wait and retry; never delete the lock file yourself. |
 | `changed` | Retry the command. |
 | `no_compose_project` | The source Compose project is not running from the checkout root; see step 2. |
-| `invalid_config` | Show the user the message about `.wt.yml`. |
+| `invalid_config` | Show the user the message about `.wt.yml`. Fix the file only if the user asks; see [references/configuration.md](references/configuration.md). |
 | `command_failed` | Git or Docker failed; the message has their output. |
 
 Treat any other code like a generic failure and show the user the message.
@@ -100,4 +115,4 @@ Treat any other code like a generic failure and show the user the message.
 
 - `wt --help --format json` lists every command and option.
 - JSON fields and error codes: https://github.com/joberthel/worktree/blob/main/docs/json-output.md
-- Configuration (`.wt.yml`, copied files, hooks): https://github.com/joberthel/worktree/blob/main/docs/configuration.md
+- Configuration (`.wt.yml`, copied files, hooks, nested repositories): [references/configuration.md](references/configuration.md)
