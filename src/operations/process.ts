@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { constants } from 'node:os'
@@ -59,25 +60,8 @@ export async function run(command: string, args: string[], cwd: string, options:
     let stdout = ''
     let stderr = ''
     let drain: ReturnType<typeof setTimeout> | undefined
-    let killTimer: ReturnType<typeof setTimeout> | undefined
     let timedOut = false
-    const kill = (reason: NodeJS.Signals) => {
-      if (child.pid === undefined)
-        return
-      try {
-        process.kill(inherit
-          ? child.pid
-          : -child.pid, reason)
-      }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
-          throw error
-      }
-    }
-    const stop = (reason: NodeJS.Signals) => {
-      kill(reason)
-      killTimer ??= setTimeout(kill, 3000, 'SIGKILL')
-    }
+    const { stop, cancel: cancelKill } = processStopper(child, inherit)
     const abort = () => {
       const reason = signal?.reason as { signal?: NodeJS.Signals }
       // An inherited terminal delivers SIGINT directly to the foreground group.
@@ -94,7 +78,7 @@ export async function run(command: string, args: string[], cwd: string, options:
     const cleanup = () => {
       signal?.removeEventListener('abort', abort)
       clearTimeout(deadline)
-      clearTimeout(killTimer)
+      cancelKill()
       clearTimeout(drain)
     }
 
@@ -131,4 +115,28 @@ export async function run(command: string, args: string[], cwd: string, options:
         reject(new ProcessFailure(command, args[0] ?? '', code, killedBy, stderr.trim()))
     })
   })
+}
+
+function processStopper(child: ChildProcess, inherit: boolean) {
+  let killTimer: ReturnType<typeof setTimeout> | undefined
+  const kill = (reason: NodeJS.Signals) => {
+    if (child.pid === undefined)
+      return
+    try {
+      process.kill(inherit
+        ? child.pid
+        : -child.pid, reason)
+    }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+        throw error
+    }
+  }
+  return {
+    stop: (reason: NodeJS.Signals) => {
+      kill(reason)
+      killTimer ??= setTimeout(kill, 3000, 'SIGKILL')
+    },
+    cancel: () => clearTimeout(killTimer),
+  }
 }

@@ -1,3 +1,4 @@
+import type { Key } from 'ink'
 import type { WriteStream } from 'node:tty'
 import type { HookLogState } from './progress-state.js'
 import { Box, Text, useInput, useStdin, useStdout } from 'ink'
@@ -20,28 +21,9 @@ export function HookLogPanel({ hook }: { hook: HookLogState }) {
   const canScroll = isRawModeSupported && lastPage > 0
 
   useInput((_input, key) => {
-    if (key.upArrow) {
-      setFirstLine(Math.max(0, start - 1))
-    }
-    else if (key.downArrow) {
-      setFirstLine(start + 1 < lastPage
-        ? start + 1
-        : undefined)
-    }
-    else if (key.pageUp) {
-      setFirstLine(Math.max(0, start - visibleLineCount))
-    }
-    else if (key.pageDown) {
-      setFirstLine(start + visibleLineCount < lastPage
-        ? start + visibleLineCount
-        : undefined)
-    }
-    else if (key.home) {
-      setFirstLine(0)
-    }
-    else if (key.end) {
-      setFirstLine(undefined)
-    }
+    const next = scrolledFirstLine(key, start, lastPage, visibleLineCount)
+    if (next !== null)
+      setFirstLine(next)
   }, { isActive: canScroll })
 
   const startLabel = hook.label.replace(/^Running /, '').replace(/^Completed /, '').replace(/^Failed /, '')
@@ -82,4 +64,24 @@ export function HookLogPanel({ hook }: { hook: HookLogState }) {
       </Text>
     </Box>
   )
+}
+
+// Undefined follows new output at the end; null leaves the view unchanged.
+function scrolledFirstLine(key: Key, start: number, lastPage: number, pageSize: number): number | undefined | null {
+  const followEnd = (line: number) => line < lastPage
+    ? line
+    : undefined
+  if (key.upArrow)
+    return Math.max(0, start - 1)
+  if (key.downArrow)
+    return followEnd(start + 1)
+  if (key.pageUp)
+    return Math.max(0, start - pageSize)
+  if (key.pageDown)
+    return followEnd(start + pageSize)
+  if (key.home)
+    return 0
+  if (key.end)
+    return undefined
+  return null
 }
