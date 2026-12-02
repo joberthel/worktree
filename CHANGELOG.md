@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/joberthel/worktree/compare/worktree-v1.1.0...worktree-v1.2.0) (2026-12-02)
+
+
+### Features
+
+* make wt easier to use for coding agents ([d987880](https://github.com/joberthel/worktree/commit/d987880856244ef0960dd58efd6abb5694de92f1))
+* make wt easier to use for coding agents ([567e5af](https://github.com/joberthel/worktree/commit/567e5af296a50d402b25ad9b9decc4b9aa463d3d))
+
 ## [1.1.0](https://github.com/joberthel/worktree/compare/worktree-v1.0.1...worktree-v1.1.0) (2026-12-02)
 
 
