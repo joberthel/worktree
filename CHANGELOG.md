@@ -5,7 +5,6 @@
 
 ### Features
 
-* make wt easier to use for coding agents ([d987880](https://github.com/joberthel/worktree/commit/d987880856244ef0960dd58efd6abb5694de92f1))
 * make wt easier to use for coding agents ([567e5af](https://github.com/joberthel/worktree/commit/567e5af296a50d402b25ad9b9decc4b9aa463d3d))
 
 ## [1.1.0](https://github.com/joberthel/worktree/compare/worktree-v1.0.1...worktree-v1.1.0) (2026-12-02)
@@ -13,9 +12,7 @@
 
 ### Features
 
-* add docker-style --filter to wt ls ([58e0385](https://github.com/joberthel/worktree/commit/58e0385794a8783587631277def5af00fcc5be80))
 * add docker-style --filter to wt ls ([9a5d440](https://github.com/joberthel/worktree/commit/9a5d44091bfc85618b6e0158c1199e1112b5584e))
-* show OrbStack domains in wt info and wt ls ([eb16086](https://github.com/joberthel/worktree/commit/eb16086bee2e4035ccb173af8d71e766a2b98520))
 * show OrbStack domains in wt info and wt ls ([8a2286d](https://github.com/joberthel/worktree/commit/8a2286dc40e889481359b6c14b2af36d8097aa35))
 
 ## [1.0.1](https://github.com/joberthel/worktree/compare/worktree-v1.0.0...worktree-v1.0.1) (2026-12-02)
@@ -23,7 +20,6 @@
 
 ### Bug Fixes
 
-* render progress without @inkjs/ui so global pnpm installs work ([ebe5bed](https://github.com/joberthel/worktree/commit/ebe5beda16660ece26008b085be6c6a88b7b10fc))
 * render progress without @inkjs/ui so global pnpm installs work ([bce3124](https://github.com/joberthel/worktree/commit/bce31244650cb607432008676aa95b70886cab71))
 
 ## [1.0.0](https://github.com/joberthel/worktree/compare/worktree-v0.0.1...worktree-v1.0.0) (2026-12-02)
