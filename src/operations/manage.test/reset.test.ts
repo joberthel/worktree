@@ -115,8 +115,17 @@ describe('swapping volumes', () => {
     mocks.cloneNamedVolumes.mockResolvedValueOnce({})
     await expect(resetEnvironment('feature', source, true)).resolves.toBe(true)
     expect(mocks.prepareVolumeCopy).not.toHaveBeenCalled()
-    expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith({}, expect.anything(), source, '', expect.any(Function))
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith({}, expect.anything(), source, { image: '', pauseSource: false }, expect.any(Function))
     expect(await store.get('feature')).toMatchObject({ volumes: {}, status: 'ready' })
+  })
+
+  it('pauses the source containers while it clones volumes when the configuration asks for it', async () => {
+    const { source } = fixture
+    await writeFile(join(source, '.wt.yml'), 'volumes:\n  pause_source: true\n')
+    const progress = vi.fn()
+    await expect(resetEnvironment('feature', source, true, undefined, progress)).resolves.toBe(true)
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith({ db: 'source-volume' }, expect.anything(), source, { image: 'image', pauseSource: true }, expect.any(Function))
+    expect(progress).toHaveBeenCalledWith({ label: 'Cloning fresh Docker volumes (source containers paused)', status: 'completed' })
   })
 })
 

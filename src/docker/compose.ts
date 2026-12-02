@@ -8,6 +8,7 @@ import { repositoryInfo } from '../git/repository.js'
 import { checkInterrupted, run } from '../operations/process.js'
 import { writeAtomicFile } from '../state/atomic-file.js'
 import { StateStore } from '../state/store.js'
+import { withPausedContainers } from './pause.js'
 
 export async function docker(args: string[], cwd: string, { project, timeout }: { project?: string, timeout?: number } = {}): Promise<string> {
   return run('docker', args, cwd, {
@@ -174,18 +175,28 @@ export async function prepareVolumeCopy(cwd: string) {
 /** How many volumes are copied at the same time. */
 const volumeCopyConcurrency = 3
 
+/** How cloneNamedVolumes copies the volumes. */
+export interface VolumeCopy {
+  /** The image that prepareVolumeCopy returned. */
+  image: string
+  /** Pauses the running containers that mount a source volume while the volumes are copied. */
+  pauseSource: boolean
+}
+
 /**
  * Clones the source volumes into new volumes of `owner` and returns them by
  * logical name in the order of `sources`. Each new volume is passed to
  * `onVolume` before it is created, one call at a time, so cleanup finds it
  * after a failure. The volumes are created one after the other and then
- * copied `volumeCopyConcurrency` at a time.
+ * copied `volumeCopyConcurrency` at a time. With `pauseSource`, the
+ * containers that use the source volumes are paused before the first copy
+ * and unpaused once the last one has settled.
  */
 export async function cloneNamedVolumes(
   sources: Record<string, string>,
   owner: { repositoryId: string, name: string },
   cwd: string,
-  image: string,
+  { image, pauseSource }: VolumeCopy,
   onVolume: (volume: string, mapping: Record<string, string>) => Promise<void>,
 ): Promise<Record<string, string>> {
   const { repositoryId: repoId, name } = owner
@@ -223,7 +234,7 @@ export async function cloneNamedVolumes(
       throw new Error(`Refusing to clone data into volume ${target}: ownership labels do not match this repository and worktree.`)
     copies.push({ source, target, sourceBefore })
   }
-  await forEachLimited(copies, volumeCopyConcurrency, async ({ source, target, sourceBefore }) => {
+  const copyAll = async () => forEachLimited(copies, volumeCopyConcurrency, async ({ source, target, sourceBefore }) => {
     await docker([
       'run',
       '--rm',
@@ -247,9 +258,13 @@ export async function cloneNamedVolumes(
       '{{json .}}',
       source,
     ], cwd)
+    // This metadata changes when the volume is removed or recreated, but not when data is written to it.
     if (sourceBefore !== sourceAfter)
-      throw new Error(`Source volume ${source} changed during the copy. Retry once it is stable.`)
+      throw new Error(`Source volume ${source} was removed or recreated while it was being cloned. Retry once the source project is stable.`)
   })
+  await (pauseSource
+    ? withPausedContainers(Object.values(sources), cwd, copyAll)
+    : copyAll())
   return Object.fromEntries(mapping)
 }
 

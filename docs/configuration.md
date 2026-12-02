@@ -15,6 +15,9 @@ copy:
   - .env
   - storage
 
+volumes:
+  pause_source: true
+
 hooks:
   worktree:
     before_create:
@@ -131,7 +134,27 @@ The slug is useful in hostnames and resource names. Use the original name for co
 - Anonymous volumes start empty and are removed when you reset or remove a worktree.
 - `wt reset` can read volumes that the source project kept after `docker compose down`. If source data is missing, reset stops before it tears down the target or removes its old volumes.
 
-Stop writes to a database volume, or stop the source services, before cloning it if you need a consistent snapshot. Use dynamic host ports and leave out fixed `container_name` values, so the source and worktree projects can run side by side.
+Use dynamic host ports and leave out fixed `container_name` values, so the source and worktree projects can run side by side.
+
+### `volumes.pause_source`
+
+By default, the source services keep running while `wt` copies their volumes. A database that writes during the copy can leave the clone inconsistent, and `wt` does not notice: it only stops with an error when a source volume was removed or recreated during the copy.
+
+Set `volumes.pause_source` to `true` for a consistent copy:
+
+```yaml
+volumes:
+  pause_source: true
+```
+
+`wt create` and `wt reset` then pause the running containers that mount any of the copied volumes before the first copy starts, and unpause them after the last copy has finished, also when a copy fails or the command is interrupted. Containers that were paused already or not running are left alone.
+
+- The copy is crash-consistent: it holds what the containers had written when they were paused, as after pulling the plug, not as after a clean shutdown. Databases with a write-ahead log, such as PostgreSQL or MySQL with InnoDB, recover from it when the clone starts.
+- The paused services do not respond while the volumes are copied. Requests to them wait, and their clients can time out.
+- Run one `wt create` or `wt reset` at a time from the same source checkout. A second command leaves alone the containers that the first one paused, so the first one can unpause them while the second one still copies.
+- If `wt` is killed before it can unpause the containers, they stay paused; see [Troubleshooting](troubleshooting.md#source-containers-stay-paused).
+
+For a copy after a clean shutdown instead, stop the source services with `docker compose stop` before you run `wt create` or `wt reset`, and start them again afterwards.
 
 ## Environment variables
 

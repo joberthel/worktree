@@ -133,7 +133,7 @@ hooks:
 
 The first line enables completion and validation in editors; see [Editor support](docs/configuration.md#editor-support). See [Configuration](docs/configuration.md) for every option, the hook order and variables, and how volumes are cloned. For a repository that runs inside another one, such as a Shopware plugin, see [Nested repositories](docs/nested-repositories.md).
 
-Before you clone a database volume, stop writes to it or stop the source services if you need a consistent snapshot. Use dynamic host ports and leave out fixed `container_name` values, so the source and worktree projects can run side by side.
+By default, the source services keep running while `wt` copies their volumes, so a database that writes during the copy can leave an inconsistent clone. Set [`volumes.pause_source`](docs/configuration.md#volumespause_source) to pause them during the copy, or stop them first. Use dynamic host ports and leave out fixed `container_name` values, so the source and worktree projects can run side by side.
 
 ## Documentation
 

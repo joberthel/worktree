@@ -36,6 +36,13 @@ export function hookLabel(name: `${'worktree' | 'source'}.${'before_create' | 'a
     : `${scope} `}${name} hook (${detail})`
 }
 
+/** Label of a step that clones volumes, with whether the source containers can write meanwhile. */
+export function cloneLabel(step: string, pauseSource: boolean) {
+  return `${step} (${pauseSource
+    ? 'source containers paused'
+    : 'live writes may cause inconsistent data'})`
+}
+
 export function outputReporter(progress: ProgressReporter | undefined, label: string) {
   if (progress === undefined)
     return undefined

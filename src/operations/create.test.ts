@@ -177,9 +177,11 @@ describe('setting up a new environment', () => {
       recorded = await store.get('topic')
       return { db: 'wt-db' }
     })
-    await createEnvironment('topic', {}, root)
+    const progress = vi.fn()
+    await createEnvironment('topic', {}, root, progress)
     expect(mocks.prepareVolumeCopy).toHaveBeenCalledWith(root)
-    expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith({ db: 'source_db' }, expect.objectContaining({ name: 'topic' }), root, 'copy-image', expect.any(Function))
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith({ db: 'source_db' }, expect.objectContaining({ name: 'topic' }), root, { image: 'copy-image', pauseSource: false }, expect.any(Function))
+    expect(progress).toHaveBeenCalledWith({ label: 'Cloning named Docker volumes (live writes may cause inconsistent data)', status: 'completed' })
     expect(recorded).toMatchObject({
       status: 'creating',
       volumes: { db: 'wt-db' },
@@ -190,6 +192,16 @@ describe('setting up a new environment', () => {
       volumes: { db: 'wt-db' },
     })
     expect(await readFile(state.overridePath, 'utf8')).toContain('name: "wt-db"')
+  })
+
+  it('pauses the source containers while it clones volumes when the configuration asks for it', async () => {
+    await writeFile(join(root, '.wt.yml'), 'volumes:\n  pause_source: true\n')
+    mocks.resolveSourceVolumes.mockResolvedValue({ db: 'source_db' })
+    mocks.prepareVolumeCopy.mockResolvedValue('copy-image')
+    const progress = vi.fn()
+    await createEnvironment('topic', {}, root, progress)
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledWith({ db: 'source_db' }, expect.objectContaining({ name: 'topic' }), root, { image: 'copy-image', pauseSource: true }, expect.any(Function))
+    expect(progress).toHaveBeenCalledWith({ label: 'Cloning named Docker volumes (source containers paused)', status: 'completed' })
   })
 
   it('passes the source override to the started environment', async () => {

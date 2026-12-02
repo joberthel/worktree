@@ -14,7 +14,7 @@ import { copyConfiguredPaths } from './copy-paths.js'
 import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, withoutOperationSignal } from './process.js'
-import { runStep } from './progress.js'
+import { cloneLabel, runStep } from './progress.js'
 
 export interface CreateOptions { branch?: string, from?: string }
 
@@ -154,7 +154,8 @@ async function createLocked(
     await nested?.checkedOut(target)
     const targetComposeFiles = await composeFilesForWorktree(source.files, source.workingDir, target)
     await validateWorktreeHooks(config.hooks, target)
-    created.volumes = await runStep(progress, 'Cloning named Docker volumes (live writes may cause inconsistent data)', async () => cloneNamedVolumes(sources, created, root, image, async (_volume, volumes) => {
+    const { pause_source: pauseSource } = config.volumes
+    created.volumes = await runStep(progress, cloneLabel('Cloning named Docker volumes', pauseSource), async () => cloneNamedVolumes(sources, created, root, { image, pauseSource }, async (_volume, volumes) => {
       created.volumes = volumes
       await store.save(created)
     }))

@@ -23,7 +23,7 @@ import { copyConfiguredPaths } from './copy-paths.js'
 import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, currentSignal } from './process.js'
-import { outputReporter, runStep } from './progress.js'
+import { cloneLabel, outputReporter, runStep } from './progress.js'
 
 async function context(cwd: string) {
   const info = await repositoryInfo(cwd)
@@ -400,7 +400,7 @@ export async function resetLocked(state: EnvironmentState, store: StateStore, co
     : ''
   await store.save({ ...current, status: 'resetting' })
   try {
-    const volumes = await runStep(progress, 'Cloning fresh Docker volumes', async () => cloneNamedVolumes(sources, state, sourceRoot, image, async (volume) => {
+    const volumes = await runStep(progress, cloneLabel('Cloning fresh Docker volumes', config.volumes.pause_source), async () => cloneNamedVolumes(sources, state, sourceRoot, { image, pauseSource: config.volumes.pause_source }, async (volume) => {
       current.retiredVolumes.push(volume)
       await store.save({ ...current, status: 'resetting' })
     }))

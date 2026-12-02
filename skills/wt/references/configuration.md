@@ -45,11 +45,12 @@ Keep the schema comment as the first line; editors then complete and validate th
 | --- | --- |
 | `worktrees.directory` | Where worktrees are created, absolute or relative to the main checkout. Default `../worktrees`. |
 | `copy` | Files and directories copied from the source checkout into each new worktree, for anything Git does not track. Paths are relative, stay inside the repository, and must not overlap (`storage` and `storage/app` together are rejected). `wt reset` replaces them with fresh copies. |
+| `volumes.pause_source` | `true` pauses the running source containers that use the volumes while `wt create` and `wt reset` copy them, for a consistent copy of a database that is being written to. The paused services do not respond during the copy. Default `false`. |
 | `hooks.worktree.before_create`, `hooks.worktree.after_create` | Run in the new worktree. |
 | `hooks.source.before_create`, `hooks.source.after_create` | Run in the source checkout, for work that belongs there, such as registering the environment in a shared proxy config. |
 | `host.path`, `host.from` | Make this a nested repository; see [Nested repositories](#nested-repositories). |
 
-Docker volumes need no configuration. `wt` clones every non-external named volume of the source Compose project. External volumes stay shared between all environments; anonymous volumes start empty.
+Docker volumes work without configuration. `wt` clones every non-external named volume of the source Compose project. External volumes stay shared between all environments; anonymous volumes start empty. By default the source services keep running during the copy, so a database that writes meanwhile can leave an inconsistent clone, and `wt` does not detect that. Suggest `volumes.pause_source: true` if the user needs consistent copies; the copy is then crash-consistent, like after a power failure.
 
 ## Hooks
 
@@ -109,7 +110,7 @@ hooks:
 Rules:
 
 - `host.path` must be the root of the host checkout, absolute or relative to this checkout, and this checkout must lie inside it.
-- `host` cannot be combined with `worktrees`; the host's `.wt.yml` sets the worktree directory. The host's file must not set `host` itself.
+- `host` cannot be combined with `worktrees` or `volumes`; the host's `.wt.yml` sets the worktree directory and how volumes are cloned. The host's file must not set `host` itself.
 - The host repository must ignore the nested path, as Shopware does for `custom/plugins`. `wt create` stops if the host tracks files there.
 - The host's `.wt.yml` still applies to the host worktree: its `copy` paths, volumes and hooks.
 

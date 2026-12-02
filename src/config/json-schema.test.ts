@@ -13,14 +13,26 @@ describe('configuration JSON Schema', () => {
 
   it('accepts empty sections that YAML reads as null', () => {
     const { properties } = configJsonSchema() as { properties: Record<string, { anyOf?: unknown[] }> }
-    for (const section of ['worktrees', 'copy', 'hooks'])
+    for (const section of [
+      'worktrees',
+      'copy',
+      'volumes',
+      'hooks',
+    ])
       expect(properties[section]?.anyOf).toContainEqual({ type: 'null' })
     expect(properties.host?.anyOf).toBeUndefined()
   })
 
-  it('rejects host combined with worktrees', () => {
+  it('rejects host combined with worktrees or volumes', () => {
     expect(configJsonSchema().not).toEqual({
-      required: ['host', 'worktrees'],
+      anyOf: [
+        {
+          required: ['host', 'worktrees'],
+        },
+        {
+          required: ['host', 'volumes'],
+        },
+      ],
     })
   })
 })
