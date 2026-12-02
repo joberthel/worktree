@@ -3,11 +3,25 @@
   "type": "module",
   "version": "0.0.1",
   "packageManager": "pnpm@12.21.0",
-  "license": "UNLICENSED",
+  "description": "Isolated development environments from Git worktrees, each with its own Docker Compose project and cloned volumes.",
+  "author": "Johannes Berthel",
+  "license": "MIT",
+  "homepage": "https://github.com/joberthel/worktree#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/joberthel/worktree.git"
+    "url": "git+https://github.com/joberthel/worktree.git"
   },
+  "bugs": {
+    "url": "https://github.com/joberthel/worktree/issues"
+  },
+  "keywords": [
+    "git",
+    "worktree",
+    "docker",
+    "docker-compose",
+    "cli",
+    "development-environment"
+  ],
   "bin": {
     "wt": "./dist/cli.js"
   },
