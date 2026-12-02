@@ -1,5 +1,6 @@
 import type { Command } from './cli-spec.js'
-import { commands, extractWorkingDir, isCommand, shells, workingDirectory } from './cli-spec.js'
+import { commandOptions, commands, extractWorkingDir, isCommand, shells, workingDirectory } from './cli-spec.js'
+import { filterStates } from './list-filter.js'
 
 /*
  * Shell completion. The shell scripts send the words typed after `wt` to the
@@ -47,7 +48,7 @@ function commandCandidates() {
 function valueOptions(command: Command) {
   const spec = commands[command]
   return new Set([
-    ...Object.entries(spec.options).filter(([, type]) => type === 'string').map(([name]) => `--${name}`),
+    ...commandOptions(command).filter(([, { type }]) => type !== 'boolean').map(([name]) => `--${name}`),
     ...(spec.shared
       ? ['--format']
       : []),
@@ -57,7 +58,7 @@ function valueOptions(command: Command) {
 function optionCandidates(command: Command) {
   const spec = commands[command]
   return values(
-    ...Object.keys(spec.options).map(name => ({ value: `--${name}`, description: '' })),
+    ...commandOptions(command).map(([name, { description }]) => ({ value: `--${name}`, description })),
     ...(spec.shared
       ? [
           { value: '--format', description: 'Output format' },
@@ -87,6 +88,19 @@ async function applicableEnvironments(command: Command, cwd: string, sources: Co
   return running === undefined
     ? environments
     : environments.filter(({ name }) => running.has(name) === (wanted === 'running'))
+}
+
+/** Complete filters for `wt ls --filter`: every state, and the names and branches of the environments. */
+async function filterCandidates(cwd: string, sources: CompletionSources) {
+  const environments = await sources.environments(cwd)
+  const branches = [
+    ...new Set(environments.map(({ branch }) => branch).filter(Boolean)),
+  ]
+  return values(
+    ...filterStates.map(state => ({ value: `state=${state}`, description: '' })),
+    ...environments.map(({ name, branch }) => ({ value: `name=${name}`, description: branch || '(detached)' })),
+    ...branches.map(branch => ({ value: `branch=${branch}`, description: '' })),
+  )
 }
 
 async function environmentCandidates(command: Command, cwd: string, sources: CompletionSources) {
@@ -150,6 +164,8 @@ async function completeArguments(
   const takesValue = valueOptions(command)
   if (previous === '--format' && takesValue.has('--format'))
     return values({ value: 'text', description: 'For people (default)' }, { value: 'json', description: 'For scripts and agents' })
+  if (previous === '--filter' && takesValue.has('--filter'))
+    return filterCandidates(await cwd(), sources)
   if (previous !== undefined && takesValue.has(previous))
     return values(...(await sources.branches(await cwd())).map(value => ({ value, description: '' })))
   if (current.startsWith('-'))

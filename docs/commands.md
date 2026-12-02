@@ -33,6 +33,24 @@ wt create login-review --branch feature/login
 
 To reuse the branch of a removed worktree, run `wt create <name> --branch <branch>`.
 
+## Filtering the list
+
+`wt ls --filter <key>=<value>` shows only the matching worktrees, in text and JSON output:
+
+```sh
+wt ls --filter state=running
+wt ls --filter name=login --filter state=stopped
+wt ls --filter state=stopped --filter state=missing
+```
+
+| Key | Matches |
+| --- | --- |
+| `name` | Worktrees whose name contains the value. |
+| `branch` | Worktrees whose branch contains the value. A detached checkout never matches. |
+| `state` | Worktrees whose `STATE` column shows the value: `running`, `stopped`, `finished` or `missing`, or a setup state such as `creating` or `failed`. `running` also matches `running (N exited)`. |
+
+As with `docker ps --filter`, a worktree must match every key, and any of the values given for the same key. Matching is case-sensitive.
+
 ## Working directory
 
 `-w <dir>` or `--working-dir <dir>` runs a command as if `wt` was started in `<dir>`. Use it for a repository in a subdirectory or from scripts. It can go before or after the command, but not after `--`:

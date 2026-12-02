@@ -7,13 +7,27 @@ import process from 'node:process'
  * completion all read this table, so they cannot drift apart.
  */
 
-type OptionType = 'string' | 'boolean'
+/** `strings` is a string option that may be repeated. */
+type OptionType = 'string' | 'strings' | 'boolean'
+
+interface OptionSpec {
+  type: OptionType
+  /** Placeholder for the value in help, such as `<branch>`. */
+  value?: string
+  /** One line for help and shell completion. */
+  description: string
+}
+
+const force = {
+  type: 'boolean',
+  description: 'Skip the confirmation',
+} as const satisfies OptionSpec
 
 interface CommandSpec {
   usage: string
   summary: string
   /** Options of this command, without the leading `--`. */
-  options: Readonly<Record<string, OptionType>>
+  options: Readonly<Record<string, OptionSpec>>
   /**
    * Whether the first positional argument names an existing environment, and
    * which ones completion offers: all of them, or only those whose services
@@ -28,14 +42,19 @@ export const commands = {
   create: {
     usage: '<name> [--branch <branch> | --from <ref>]',
     summary: 'Create an environment',
-    options: { branch: 'string', from: 'string' },
+    options: {
+      branch: { type: 'string', value: '<branch>', description: 'Check out an existing local or remote branch' },
+      from: { type: 'string', value: '<ref>', description: 'Create the new branch from this ref (default: HEAD)' },
+    },
     environment: false,
     shared: true,
   },
   ls: {
-    usage: '',
+    usage: '[--filter <key=value>...]',
     summary: 'List managed environments',
-    options: {},
+    options: {
+      filter: { type: 'strings', value: '<key=value>', description: 'Show only environments matching name=, branch= or state=; repeatable' },
+    },
     environment: false,
     shared: true,
   },
@@ -77,14 +96,14 @@ export const commands = {
   reset: {
     usage: '[name] [--force]',
     summary: 'Refresh files and volumes from the source',
-    options: { force: 'boolean' },
+    options: { force },
     environment: 'any',
     shared: true,
   },
   rm: {
     usage: '<name> [--force]',
     summary: 'Remove an environment and keep its branch',
-    options: { force: 'boolean' },
+    options: { force },
     environment: 'any',
     shared: true,
   },
@@ -106,11 +125,17 @@ export function isCommand(value: string): value is Command {
   return Object.hasOwn(commands, value)
 }
 
+/** Options of a command without the shared ones, as name and spec. */
+export function commandOptions(command: Command) {
+  const spec: CommandSpec = commands[command]
+  return Object.entries(spec.options)
+}
+
 /** Options of a command as `parseArgs` expects them, including `--format` where it applies. */
 export function parseOptions(command: Command) {
   const spec: CommandSpec = commands[command]
   return Object.fromEntries([
-    ...Object.entries(spec.options),
+    ...commandOptions(command).map(([name, { type }]) => [name, type] as const),
     ...(spec.shared
       ? [
           ['format', 'string'] as const,
@@ -118,7 +143,9 @@ export function parseOptions(command: Command) {
       : []),
   ].map(([name, type]) => [
     name,
-    { type },
+    type === 'strings'
+      ? { type: 'string' as const, multiple: true }
+      : { type },
   ]))
 }
 

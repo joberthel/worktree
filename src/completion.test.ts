@@ -103,6 +103,31 @@ describe('complete: options', () => {
     expect(await valuesFor('ls', '--format', '')).toEqual(['text', 'json'])
   })
 
+  it('describes the options of a command', async () => {
+    const completion = await complete(['ls', '-'], sources())
+    expect(completion.kind === 'values' && completion.values[0]).toEqual({
+      value: '--filter',
+      description: expect.stringContaining('name=, branch= or state=') as string,
+    })
+  })
+
+  it('offers states, names and branches after --filter', async () => {
+    expect(await valuesFor('ls', '--filter', '')).toEqual([
+      'state=running',
+      'state=stopped',
+      'state=finished',
+      'state=missing',
+      'state=creating',
+      'state=resetting',
+      'state=removing',
+      'state=failed',
+      'name=feature/login',
+      'name=review',
+      'branch=feature/login',
+    ])
+    expect(await valuesFor('ls', '--filter', 'state=running', '')).toEqual([])
+  })
+
   it('offers the options of a command', async () => {
     expect(await valuesFor('create', '-')).toEqual([
       '--branch',

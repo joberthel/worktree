@@ -128,6 +128,13 @@ describe('cLI dispatch', () => {
     expect(stdout).toHaveBeenCalledWith(expect.stringContaining('db → db-clone'))
   })
 
+  it('lists the options of a command in its help', async () => {
+    await cli('create', '--help')
+    const [[output]] = stdout.mock.calls as [[string]]
+    expect(output).toContain('Options:\n  --branch <branch>        Check out an existing local or remote branch\n  --from <ref>  ')
+    expect(output).toContain('  -w, --working-dir <dir>  Run as if wt was started in <dir>\n  --format <text|json>     Output format')
+  })
+
   it('lists an empty repository', async () => {
     mocks.listEnvironments.mockResolvedValue([])
     await cli('ls')
@@ -201,6 +208,59 @@ describe('cLI dispatch', () => {
         url: null,
       },
     ])
+  })
+
+  it('filters the list', async () => {
+    mocks.listEnvironments.mockResolvedValue([
+      {
+        name: 'a',
+        branch: 'feature/a',
+        path: '/a',
+        status: 'ready',
+        dockerStatus: 'running',
+        projectName: 'wt-a',
+      },
+      {
+        name: 'b',
+        branch: 'feature/b',
+        path: '/b',
+        status: 'ready',
+        dockerStatus: 'stopped',
+        projectName: 'wt-b',
+      },
+      {
+        name: 'c',
+        branch: 'main',
+        path: '/c',
+        status: 'ready',
+        dockerStatus: 'running (1 exited)',
+        projectName: 'wt-c',
+      },
+    ])
+    await cli('ls', '--filter', 'state=running', '--filter=branch=feature/', '--format=json')
+    expect((JSON.parse(stdout.mock.calls[0][0] as string) as { name: string }[]).map(({ name }) => name)).toEqual(['a'])
+  })
+
+  it('says when no environment matches the filter', async () => {
+    mocks.listEnvironments.mockResolvedValue([
+      {
+        name: 'a',
+        branch: 'a',
+        path: '/a',
+        status: 'ready',
+        dockerStatus: 'stopped',
+        projectName: 'wt-a',
+      },
+    ])
+    await cli('ls', '--filter', 'state=running')
+    expect(stdout).toHaveBeenCalledWith('No managed worktrees match the filter.\n')
+  })
+
+  it('rejects an invalid filter before listing', async () => {
+    await cli('ls', '--filter', 'colour=red')
+    expect(process.exitCode).toBe(2)
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('Unknown filter colour=red'))
+    expect(mocks.listEnvironments).not.toHaveBeenCalled()
   })
 
   it('prints an empty list as a JSON array', async () => {
