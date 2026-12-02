@@ -1,9 +1,15 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import process from 'node:process'
 import { WtError } from '../errors.js'
 import { checkInterrupted, run } from '../operations/process.js'
 import { StateStore } from '../state/store.js'
+
+type RepositoryInfo = Awaited<ReturnType<typeof locateRepository>>
+
+/** Lookups of repositoryInfo by directory, kept while withRepositoryCache runs. */
+const repositoryCache = new AsyncLocalStorage<Map<string, Promise<RepositoryInfo>>>()
 
 const gitLocalVariables = [
   'GIT_ALTERNATE_OBJECT_DIRECTORIES',
@@ -32,9 +38,16 @@ export function gitEnvironment() {
 }
 
 export async function git(args: string[], cwd: string): Promise<string> {
-  return run('git', args, cwd, {
-    env: gitEnvironment(),
-  })
+  try {
+    return await run('git', args, cwd, {
+      env: gitEnvironment(),
+    })
+  }
+  finally {
+    // Lookups from before a worktree was added or removed may be out of date.
+    if (args[0] === 'worktree' && args[1] !== 'list')
+      repositoryCache.getStore()?.clear()
+  }
 }
 
 /** Local branches and remote-tracking branches, without the `<remote>/HEAD` aliases. */
@@ -50,7 +63,36 @@ export async function listBranches(cwd: string) {
     .map(ref => ref.replace(/^refs\/(?:heads|remotes)\//, ''))
 }
 
-export async function repositoryInfo(cwd: string) {
+/**
+ * Runs `operation` with its own cache of repositoryInfo, so that a command
+ * asks Git about each directory once. Git commands that add or remove
+ * worktrees clear the cache.
+ */
+export async function withRepositoryCache<T>(operation: () => Promise<T>) {
+  return repositoryCache.run(new Map(), operation)
+}
+
+/**
+ * The checkout that contains `cwd`, the Git directory its worktrees share,
+ * and the main checkout. Inside withRepositoryCache, callers share one
+ * lookup per directory; a failed lookup is not kept.
+ */
+export async function repositoryInfo(cwd: string): Promise<RepositoryInfo> {
+  const cache = repositoryCache.getStore()
+  if (cache === undefined)
+    return locateRepository(cwd)
+  let lookup = cache.get(cwd)
+  if (lookup === undefined) {
+    lookup = locateRepository(cwd).catch((error: unknown) => {
+      cache.delete(cwd)
+      throw error
+    })
+    cache.set(cwd, lookup)
+  }
+  return lookup
+}
+
+async function locateRepository(cwd: string) {
   const common = await git(['rev-parse', '--git-common-dir'], cwd).catch((error: unknown) => {
     if (error instanceof Error && /not a git repository/i.test(error.message))
       throw new WtError('not_a_repository', 'Run wt from a Git checkout or its repository directory.', { cause: error })

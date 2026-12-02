@@ -6,7 +6,7 @@ import process from 'node:process'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StateStore } from '../state/store.js'
-import { listBranches, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from './repository.js'
+import { git, listBranches, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory, withRepositoryCache } from './repository.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -215,6 +215,75 @@ describe('repositoryInfo', () => {
     await expect(repositoryInfo(linked)).resolves.toMatchObject({ repositoryRoot: linked })
     await store.save(environmentState(base, 'b-recorded', checkout))
     await expect(repositoryInfo(linked)).resolves.toMatchObject({ repositoryRoot: checkout })
+  })
+})
+
+describe('withRepositoryCache', () => {
+  let base: string
+  let checkout: string
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(resolve(tmpdir(), 'wt-git-cache-')))
+    checkout = resolve(base, 'checkout')
+    await execFileAsync('git', ['init', '-q', checkout])
+    await execFileAsync('git', [
+      '-c',
+      'user.name=wt',
+      '-c',
+      'user.email=wt@example.test',
+      'commit',
+      '-q',
+      '--allow-empty',
+      '-m',
+      'initial',
+    ], { cwd: checkout })
+  })
+
+  afterEach(async () => rm(base, { recursive: true, force: true }))
+
+  it('shares one lookup per directory while the operation runs', async () => {
+    const nested = resolve(checkout, 'nested')
+    await mkdir(nested)
+    const uncached = await repositoryInfo(checkout)
+    await expect(repositoryInfo(checkout)).resolves.not.toBe(uncached)
+    const [first, concurrent, later, other] = await withRepositoryCache(async () => [
+      ...await Promise.all([
+        repositoryInfo(checkout),
+        repositoryInfo(checkout),
+      ]),
+      await repositoryInfo(checkout),
+      await repositoryInfo(nested),
+    ])
+    expect(first).toEqual(uncached)
+    expect(concurrent).toBe(first)
+    expect(later).toBe(first)
+    expect(other).toEqual(first)
+    expect(other).not.toBe(first)
+    await expect(repositoryInfo(checkout)).resolves.not.toBe(first)
+  })
+
+  it('does not keep a failed lookup', async () => {
+    const later = resolve(base, 'later')
+    await withRepositoryCache(async () => {
+      await expect(repositoryInfo(later)).rejects.toMatchObject({ code: 'ENOENT' })
+      await execFileAsync('git', ['init', '-q', later])
+      await expect(repositoryInfo(later)).resolves.toMatchObject({ root: later })
+    })
+  })
+
+  it('forgets its lookups when a worktree is added or removed', async () => {
+    const linked = resolve(base, 'linked')
+    await withRepositoryCache(async () => {
+      const first = await repositoryInfo(checkout)
+      await git(['worktree', 'list'], checkout)
+      await expect(repositoryInfo(checkout)).resolves.toBe(first)
+      await git(['worktree', 'add', '-q', linked], checkout)
+      const added = await repositoryInfo(checkout)
+      expect(added).toEqual(first)
+      expect(added).not.toBe(first)
+      await git(['worktree', 'remove', linked], checkout)
+      await expect(repositoryInfo(checkout)).resolves.not.toBe(added)
+    })
   })
 })
 
