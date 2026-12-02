@@ -103,7 +103,7 @@ A failure prints `{ "error": { "code", "message" } }` on stdout and exits with a
 | `not_ready`, `setup_failed` | Read `error` in `wt info`. Ask the user whether to `wt reset` (retry setup) or `wt rm` (discard). |
 | `confirmation_required` | Run with `--dry-run`, show the plan, and add `--force` only after the user agreed. |
 | `inside_worktree` | Run the command from another directory, such as the main checkout. |
-| `locked` | Another `wt` command is running. Wait and retry; never delete the lock file yourself. |
+| `locked` | Another `wt` command is changing this worktree or its source. Wait and retry; never delete the lock file yourself. |
 | `changed` | Retry the command. |
 | `no_compose_project` | The source Compose project is not running from the checkout root; see step 2. |
 | `invalid_config` | Show the user the message about `.wt.yml`. Fix the file only if the user asks; see [references/configuration.md](references/configuration.md). |

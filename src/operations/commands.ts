@@ -9,7 +9,7 @@ import { WtError } from '../errors.js'
 import { repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { attachedHost, createAttached, removeAttached, resetAttached } from './attached.js'
-import { createEnvironmentLocked, withCreateContext } from './create.js'
+import { createManagedEnvironment, withCreateContext } from './create.js'
 import * as manage from './manage.js'
 
 /*
@@ -20,7 +20,7 @@ import * as manage from './manage.js'
 
 export async function createEnvironment(name: string, options: CreateOptions, cwd: string, progress?: ProgressReporter) {
   return withCreateContext(name, options, cwd, progress, async (repository, store, loaded) => loaded.config.host === undefined
-    ? createEnvironmentLocked(name, options, repository, store, { ...loaded, progress })
+    ? createManagedEnvironment(name, options, repository, store, { ...loaded, progress })
     : createAttached(name, options, { repository, ...loaded }, progress))
 }
 
@@ -162,7 +162,7 @@ export async function composeOperation(name: string, action: 'start' | 'stop' | 
   const hostStore = new StateStore(state.host.gitCommonDir)
   const unlock = action === 'docker'
     ? undefined
-    : await hostStore.lock('repository')
+    : await hostStore.lockWorktree(state.host.name)
   try {
     return await manage.runManagedCompose(await hostStore.get(state.host.name), action, args, progress)
   }

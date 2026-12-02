@@ -105,8 +105,8 @@ describe('worktree state', () => {
 describe('repository lock', () => {
   it('allows only one owner to acquire the lock and releases it for a retry', async () => {
     const attempts = await Promise.allSettled([
-      store.lock('repository'),
-      store.lock('repository'),
+      store.lockRepository(0),
+      store.lockRepository(0),
     ])
     const owners = attempts.filter(result => result.status === 'fulfilled')
     expect(owners).toHaveLength(1)
@@ -116,16 +116,51 @@ describe('repository lock', () => {
       }),
     })
     await owners[0].value()
-    const release = await store.lock('repository')
+    const release = await store.lockRepository(0)
     await release()
     expect(await readdir(store.directory)).toEqual([])
+  })
+
+  it('waits for the owner to release the lock', async () => {
+    const release = await store.lockRepository(0)
+    const waiting = store.lockRepository(5000)
+    await new Promise(resolve => setTimeout(resolve, 150))
+    await release()
+    await (await waiting)()
+    expect(await readdir(store.directory)).toEqual([])
+  })
+
+  it('gives up waiting after the timeout', async () => {
+    const release = await store.lockRepository(0)
+    await expect(store.lockRepository(150)).rejects.toMatchObject({ code: 'locked' })
+    await release()
+  })
+
+  it('runs work under the lock and releases it when the work fails', async () => {
+    await expect(store.withRepositoryLock(async () => {
+      await expect(store.lockRepository(0)).rejects.toMatchObject({ code: 'locked' })
+      throw new Error('failed')
+    })).rejects.toThrow('failed')
+    await (await store.lockRepository(0))()
+  })
+
+  it('records the owner and its command', async () => {
+    const { argv } = process
+    process.argv = ['node', '/bin/wt', 'create', 'topic']
+    try {
+      const release = await store.lockRepository(0)
+      const owner = await readFile(join(store.directory, 'repository.lock'), 'utf8')
+      expect(owner).toMatch(new RegExp(`^${process.pid} \\(started .+\\): wt create topic\\n$`))
+      await release()
+    }
+    finally { process.argv = argv }
   })
 
   it('does not delete an existing lock based on stale observations', async () => {
     await mkdir(store.directory)
     const path = join(store.directory, 'repository.lock')
     await writeFile(path, '12345\n')
-    await expect(store.lock('repository')).rejects.toThrow('by PID 12345')
+    await expect(store.lockRepository(0)).rejects.toThrow('by PID 12345')
     expect(await readFile(path, 'utf8')).toBe('12345\n')
   })
 
@@ -141,14 +176,38 @@ describe('repository lock', () => {
   ])('does not name an owner when the lock file %s', async (_case, createLock) => {
     await mkdir(store.directory)
     await createLock(join(store.directory, 'repository.lock'))
-    const error = await store.lock('repository').catch((error: unknown) => error as Error)
+    const error = await store.lockRepository(0).catch((error: unknown) => error as Error)
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toMatch(/locked at .*repository\.lock\. Retry when it exits\./)
     expect(error).toMatchObject({ code: 'locked' })
   })
+})
+
+describe('worktree lock', () => {
+  it('locks each worktree on its own and apart from the repository', async () => {
+    const feature = await store.lockWorktree('feature/login')
+    const other = await store.lockWorktree('other')
+    const repository = await store.lockRepository(0)
+    await expect(store.lockWorktree('Feature/Login')).rejects.toMatchObject({
+      code: 'locked',
+      message: expect.stringMatching(/^Worktree Feature\/Login is busy: it is locked at .*feature%2Flogin\.lock by PID \d+/),
+    })
+    await Promise.all([
+      feature(),
+      other(),
+      repository(),
+    ])
+    expect(await readdir(join(store.directory, 'locks'))).toEqual([])
+  })
+
+  it('does not share a lock file with the repository lock', async () => {
+    const repository = await store.lockRepository(0)
+    await (await store.lockWorktree('repository'))()
+    await repository()
+  })
 
   it('propagates other lock failures and cleans up after them', async () => {
-    await expect(store.lock('x'.repeat(300))).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
-    expect(await readdir(store.directory)).toEqual([])
+    await expect(store.lockWorktree('x'.repeat(300))).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    expect(await readdir(join(store.directory, 'locks'))).toEqual([])
   })
 })

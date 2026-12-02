@@ -197,7 +197,7 @@ React to the `code`. Messages are for people and can change in any release. A us
 | `setup_failed` | `wt create` made the worktree, but its setup failed. Run `wt reset` to retry or `wt rm` to discard it. |
 | `confirmation_required` | `wt rm` or `wt reset` ran without a terminal and without `--force`. |
 | `inside_worktree` | The current directory is inside the worktree that would be removed. |
-| `locked` | Another `wt` command holds the repository lock. Retry when it has finished. |
+| `locked` | Another `wt` command is changing the same worktree or its source, or holds the repository lock for longer than a minute. Retry when it has finished. |
 | `changed` | The environment changed while the command waited. Retry it. |
 | `no_compose_project` | No single running Compose project belongs to the source checkout. Start it with `docker compose up -d` from the checkout root. |
 | `invalid_config` | `.wt.yml` is missing, is not valid YAML, or has invalid settings. |

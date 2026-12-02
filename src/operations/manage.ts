@@ -20,6 +20,7 @@ import { AttachedStore, StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
 import { copyConfiguredPaths } from './copy-paths.js'
 import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, currentSignal } from './process.js'
 import { outputReporter, runStep } from './progress.js'
 
@@ -193,7 +194,7 @@ export async function composeOperation(name: string, action: 'start' | 'stop' | 
   const { store } = await context(cwd)
   const unlock = action === 'docker'
     ? undefined
-    : await store.lock('repository')
+    : await store.lockWorktree(name)
   try {
     const state = await store.get(name)
     return await runManagedCompose(state, action, args, progress)
@@ -268,40 +269,42 @@ export async function removeEnvironment(name: string, cwd: string, force = false
     if (!await requestConfirmation(request, confirm))
       return false
   }
-  const unlock = await store.lock('repository')
-  try {
-    checkInterrupted()
+  return withLocks([
+    worktreeLock(store, name),
+  ], async () => {
     await checkUnchanged(store, state)
     await removeLocked(state, store, cwd, progress)
     return true
-  }
-  finally { await unlock() }
+  })
 }
 
 /**
  * Removes the environment's containers, cloned volumes, Git worktree, and
- * state while the repository lock is held. `cwd` must be inside the
- * environment's repository. `retryName` is shown when the directory remains.
+ * state while the worktree's lock is held. It takes the repository lock only
+ * to remove the Git worktree. `cwd` must be inside the environment's
+ * repository. `retryName` is shown when the directory remains.
  */
 export async function removeLocked(state: EnvironmentState, store: StateStore, cwd: string, progress?: ProgressReporter, retryName = state.name) {
   const target = await realpath(state.path).catch(() => resolve(state.path))
   await store.save({ ...state, status: 'removing' })
   await runStep(progress, 'Stopping and removing Compose containers', async () => downEnvironment(state, cwd, true))
   await runStep(progress, 'Removing cloned Docker volumes', async () => removeClonedVolumes(state, cwd))
-  const registeredWorktrees = await git([
-    'worktree',
-    'list',
-    '--porcelain',
-    '-z',
-  ], cwd)
-  if (registeredWorktrees.split('\0').includes(`worktree ${target}`)) {
-    await runStep(progress, 'Removing Git worktree', async () => git([
+  await store.withRepositoryLock(async () => {
+    const registeredWorktrees = await git([
       'worktree',
-      'remove',
-      '--force',
-      state.path,
-    ], cwd))
-  }
+      'list',
+      '--porcelain',
+      '-z',
+    ], cwd)
+    if (registeredWorktrees.split('\0').includes(`worktree ${target}`)) {
+      await runStep(progress, 'Removing Git worktree', async () => git([
+        'worktree',
+        'remove',
+        '--force',
+        state.path,
+      ], cwd))
+    }
+  })
   if (await exists(target))
     throw new Error(`Unregistered worktree directory still exists at ${target}. Move it out of the way and retry wt rm ${retryName}.`)
   if (await exists(state.overridePath))
@@ -329,16 +332,16 @@ export async function resetEnvironment(name: string, cwd: string, force = false,
     if (!await requestConfirmation(request, confirm))
       return false
   }
-  const unlock = await store.lock('repository')
-  try {
-    checkInterrupted()
+  return withLocks([
+    worktreeLock(store, name),
+    sourceLock(store, state.sourceProject, name),
+  ], async () => {
     await checkUnchanged(store, state)
     if (state.status === 'removing')
       throw new WtError('not_ready', `Removal of ${name} is incomplete. Retry wt rm ${name}.`)
     await resetLocked({ ...state, sourceWorktreePath: sourceRoot }, store, config, cwd, { progress })
     return true
-  }
-  finally { await unlock() }
+  })
 }
 
 /**
@@ -372,8 +375,9 @@ export async function validateCopyAndHooks(config: WtConfig, sourceRoot: string,
 
 /**
  * Refreshes the environment's volumes and copied files and runs its hooks
- * again while the repository lock is held. `nested` adds hook layers for a
- * checkout of another repository inside the environment.
+ * again while the locks of the worktree and its managed source are held.
+ * `nested` adds hook layers for a checkout of another repository inside the
+ * environment.
  */
 export async function resetLocked(state: EnvironmentState, store: StateStore, config: WtConfig, cwd: string, { progress, nested }: { progress?: ProgressReporter, nested?: (environment: Parameters<typeof startWithHooks>[1]) => HookLayer[] } = {}) {
   const { sourceWorktreePath: sourceRoot } = state

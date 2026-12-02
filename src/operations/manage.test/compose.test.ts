@@ -39,15 +39,17 @@ afterEach(async () => {
 })
 
 describe('running Compose for a managed worktree', () => {
-  it('starts the saved Compose project while holding the repository lock', async () => {
+  it('starts the saved Compose project while holding only the worktree lock', async () => {
     const { source, state, store } = fixture
     mocks.runCompose.mockImplementationOnce(async () => {
-      await expect(store.lock('repository')).rejects.toThrow('locked')
+      await expect(store.lockWorktree('feature')).rejects.toThrow('locked')
+      await (await store.lockWorktree('other'))()
+      await (await store.lockRepository(0))()
       return 'started'
     })
     await expect(composeOperation('feature', 'start', [], source)).resolves.toBe('started')
     expect(mocks.runCompose).toHaveBeenCalledWith(state, state.composeFiles, ['up', '-d'], expect.objectContaining({ inherit: false }))
-    const unlock = await store.lock('repository')
+    const unlock = await store.lockWorktree('feature')
     await unlock()
   })
 
@@ -87,7 +89,7 @@ describe('running Compose for a managed worktree', () => {
     await store.save({ ...state, status: 'creating' })
     const events: ProgressEvent[] = []
     mocks.runCompose.mockImplementationOnce(async () => {
-      const unlock = await store.lock('repository')
+      const unlock = await store.lockWorktree('feature')
       await unlock()
       return ''
     })

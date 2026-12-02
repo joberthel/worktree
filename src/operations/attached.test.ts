@@ -1,6 +1,6 @@
 import type { ConfirmationRequest } from './confirmation.js'
 import { execFile } from 'node:child_process'
-import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -169,6 +169,42 @@ describe('creating attached worktrees', () => {
   })
 })
 
+describe('locking attached worktrees', () => {
+  it('locks the attached and host worktrees while they are set up, removed, and reset', async () => {
+    const pluginStore = new StateStore(join(plugin, '.git'))
+    const hostStore = new StateStore(join(host, '.git'))
+    const expectBusy = async () => {
+      await expect(pluginStore.lockWorktree('feat/x')).rejects.toMatchObject({ code: 'locked' })
+      await expect(hostStore.lockWorktree('demo/feat/x')).rejects.toMatchObject({ code: 'locked' })
+      await (await pluginStore.lockRepository(0))()
+      await (await hostStore.lockRepository(0))()
+      await (await hostStore.lockWorktree('other'))()
+    }
+    mocks.cloneNamedVolumes.mockImplementation(async () => {
+      await expectBusy()
+      return {}
+    })
+    await create()
+    await resetEnvironment('feat/x', plugin, true)
+    mocks.docker.mockImplementation(async (args: string[]) => {
+      if (args[0] === 'ps')
+        await expectBusy()
+      return ''
+    })
+    await removeEnvironment('feat/x', plugin, true)
+    expect(mocks.cloneNamedVolumes).toHaveBeenCalledTimes(2)
+    expect(await attachedState()).toBeUndefined()
+  })
+
+  it('refuses to create an attached worktree whose host worktree is busy', async () => {
+    const unlock = await new StateStore(join(host, '.git')).lockWorktree('demo/feat/x')
+    await expect(create()).rejects.toThrow('Worktree demo/feat/x is busy')
+    await unlock()
+    expect(await attachedState()).toBeUndefined()
+    expect(await git(['worktree', 'list', '--porcelain'], plugin)).not.toContain(pluginWorktree)
+  })
+})
+
 describe('managing attached worktrees', () => {
   it('refuses to remove or reset the host environment from the host repository', async () => {
     await create()
@@ -317,6 +353,18 @@ describe('attached worktree failures', () => {
     mocks.resolveSourceVolumes.mockRejectedValue(new Error('no volumes'))
     await expect(create()).rejects.toThrow('no volumes')
     expect(await attachedState()).toBeUndefined()
+  })
+
+  it('forgets the attached worktree when Git cannot add the host worktree', async () => {
+    const worktrees = join(base, 'worktrees')
+    await mkdir(worktrees)
+    await chmod(worktrees, 0o555)
+    try {
+      await expect(create()).rejects.toMatchObject({ code: 'command_failed' })
+    }
+    finally { await chmod(worktrees, 0o755) }
+    expect(await attachedState()).toBeUndefined()
+    expect(await hostState()).toBeUndefined()
   })
 
   it('reports a missing host environment and cleans up the attached state', async () => {
