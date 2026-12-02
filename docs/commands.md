@@ -6,7 +6,7 @@ Run `wt --help` or `wt <command> --help` for a short overview. This page explain
 
 By default, the worktree name is also the name of the new Git branch. A slash-separated name such as `feature/login` keeps that exact branch name. Its directory is flat, `feature--login`, under the configured [worktree directory](configuration.md#worktreesdirectory).
 
-Commands with an optional `[name]` (`info`, `path`, `cd`, `start`, `stop`, `restart`, `docker`, `reset`) default to the managed worktree that contains the current directory. `wt rm` always needs a name.
+Commands with an optional `[name]` (`info`, `path`, `cd`, `start`, `stop`, `restart`, `docker`, `reset`) default to the managed worktree that contains the current directory. `wt rm` always needs a name, and `wt unlock` a name or `--repository`.
 
 ## Choosing the branch
 
@@ -102,7 +102,7 @@ wt docker -- exec app sh
 
 ## Confirmations
 
-`wt reset` and `wt rm` ask before destructive changes. The prompt lists the directory, Compose project, paths, and volumes that are affected. For a [nested repository](nested-repositories.md) it also shows how many files in the nested worktree have uncommitted changes.
+`wt reset` and `wt rm` ask before destructive changes. The prompt lists the directory, Compose project, paths, and volumes that are affected. For a [nested repository](nested-repositories.md) it also shows how many files in the nested worktree have uncommitted changes. `wt unlock` asks before it removes a lock and shows the lock file and its owner.
 
 Cancel is preselected. Use the arrow keys or `y` to select an action, then press Enter. Esc or `n` cancels. When stdout is redirected, type `yes` at the prompt on stderr to proceed.
 
@@ -113,7 +113,7 @@ wt reset feature/login --force
 wt rm feature/login --force
 ```
 
-Without a terminal, `reset` and `rm` need `--force`.
+Without a terminal, `reset`, `rm` and `unlock` need `--force`.
 
 To see what a command would change without changing anything, pass `--dry-run`. It prints the confirmation, without the question, and also works without a terminal, so a script or coding agent can show it to you before it runs the command with `--force`:
 
@@ -122,6 +122,10 @@ wt rm feature/login --dry-run
 ```
 
 `--dry-run` and `--force` cannot be used together.
+
+## Locks
+
+A command that changes a worktree locks it, so a second command on the same worktree fails with "Worktree … is busy" instead of getting in the way. When a killed command left its lock behind, the next command takes the lock over if it can tell that the killed command no longer runs, and says so. `wt unlock <name>` removes a lock that `wt` cannot check, such as one taken by an older `wt` version, and `wt unlock --repository` the repository lock. It refuses while the command that holds the lock still runs. See [Troubleshooting](troubleshooting.md#removing-a-stale-lock).
 
 ## Progress
 

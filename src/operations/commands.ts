@@ -12,6 +12,8 @@ import { attachedHost, createAttached, removeAttached, resetAttached } from './a
 import { createManagedEnvironment, withCreateContext } from './create.js'
 import * as manage from './manage.js'
 
+export { unlockEnvironment } from './unlock.js'
+
 /*
  * Entry points of the CLI. A name refers to an environment of the current
  * repository or to a worktree attached to an environment of a host

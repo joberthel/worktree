@@ -41,3 +41,15 @@ export function formatDryRun(request: ConfirmationRequest) {
     'Dry run: nothing was changed.',
   ].join('\n')
 }
+
+/** Runs an operation up to its confirmation, declines it, and returns what it asked. */
+export async function preview(operation: (ask: ConfirmationHandler) => Promise<boolean>) {
+  let request: ConfirmationRequest | undefined
+  await operation(async (asked) => {
+    request = asked
+    return false
+  })
+  if (request === undefined)
+    throw new Error('The operation finished without asking for confirmation.')
+  return request
+}

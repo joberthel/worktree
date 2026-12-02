@@ -11,8 +11,8 @@ import { errorCode, WtError } from './errors.js'
 import { listBranches, withRepositoryCache } from './git/repository.js'
 import { helpJson, usage, version } from './help.js'
 import { hasListFilter, matchesListFilter, parseListFilter } from './list-filter.js'
-import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './operations/commands.js'
-import { formatDryRun } from './operations/confirmation.js'
+import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames, unlockEnvironment } from './operations/commands.js'
+import { formatDryRun, preview } from './operations/confirmation.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { shellInitScripts } from './shell-init.js'
 import { formatEnvironmentInfo } from './ui/environment-info.js'
@@ -184,8 +184,8 @@ async function main(argv: string[], signal: AbortSignal, interrupt: () => void) 
     format,
     filter,
     report,
-    confirm,
-    signal,
+    // Stop waiting for an answer when the command is interrupted.
+    confirm: confirm && (async request => abortable(confirm(request), signal)),
   })), interrupt)
   signal.throwIfAborted()
   process.stdout.write(`${renderResult(result, format)}\n`)
@@ -230,7 +230,9 @@ function parseCommandArgs(action: OperationCommand | 'path', args: string[]) {
     options: parseOptions(action),
   })
   const [name, extra] = positionals
-  if (extra !== undefined || (action === 'ls' && name !== undefined) || ((action === 'create' || action === 'rm') && !name))
+  // A <name> in the usage is required, except that --repository of wt unlock replaces it.
+  const required = commands[action].usage.startsWith('<name>')
+  if (extra !== undefined || (action === 'ls' && name !== undefined) || (required && Boolean(name) === (values.repository === true)))
     throw new UsageError(usage(action))
   const format = values.format ?? requestedFormat([]) ?? 'text'
   if (!isFormat(format))
@@ -271,7 +273,7 @@ async function runCommand(
   [name]: string[],
   values: Record<string, unknown>,
   cwd: string,
-  { format, filter, report, confirm, signal }: { format: Format, filter: ListFilter, report: ProgressReporter, confirm?: ConfirmationHandler, signal: AbortSignal },
+  { format, filter, report, confirm }: { format: Format, filter: ListFilter, report: ProgressReporter, confirm?: ConfirmationHandler },
 ): Promise<CommandResult> {
   const describe = async (target: string, fallback?: Record<string, unknown>) => format === 'json'
     ? changedJson(target, action, cwd, fallback)
@@ -295,6 +297,8 @@ async function runCommand(
       json: environmentListJson(states),
     }
   }
+  if (action === 'unlock')
+    return unlock(name, values, cwd, confirm)
   const target = await resolveEnvironmentName(name, cwd)
   if (action === 'info') {
     const state = await inspectEnvironment(target, cwd)
@@ -309,10 +313,7 @@ async function runCommand(
       : resetEnvironment
     if (values['dry-run'] === true)
       return dryRun(target, action, await preview(async ask => change(target, cwd, false, ask, report)))
-    const confirmUntilInterrupted: ConfirmationHandler | undefined = confirm
-      ? async request => abortable(confirm(request), signal)
-      : undefined
-    const completed = await change(target, cwd, values.force === true, confirmUntilInterrupted, report)
+    const completed = await change(target, cwd, values.force === true, confirm, report)
     if (!completed) {
       return {
         text: action === 'rm'
@@ -337,23 +338,24 @@ async function runCommand(
   }
 }
 
-/** Runs an operation up to its confirmation, declines it, and returns what it asked. */
-async function preview(operation: (ask: ConfirmationHandler) => Promise<boolean>) {
-  let request: ConfirmationRequest | undefined
-  await operation(async (asked) => {
-    request = asked
-    return false
-  })
-  if (request === undefined)
-    throw new Error('The operation finished without asking for confirmation.')
-  return request
+/** Removes the lock of worktree `name`, or the repository lock for `--repository`, which comes without a name. */
+async function unlock(name: string | undefined, values: Record<string, unknown>, cwd: string, confirm?: ConfirmationHandler): Promise<CommandResult> {
+  if (values['dry-run'] === true)
+    return dryRun(name, 'unlock', await preview(async ask => unlockEnvironment(name, cwd, false, ask)))
+  const completed = await unlockEnvironment(name, cwd, values.force === true, confirm)
+  return {
+    text: completed
+      ? formatStatus(`Unlocked ${name ?? 'worktree operations'}`, 'success')
+      : 'Unlock cancelled',
+    json: { name: name ?? null, action: 'unlock', completed },
+  }
 }
 
-function dryRun(name: string, action: 'rm' | 'reset', { title, details, note }: ConfirmationRequest): CommandResult {
+function dryRun(name: string | undefined, action: 'rm' | 'reset' | 'unlock', { title, details, note }: ConfirmationRequest): CommandResult {
   return {
     text: formatDryRun({ title, details, note, action }),
     json: {
-      name,
+      name: name ?? null,
       action,
       completed: false,
       dryRun: true,

@@ -127,6 +127,17 @@ export const commands = {
     environment: 'any',
     shared: true,
   },
+  'unlock': {
+    usage: '<name> | --repository [--force | --dry-run]',
+    summary: 'Remove a lock that a killed command left behind',
+    options: {
+      'repository': { type: 'boolean', description: 'Remove the repository lock instead of a worktree lock' },
+      force,
+      'dry-run': dryRun,
+    },
+    environment: 'any',
+    shared: true,
+  },
   'completion': {
     usage: '<zsh|bash>',
     summary: 'Print a shell completion script',

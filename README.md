@@ -74,6 +74,7 @@ wt rm feature/login
 | `wt docker [name] -- <compose args...>` | Run a Docker Compose command in that worktree's project. |
 | `wt reset [name] [--force \| --dry-run]` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
 | `wt rm <name> [--force \| --dry-run]` | Remove the managed environment and Git worktree while keeping its branch. |
+| `wt unlock <name> \| --repository [--force \| --dry-run]` | Remove a lock that a killed command left behind and `wt` could not take over by itself. |
 | `wt completion <zsh\|bash>` | Print a shell completion script. |
 | `wt shell-init <zsh\|bash>` | Print the shell function for `wt cd`. |
 
@@ -89,7 +90,7 @@ Two options are shared by the commands:
 - `-w <dir>` or `--working-dir <dir>` runs `wt` as if it was started in `<dir>`, for example for a repository in a subdirectory. It can go before or after the command, but not after `--`.
 - `--format json` prints the result, or an error with a stable code, as JSON on stdout, for every command except `wt docker`, `wt cd`, `wt completion` and `wt shell-init`. Set `WT_FORMAT=json` to make it the default. See [JSON output](docs/json-output.md).
 
-`wt reset` and `wt rm` ask before they change anything. Pass `--force` to skip the question, for example in scripts, or `--dry-run` to only see what would change. See [Commands](docs/commands.md) for how branches are resolved, the confirmation prompt, and the progress view.
+`wt reset`, `wt rm` and `wt unlock` ask before they change anything. Pass `--force` to skip the question, for example in scripts, or `--dry-run` to only see what would change. See [Commands](docs/commands.md) for how branches are resolved, the confirmation prompt, locks, and the progress view.
 
 ### Shell completion
 

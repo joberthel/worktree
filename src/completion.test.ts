@@ -40,6 +40,7 @@ describe('complete: commands', () => {
       'docker',
       'reset',
       'rm',
+      'unlock',
       'completion',
       'shell-init',
     ])
@@ -69,6 +70,7 @@ describe('complete: environments', () => {
     'cd',
     'reset',
     'rm',
+    'unlock',
   ])('offers all environment names for %s without asking Docker', async (command) => {
     const given = sources()
     const completion = await complete([command, ''], given)
@@ -151,6 +153,14 @@ describe('complete: options', () => {
     expect(await valuesFor('docker', '-')).toEqual(['--working-dir', '--help'])
     expect(await valuesFor('path', '-')).toEqual(['--format', '--working-dir', '--help'])
     expect(await valuesFor('cd', '-')).toEqual(['--working-dir', '--help'])
+    expect(await valuesFor('unlock', '-')).toEqual([
+      '--repository',
+      '--force',
+      '--dry-run',
+      '--format',
+      '--working-dir',
+      '--help',
+    ])
   })
 
   it.each([

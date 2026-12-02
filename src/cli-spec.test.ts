@@ -10,6 +10,15 @@ describe('parseOptions', () => {
     })
   })
 
+  it('accepts --repository for unlock', () => {
+    expect(parseOptions('unlock')).toEqual({
+      'repository': { type: 'boolean' },
+      'force': { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      'format': { type: 'string' },
+    })
+  })
+
   it('lets repeatable options be given several times', () => {
     expect(parseOptions('ls')).toEqual({
       filter: { type: 'string', multiple: true },

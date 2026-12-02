@@ -3,6 +3,7 @@ import type { ConfirmationHandler } from '../operations/confirmation.js'
 import type { ProgressReporter } from '../operations/progress.js'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { reportNote } from '../operations/progress.js'
 import { showOperation } from './show-operation.js'
 
 const render = vi.hoisted(() => vi.fn())
@@ -36,10 +37,16 @@ describe('redirected command progress', () => {
     ])
     expect(interrupt).not.toHaveBeenCalled()
   })
+
+  it('shows notes of code that is not passed the reporter', async () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await showOperation('Preparing', async () => reportNote('Took over a lock'), vi.fn())
+    expect(stderr).toHaveBeenCalledExactlyOnceWith('Took over a lock\n')
+  })
 })
 
 /** Mocks Ink's render and returns the instance methods `showOperation` calls. */
-function mockInstance(confirm: ConfirmationHandler = vi.fn()) {
+function mockInstance(confirm: ConfirmationHandler = vi.fn(), report: ProgressReporter = vi.fn()) {
   const instance = {
     waitUntilRenderFlush: vi.fn().mockResolvedValue(undefined),
     rerender: vi.fn(),
@@ -48,7 +55,7 @@ function mockInstance(confirm: ConfirmationHandler = vi.fn()) {
     waitUntilExit: vi.fn().mockResolvedValue(undefined),
   }
   render.mockImplementation((view: ReactElement<{ start: (report: ProgressReporter, confirm: ConfirmationHandler) => void }>) => {
-    view.props.start(vi.fn(), confirm)
+    view.props.start(report, confirm)
     return instance
   })
   return instance
@@ -102,6 +109,13 @@ describe('interactive command progress', () => {
       instance.unmount,
     ].map(mock => mock.mock.invocationCallOrder[0])
     expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+
+  it('reports notes of code that is not passed the reporter to the terminal UI', async () => {
+    const report = vi.fn()
+    mockInstance(vi.fn(), report)
+    await showOperation('Removing', async () => reportNote('Took over a lock'), vi.fn())
+    expect(report).toHaveBeenCalledWith({ label: 'Took over a lock', status: 'completed' })
   })
 
   it('keeps the finished frame on screen when a hook printed output', async () => {

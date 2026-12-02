@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+import process from 'node:process'
 import { checkInterrupted } from './process.js'
 
 export type ProgressEvent = {
@@ -11,6 +13,28 @@ export type ProgressEvent = {
 }
 
 export type ProgressReporter = (event: ProgressEvent) => void
+
+const operationProgress = new AsyncLocalStorage<ProgressReporter>()
+
+/** Runs `operation` with `progress` as the reporter of its notes. */
+export async function withProgress<T>(progress: ProgressReporter, operation: () => Promise<T>) {
+  return operationProgress.run(progress, operation)
+}
+
+/**
+ * Shows a note as a finished step of the current operation, for code that is
+ * not passed a reporter, such as the lock store. Outside an operation the
+ * note goes to stderr.
+ */
+export function reportNote(label: string) {
+  const progress = operationProgress.getStore()
+  if (progress === undefined) {
+    process.stderr.write(`${label}\n`)
+    return
+  }
+  progress({ label, status: 'started' })
+  progress({ label, status: 'completed' })
+}
 
 export async function runStep<T>(progress: ProgressReporter | undefined, label: string, operation: () => Promise<T>): Promise<T> {
   checkInterrupted()
