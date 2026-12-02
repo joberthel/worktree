@@ -25,7 +25,8 @@ An array with one object per environment, sorted by name:
     "path": "/code/worktrees/feature--login",
     "status": "ready",
     "dockerStatus": "running",
-    "projectName": "wt-1a2b3c-feature--login"
+    "projectName": "wt-1a2b3c-feature--login",
+    "url": "https://feature--login.orb.local"
   }
 ]
 ```
@@ -38,6 +39,7 @@ An array with one object per environment, sorted by name:
 | `status` | The setup state of the environment; see [Status](#status). |
 | `dockerStatus` | A summary of its containers; see [Docker status](#docker-status). |
 | `projectName` | The Compose project name. |
+| `url` | The main [OrbStack URL](#orbstack-domains) of the environment, or `null`. |
 
 ## `wt info`
 
@@ -57,7 +59,9 @@ One object for the environment:
       "name": "wt-1a2b3c-feature--login-app-1",
       "service": "app",
       "state": "running",
-      "status": "Up 2 hours (healthy)"
+      "status": "Up 2 hours (healthy)",
+      "hostname": "app.wt-1a2b3c-feature--login.orb.local",
+      "urls": ["https://feature--login.orb.local"]
     }
   ],
   "volumes": {
@@ -71,8 +75,18 @@ One object for the environment:
 | `name`, `branch`, `path`, `status`, `projectName` | As for `wt ls`. |
 | `error` | The error of the last failed create or reset, or `null`. |
 | `host` | For a [nested repository](nested-repositories.md), the host worktree as `{ "name", "path" }`. Otherwise `null`. |
-| `containers` | The project's containers: the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), and the human-readable Docker `status` (such as `Up 2 hours (healthy)`). |
+| `containers` | The project's containers: the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), and the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack). |
 | `volumes` | The cloned volumes, from the volume name in the Compose file to the Docker volume of this environment. |
+
+## OrbStack domains
+
+When Docker runs on [OrbStack](https://orbstack.dev), `wt` reports the domains OrbStack gives the containers:
+
+- `hostname` is OrbStack's automatic domain, `<service>.<project>.orb.local`. For a service with several containers it is `<container>.orb.local`.
+- `urls` are the custom domains from the container's `dev.orbstack.domains` label, with `https://` or `http://` as set by `orbctl config get network.https`. Wildcard domains are left out.
+- `url` in `wt ls` is the custom domain closest to the root, such as `shop.orb.local` before `admin.shop.orb.local`. Among domains of equal depth, the one listed first in its label wins.
+
+The text output shows the same as a `Domains` section in `wt info` and a `URL` column in `wt ls`.
 
 ## Status
 

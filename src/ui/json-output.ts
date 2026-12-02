@@ -13,6 +13,7 @@ export interface ListedEnvironment {
   status?: string
   dockerStatus: string
   projectName: string
+  url?: string
 }
 
 function missing(value: string | undefined) {
@@ -29,6 +30,7 @@ export function environmentListJson(items: ListedEnvironment[]) {
     status: missing(item.status),
     dockerStatus: item.dockerStatus,
     projectName: missing(item.projectName),
+    url: item.url ?? null,
   }))
 }
 
@@ -46,11 +48,13 @@ export function environmentInfoJson(info: EnvironmentInfo) {
           name: info.host.name,
           path: missing(info.host.path),
         },
-    containers: info.containers.map(({ name, service, state, status }) => ({
+    containers: info.containers.map(({ name, service, state, status, address }) => ({
       name,
       service,
       state,
       status,
+      hostname: address?.hostname ?? null,
+      urls: address?.urls ?? [],
     })),
     volumes: info.volumes,
   }

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
     get: vi.fn(),
   },
   storeDirectories: [] as string[],
+  projectUrls: vi.fn(),
   attachedHost: vi.fn(),
   createAttached: vi.fn(),
   removeAttached: vi.fn(),
@@ -36,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   },
 }))
 vi.mock('../git/repository.js', () => ({ repositoryInfo: mocks.repositoryInfo }))
+vi.mock('../docker/orbstack.js', () => ({ projectUrls: mocks.projectUrls }))
 vi.mock('../state/store.js', () => ({
   AttachedStore: class {
     find = mocks.attached.find
@@ -105,6 +107,7 @@ beforeEach(() => {
   mocks.repositoryInfo.mockResolvedValue({ root: cwd, gitCommonDir, repositoryRoot: cwd })
   mocks.attached.list.mockResolvedValue([])
   mocks.store.list.mockResolvedValue([])
+  mocks.projectUrls.mockResolvedValue(() => undefined)
 })
 
 describe('createEnvironment', () => {
@@ -195,8 +198,23 @@ describe('listEnvironments', () => {
       { name: 'feature' },
     ]
     mocks.manage.listEnvironments.mockResolvedValue(own)
-    await expect(listEnvironments(cwd)).resolves.toBe(own)
+    await expect(listEnvironments(cwd)).resolves.toEqual(own)
     expect(mocks.manage.dockerStatuses).not.toHaveBeenCalled()
+  })
+
+  it('adds the main OrbStack URL of each Compose project', async () => {
+    mocks.manage.listEnvironments.mockResolvedValue([
+      { name: 'feature', projectName: 'wt-repo-feature' },
+      { name: 'other', projectName: 'wt-repo-other' },
+    ])
+    mocks.projectUrls.mockResolvedValue((project: string) => project === 'wt-repo-feature'
+      ? 'https://feature.orb.local'
+      : undefined)
+    expect(await listEnvironments(cwd)).toEqual([
+      { name: 'feature', projectName: 'wt-repo-feature', url: 'https://feature.orb.local' },
+      { name: 'other', projectName: 'wt-repo-other', url: undefined },
+    ])
+    expect(mocks.projectUrls).toHaveBeenCalledWith(cwd)
   })
 
   it('merges attached worktrees with the status of their host environment', async () => {
