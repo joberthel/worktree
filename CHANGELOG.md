@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/joberthel/worktree/compare/worktree-v1.3.0...worktree-v1.4.0) (2026-12-02)
+
+
+### Features
+
+* lock each worktree separately so commands on other worktrees can run ([#18](https://github.com/joberthel/worktree/issues/18)) ([0c2bc0c](https://github.com/joberthel/worktree/commit/0c2bc0c7b3676da7036f68d08750e0207d65c247))
+
 ## [1.3.0](https://github.com/joberthel/worktree/compare/worktree-v1.2.0...worktree-v1.3.0) (2026-12-02)
 
 
