@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { withOperationSignal } from '../operations/process.js'
 import { cloneNamedVolumes, composeArgs, composeFilesForWorktree, discoverComposeSource, isExternalComposeVolume, overridePath, prepareVolumeCopy, repositoryIdentifier, resolveSourceVolumes, runCompose, writeVolumeOverride } from './compose.js'
 
 const mocks = vi.hoisted(() => ({
@@ -9,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   repositoryInfo: vi.fn(),
   list: vi.fn(),
 }))
-vi.mock('../operations/process.js', () => ({ run: mocks.run }))
+vi.mock('../operations/process.js', async original => ({
+  ...await original<typeof import('../operations/process.js')>(),
+  run: mocks.run,
+}))
 vi.mock('../git/repository.js', () => ({ repositoryInfo: mocks.repositoryInfo }))
 vi.mock('../state/store.js', () => ({ StateStore: class { list = mocks.list } }))
 
@@ -250,6 +254,8 @@ describe('compose resources', () => {
     expect(record).toHaveBeenCalledWith(first.db, first)
     expect(mocks.run).toHaveBeenCalledWith('docker', expect.arrayContaining([
       'run',
+      '--init',
+      'TINI_KILL_PROCESS_GROUP=1',
       'copy-image',
       expect.stringContaining('pipefail'),
     ]), cwd, expect.anything())
@@ -257,6 +263,173 @@ describe('compose resources', () => {
     await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)).rejects.toThrow('ownership labels')
     mocks.run.mockResolvedValueOnce('before').mockResolvedValueOnce('').mockResolvedValueOnce('{"com.wt.repository":"repo","com.wt.worktree":"feature"}').mockResolvedValueOnce('').mockResolvedValueOnce('after')
     await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)).rejects.toThrow('changed during the copy')
+  })
+
+  describe('cloning several volumes', () => {
+    const sources = {
+      db: 'source-db',
+      search: 'source-search',
+      cache: 'source-cache',
+      uploads: 'source-uploads',
+      queue: 'source-queue',
+    }
+
+    /**
+     * Answers the Docker calls of a clone and logs volume creations and
+     * copies. Each copy runs until the test finishes or fails it.
+     */
+    function holdCopies() {
+      const log: string[] = []
+      const copies: { source: string, finish: () => void, fail: (error: Error) => void }[] = []
+      let running = 0
+      let mostRunning = 0
+      mocks.run.mockImplementation(async (_bin, args: string[]) => {
+        const [resource, action, ...rest] = args
+        if (resource === 'volume' && action === 'inspect') {
+          return rest[1] === '{{json .Labels}}'
+            ? JSON.stringify({ 'com.wt.repository': 'repo', 'com.wt.worktree': 'feature' })
+            : 'stable source metadata'
+        }
+        if (resource === 'volume' && action === 'create')
+          log.push(`create ${rest.at(-1)}`)
+        if (resource !== 'run')
+          return ''
+        const source = args.find(arg => arg.endsWith(':/src:ro'))!.replace(':/src:ro', '')
+        log.push(`copy ${source} into ${args.find(arg => arg.endsWith(':/dst'))!.replace(':/dst', '')}`)
+        running++
+        mostRunning = Math.max(mostRunning, running)
+        try {
+          await new Promise<void>((finish, fail) => copies.push({ source, finish, fail }))
+          return ''
+        }
+        finally { running-- }
+      })
+      return {
+        log,
+        copies,
+        running: () => running,
+        mostRunning: () => mostRunning,
+      }
+    }
+
+    /** Lets every pending promise callback run. */
+    async function flush() {
+      await new Promise(resolve => setImmediate(resolve))
+    }
+
+    /** Tells whether `clone` has settled. */
+    function track(clone: Promise<unknown>) {
+      const state = { settled: false }
+      const settle = () => {
+        state.settled = true
+      }
+      void clone.then(settle, settle)
+      return state
+    }
+
+    it('records and creates every target one at a time before it copies at most three volumes at once', async () => {
+      const docker = holdCopies()
+      let saving = 0
+      let mostSaving = 0
+      const record = vi.fn(async (volume: string) => {
+        saving++
+        mostSaving = Math.max(mostSaving, saving)
+        docker.log.push(`record ${volume}`)
+        await flush()
+        saving--
+      })
+      const clone = cloneNamedVolumes(sources, owner, cwd, 'copy-image', record)
+      const progress = track(clone)
+      await vi.waitFor(() => expect(docker.copies).toHaveLength(3))
+      await flush()
+      expect(docker.copies).toHaveLength(3)
+      docker.copies[2].finish()
+      await vi.waitFor(() => expect(docker.copies).toHaveLength(4))
+      docker.copies[0].finish()
+      await vi.waitFor(() => expect(docker.copies).toHaveLength(5))
+      docker.copies[4].finish()
+      docker.copies[1].finish()
+      await flush()
+      expect(progress.settled).toBe(false)
+      docker.copies[3].finish()
+      const mapping = await clone
+      expect(Object.keys(mapping)).toEqual(Object.keys(sources))
+      const targets = Object.values(mapping)
+      expect(record.mock.calls).toEqual(targets.map((target, index) => [
+        target,
+        Object.fromEntries(Object.entries(mapping).slice(0, index + 1)),
+      ]))
+      expect(mostSaving).toBe(1)
+      expect(docker.log).toEqual([
+        ...targets.flatMap(target => [`record ${target}`, `create ${target}`]),
+        `copy source-db into ${mapping.db}`,
+        `copy source-search into ${mapping.search}`,
+        `copy source-cache into ${mapping.cache}`,
+        `copy source-uploads into ${mapping.uploads}`,
+        `copy source-queue into ${mapping.queue}`,
+      ])
+      expect(docker.mostRunning()).toBe(3)
+    })
+
+    it('clones nothing without source volumes', async () => {
+      const record = vi.fn()
+      await expect(cloneNamedVolumes({}, owner, cwd, 'copy-image', record)).resolves.toEqual({})
+      expect(record).not.toHaveBeenCalled()
+      expect(mocks.run).not.toHaveBeenCalled()
+    })
+
+    it('copies nothing when a later target cannot be created', async () => {
+      const docker = holdCopies()
+      const answer = mocks.run.getMockImplementation()!
+      mocks.run.mockImplementation(async (bin: string, args: string[]) => {
+        if (args.at(-1) === 'source-cache')
+          throw new Error('Error: No such volume: source-cache')
+        return answer(bin, args)
+      })
+      const record = vi.fn()
+      await expect(cloneNamedVolumes(sources, owner, cwd, 'copy-image', record)).rejects.toThrow('No such volume: source-cache')
+      const recorded = record.mock.calls.map(([volume]) => volume as string)
+      expect(recorded).toHaveLength(3)
+      expect(docker.log).toEqual(recorded.slice(0, 2).map(volume => `create ${volume}`))
+    })
+
+    it('starts no further copies after a copy fails and throws the first error once the running copies settle', async () => {
+      const docker = holdCopies()
+      const clone = cloneNamedVolumes(sources, owner, cwd, 'copy-image', vi.fn())
+      const progress = track(clone)
+      await vi.waitFor(() => expect(docker.copies).toHaveLength(3))
+      const failure = new Error('copy of search failed')
+      docker.copies[1].fail(failure)
+      await flush()
+      docker.copies[0].fail(new Error('copy of db failed later'))
+      await flush()
+      expect(progress.settled).toBe(false)
+      expect(docker.running()).toBe(1)
+      docker.copies[2].finish()
+      await expect(clone).rejects.toBe(failure)
+      expect(docker.running()).toBe(0)
+      expect(docker.copies.map(({ source }) => source)).toEqual(['source-db', 'source-search', 'source-cache'])
+    })
+
+    it('starts no further copies after an interruption and throws it once the running copies settle', async () => {
+      const docker = holdCopies()
+      const controller = new AbortController()
+      const interrupted = new Error('Interrupted by SIGINT.')
+      const clone = withOperationSignal(controller.signal, async () => cloneNamedVolumes(sources, owner, cwd, 'copy-image', vi.fn()))
+      const progress = track(clone)
+      await vi.waitFor(() => expect(docker.copies).toHaveLength(3))
+      controller.abort(interrupted)
+      docker.copies[0].finish()
+      await flush()
+      expect(docker.copies).toHaveLength(3)
+      docker.copies[1].fail(interrupted)
+      await flush()
+      expect(progress.settled).toBe(false)
+      docker.copies[2].fail(interrupted)
+      await expect(clone).rejects.toBe(interrupted)
+      expect(docker.running()).toBe(0)
+      expect(docker.copies).toHaveLength(3)
+    })
   })
 
   it('replaces Compose volume definitions and preserves names with punctuation', async () => {

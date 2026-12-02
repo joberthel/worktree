@@ -111,6 +111,14 @@ describe('listing managed worktrees', () => {
     expect(mocks.docker).not.toHaveBeenCalled()
   })
 
+  it('uses a given Docker status lookup instead of asking Docker', async () => {
+    const { source, state } = fixture
+    expect(await listEnvironments(source, project => `given for ${project}`)).toEqual([
+      { ...state, dockerStatus: `given for ${state.projectName}` },
+    ])
+    expect(mocks.docker).not.toHaveBeenCalled()
+  })
+
   it('summarises the containers of each Compose project', async () => {
     mocks.docker.mockResolvedValueOnce([
       'up\trunning\tUp 1 second',

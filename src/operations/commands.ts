@@ -59,12 +59,13 @@ export async function listEnvironments(cwd: string) {
 }
 
 async function listedEnvironments(cwd: string) {
-  const own = await manage.listEnvironments(cwd)
   const { gitCommonDir } = await repositoryInfo(cwd)
   const states = await new AttachedStore(gitCommonDir).list()
   if (states.length === 0)
-    return own
+    return manage.listEnvironments(cwd)
+  // One docker ps serves the own and the attached worktrees.
   const dockerStatus = await manage.dockerStatuses(cwd)
+  const own = await manage.listEnvironments(cwd, dockerStatus)
   const rows = await Promise.all(states.map(async (state) => {
     const host = await attachedHost(state)
     return {

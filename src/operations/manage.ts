@@ -82,15 +82,20 @@ async function removeClonedVolumes(state: EnvironmentState, cwd: string, keep: s
     await removeOwnedVolume(volume, state.repositoryId, state.name, cwd)
 }
 
-export async function listEnvironments(cwd: string) {
+/**
+ * Lists the managed environments with the status of their Compose project.
+ * It asks Docker only when there are environments and no `dockerStatus`
+ * lookup is given.
+ */
+export async function listEnvironments(cwd: string, dockerStatus?: (projectName: string) => string) {
   const { store } = await context(cwd)
   const states = await store.list()
   if (states.length === 0)
     return []
-  const dockerStatus = await dockerStatuses(cwd)
+  const status = dockerStatus ?? await dockerStatuses(cwd)
   return states.map(state => ({
     ...state,
-    dockerStatus: dockerStatus(state.projectName),
+    dockerStatus: status(state.projectName),
   }))
 }
 
