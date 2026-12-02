@@ -70,4 +70,20 @@ describe('progress view', () => {
     expect(output).not.toContain('PgUp')
     expect(mocks.input).toHaveBeenCalledWith(expect.any(Function), { isActive: false })
   })
+
+  it('marks failed steps and shows no spinner between steps', () => {
+    const output = renderToString(
+      <ProgressView
+        fallback="Preparing"
+        progress={{
+          steps: [
+            { label: 'Running setup', status: 'failed' },
+          ],
+          hook: emptyHook,
+        }}
+      />,
+    )
+    expect(output).toContain('Failed setup')
+    expect(output).not.toContain('Preparing')
+  })
 })

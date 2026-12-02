@@ -179,6 +179,19 @@ describe('worktree configuration', () => {
     })).toThrow()
   })
 
+  it('accepts a host checkout but not alongside a worktree directory', () => {
+    expect(parseConfig({
+      host: { path: '../host', from: 'main' },
+    }).host).toEqual({ path: '../host', from: 'main' })
+    expect(() => parseConfig({
+      host: { path: '~/host' },
+    })).toThrow('use an absolute path or a path relative to this checkout')
+    expect(() => parseConfig({
+      host: { path: '../host' },
+      worktrees: { directory: '../trees' },
+    })).toThrow('worktrees: cannot be combined with host')
+  })
+
   it('includes the config filename and invalid field in errors', async () => {
     const root = await mkdtemp(join(tmpdir(), 'wt-config-invalid-'))
     try {

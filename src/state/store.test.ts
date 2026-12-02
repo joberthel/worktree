@@ -1,10 +1,10 @@
 import type { EnvironmentState } from './store.js'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { StateStore } from './store.js'
+import { AttachedStore, StateStore } from './store.js'
 
 const example: EnvironmentState = {
   schemaVersion: 1,
@@ -21,20 +21,20 @@ const example: EnvironmentState = {
   status: 'ready',
 }
 
+let root: string
+let store: StateStore
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'wt-state-'))
+  store = new StateStore(root)
+})
+
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await rm(root, { recursive: true, force: true })
+})
+
 describe('worktree state', () => {
-  let root: string
-  let store: StateStore
-
-  beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'wt-state-'))
-    store = new StateStore(root)
-  })
-
-  afterEach(async () => {
-    vi.restoreAllMocks()
-    await rm(root, { recursive: true, force: true })
-  })
-
   it('lists without initializing an empty store', async () => {
     expect(await store.list()).toEqual([])
     expect(await readdir(root)).toEqual([])
@@ -66,6 +66,40 @@ describe('worktree state', () => {
     await expect(store.get('other')).rejects.toThrow('Did you mean feature/login?')
   })
 
+  it('silently skips a record that disappears while listing', async () => {
+    const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await store.save(example)
+    await symlink(join(root, 'removed.json'), join(store.directory, 'removed.json'))
+    expect(await store.list()).toEqual([example])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('propagates errors other than a missing directory when listing', async () => {
+    await writeFile(store.directory, '')
+    await expect(store.list()).rejects.toMatchObject({ code: 'ENOTDIR' })
+  })
+
+  it('keeps attached worktrees apart from environments', async () => {
+    const attached = new AttachedStore(root)
+    const state = {
+      schemaVersion: 1 as const,
+      name: 'feature/login',
+      path: '/worktrees/host/library',
+      branch: 'feature/login',
+      sourceWorktreePath: '/library',
+      configurationPath: null,
+      mountPath: 'library',
+      host: { gitCommonDir: '/host/.git', repositoryRoot: '/host', name: 'feature/login' },
+      status: 'ready' as const,
+    }
+    await attached.save(state)
+    expect(attached.directory).toBe(join(root, 'wt', 'attached'))
+    expect(await attached.list()).toEqual([state])
+    expect(await store.list()).toEqual([])
+  })
+})
+
+describe('repository lock', () => {
   it('allows only one owner to acquire the lock and releases it for a retry', async () => {
     const attempts = await Promise.allSettled([
       store.lock('repository'),
@@ -90,5 +124,27 @@ describe('worktree state', () => {
     await writeFile(path, '12345\n')
     await expect(store.lock('repository')).rejects.toThrow('by PID 12345')
     expect(await readFile(path, 'utf8')).toBe('12345\n')
+  })
+
+  it.each([
+    [
+      'is empty',
+      async (path: string) => writeFile(path, ''),
+    ],
+    [
+      'cannot be read',
+      async (path: string) => mkdir(path),
+    ],
+  ])('does not name an owner when the lock file %s', async (_case, createLock) => {
+    await mkdir(store.directory)
+    await createLock(join(store.directory, 'repository.lock'))
+    const error = await store.lock('repository').catch((error: unknown) => error as Error)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(/locked at .*repository\.lock\. Retry when it exits\./)
+  })
+
+  it('propagates other lock failures and cleans up after them', async () => {
+    await expect(store.lock('x'.repeat(300))).rejects.toMatchObject({ code: 'ENAMETOOLONG' })
+    expect(await readdir(store.directory)).toEqual([])
   })
 })

@@ -1,10 +1,11 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StateStore } from '../state/store.js'
 import { listBranches, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from './repository.js'
 
 const execFileAsync = promisify(execFile)
@@ -126,6 +127,97 @@ describe('resolveWorktreeDirectory', () => {
   })
 })
 
+function environmentState(base: string, name: string, repositoryRoot?: string) {
+  return {
+    schemaVersion: 1 as const,
+    repositoryId: 'repo',
+    repositoryRoot,
+    name,
+    path: resolve(base, name),
+    branch: name,
+    sourceWorktreePath: resolve(base, 'checkout'),
+    sourceProject: 'source',
+    composeFiles: [],
+    overridePath: resolve(base, `${name}.compose.yml`),
+    projectName: `wt-${name}`,
+    volumes: {},
+    status: 'ready' as const,
+  }
+}
+
+describe('repositoryInfo', () => {
+  let base: string
+
+  beforeEach(async () => {
+    base = await realpath(await mkdtemp(resolve(tmpdir(), 'wt-git-info-')))
+  })
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    await rm(base, { recursive: true, force: true })
+  })
+
+  async function gitIn(cwd: string, ...args: string[]) {
+    return (await execFileAsync('git', [
+      '-c',
+      'user.name=wt',
+      '-c',
+      'user.email=wt@example.test',
+      ...args,
+    ], { cwd })).stdout.trim()
+  }
+
+  it('asks for a Git checkout outside a repository', async () => {
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', base)
+    const outside = resolve(base, 'outside')
+    await mkdir(outside)
+    const failure = repositoryInfo(outside)
+    await expect(failure).rejects.toThrow('Run wt from a Git checkout or its repository directory.')
+    await expect(failure).rejects.toMatchObject({
+      cause: {
+        message: expect.stringMatching(/not a git repository/i),
+      },
+    })
+  })
+
+  it('reports failures other than a missing repository unchanged', async () => {
+    await expect(repositoryInfo(resolve(base, 'missing'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('rejects the Git directory of a checkout that has a work tree', async () => {
+    const checkout = resolve(base, 'checkout')
+    await execFileAsync('git', ['init', checkout])
+    await expect(repositoryInfo(resolve(checkout, '.git'))).rejects.toThrow(/git rev-parse failed/)
+  })
+
+  it('finds the main checkout of a separate Git directory from a linked worktree', async () => {
+    const checkout = resolve(base, 'checkout')
+    const common = resolve(base, 'separate.git')
+    const linked = resolve(base, 'linked')
+    await execFileAsync('git', [
+      'init',
+      '--separate-git-dir',
+      common,
+      checkout,
+    ])
+    await gitIn(checkout, 'commit', '--allow-empty', '-m', 'initial')
+    await gitIn(checkout, 'worktree', 'add', linked)
+
+    // Without a backlink the linked worktree is the best guess.
+    await expect(repositoryInfo(linked)).resolves.toEqual({ root: linked, gitCommonDir: common, repositoryRoot: linked })
+
+    await gitIn(checkout, 'config', 'core.worktree', '../checkout')
+    await expect(repositoryInfo(linked)).resolves.toMatchObject({ repositoryRoot: checkout })
+    await gitIn(checkout, 'config', '--unset', 'core.worktree')
+
+    const store = new StateStore(common)
+    await store.save(environmentState(base, 'a-unrecorded'))
+    await expect(repositoryInfo(linked)).resolves.toMatchObject({ repositoryRoot: linked })
+    await store.save(environmentState(base, 'b-recorded', checkout))
+    await expect(repositoryInfo(linked)).resolves.toMatchObject({ repositoryRoot: checkout })
+  })
+})
+
 describe('resolveExistingBranch', () => {
   let base: string
   let clone: string
@@ -240,6 +332,26 @@ describe('resolveExistingBranch', () => {
     await expect(resolveExistingBranch('pushed-later', clone)).rejects.toThrow('use --branch with one of fork/pushed-later, origin/pushed-later.')
     await gitIn(clone, 'config', '--unset-all', 'remote.fork.fetch')
     await expect(resolveExistingBranch('fork/pushed-later', clone)).resolves.toEqual({ branch: 'pushed-later', track: 'refs/remotes/fork/pushed-later' })
+  })
+
+  it('reaches remotes through GIT_SSH when no SSH command is configured', async () => {
+    const upstream = resolve(base, 'upstream')
+    const log = resolve(base, 'ssh.log')
+    const ssh = resolve(base, 'fake-ssh')
+    await writeFile(ssh, `#!/bin/sh\necho "$@" >> '${log}'\nfor last; do :; done\nexec sh -c "git \${last#git-}"\n`)
+    await chmod(ssh, 0o755)
+    const local = resolve(base, 'over-ssh')
+    await execFileAsync('git', ['init', '-b', 'main', local])
+    await gitIn(local, 'remote', 'add', 'origin', `ssh://wt.invalid${upstream}`)
+    vi.stubEnv('GIT_SSH_COMMAND', undefined)
+    vi.stubEnv('GIT_SSH', ssh)
+    try {
+      await expect(resolveExistingBranch('shared', local)).resolves.toEqual({ branch: 'shared', track: 'refs/remotes/origin/shared' })
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+    expect(await readFile(log, 'utf8')).toContain('wt.invalid')
   })
 
   it('reports branches that exist nowhere', async () => {

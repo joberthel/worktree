@@ -203,6 +203,13 @@ describe('managing attached worktrees', () => {
         { label: 'Uncommitted changes', value: '1 file' },
       ]),
     }))
+    await writeFile(join(pluginWorktree, 'notes.txt'), 'new\n')
+    await expect(removeEnvironment('feat/x', plugin, false, confirm)).resolves.toBe(false)
+    expect(confirm).toHaveBeenLastCalledWith(expect.objectContaining({
+      details: expect.arrayContaining([
+        { label: 'Uncommitted changes', value: '2 files' },
+      ]),
+    }))
     await expect(removeEnvironment('feat/x', pluginWorktree, true)).rejects.toThrow('change directory')
     await expect(removeEnvironment('feat/x', plugin, true)).resolves.toBe(true)
     await expect(access(hostWorktree)).rejects.toThrow()
@@ -216,6 +223,72 @@ describe('managing attached worktrees', () => {
     setTTY(false)
     await expect(removeEnvironment('feat/x', plugin)).rejects.toThrow('wt rm requires an interactive terminal')
     await expect(resetEnvironment('feat/x', plugin)).rejects.toThrow('wt reset requires an interactive terminal')
+  })
+
+  it('lists no replaced paths when neither checkout copies files', async () => {
+    await create()
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ../..\n')
+    setTTY(true)
+    const confirm = vi.fn(async () => false)
+    await expect(resetEnvironment('feat/x', plugin, false, confirm)).resolves.toBe(false)
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.arrayContaining([
+        { label: 'Replaced paths', value: 'none' },
+        { label: 'Recreated volumes', value: 'none' },
+      ]),
+    }))
+  })
+})
+
+describe('removing attached worktrees after outside changes', () => {
+  it('removes an attached worktree whose directories were deleted by hand', async () => {
+    await create()
+    await rm(hostWorktree, { recursive: true, force: true })
+    await expect(removeEnvironment('feat/x', plugin, true)).resolves.toBe(true)
+    expect(await git(['worktree', 'list', '--porcelain'], plugin)).not.toContain(pluginWorktree)
+    expect(await git(['worktree', 'list', '--porcelain'], host)).not.toContain(hostWorktree)
+    expect(await attachedState()).toBeUndefined()
+    expect(await hostState()).toBeUndefined()
+  })
+
+  it('forgets an unregistered attached worktree whose host environment is gone', async () => {
+    await create()
+    const state = (await attachedState())!
+    await new AttachedStore(join(plugin, '.git')).save({
+      ...state,
+      host: { ...state.host, name: 'gone' },
+    })
+    await git([
+      'worktree',
+      'remove',
+      '--force',
+      pluginWorktree,
+    ], plugin)
+    setTTY(true)
+    const confirm = vi.fn(async () => true)
+    await expect(removeEnvironment('feat/x', plugin, false, confirm)).resolves.toBe(true)
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      details: [
+        { label: 'Directory', value: pluginWorktree },
+      ],
+    }))
+    expect(await attachedState()).toBeUndefined()
+    expect(await hostState()).toMatchObject({ status: 'ready' })
+  })
+
+  it('keeps an unregistered directory at the attached worktree path', async () => {
+    await create()
+    await git([
+      'worktree',
+      'remove',
+      '--force',
+      pluginWorktree,
+    ], plugin)
+    await mkdir(pluginWorktree)
+    await writeFile(join(pluginWorktree, 'keep.txt'), 'mine\n')
+    await expect(removeEnvironment('feat/x', plugin, true)).rejects.toThrow(`Unregistered directory still exists at ${pluginWorktree}. Move it out of the way and retry wt rm feat/x.`)
+    expect(await readFile(join(pluginWorktree, 'keep.txt'), 'utf8')).toBe('mine\n')
+    expect(await hostState()).toMatchObject({ status: 'ready' })
   })
 })
 
@@ -252,6 +325,76 @@ describe('attached worktree failures', () => {
       expect.objectContaining({ dockerStatus: 'missing', projectName: '-' }),
     ])
     await expect(resetEnvironment('feat/x', plugin, true)).rejects.toThrow('Host environment gone is missing')
+  })
+})
+
+describe('resetting attached worktrees that cannot be reset', () => {
+  it('refuses to reset an attached worktree whose directory is missing', async () => {
+    await create()
+    await rm(pluginWorktree, { recursive: true, force: true })
+    await expect(resetEnvironment('feat/x', plugin, true)).rejects.toThrow(`Worktree directory is missing: ${pluginWorktree}. Run wt rm feat/x to clean up its resources.`)
+  })
+
+  it('refuses to reset an attached worktree whose removal is incomplete', async () => {
+    await create()
+    const state = (await attachedState())!
+    await new AttachedStore(join(plugin, '.git')).save({ ...state, status: 'removing' })
+    await expect(resetEnvironment('feat/x', plugin, true)).rejects.toThrow('Removal of feat/x is incomplete. Retry wt rm feat/x.')
+    expect(await attachedState()).toMatchObject({ status: 'removing' })
+  })
+
+  it('marks the attached worktree failed when a reset hook fails', async () => {
+    await create()
+    await writeFile(join(plugin, '.wt.yml'), 'host:\n  path: ../..\nhooks:\n  worktree:\n    after_create:\n      script: exit 3\n')
+    await expect(resetEnvironment('feat/x', plugin, true)).rejects.toThrow()
+    expect(await attachedState()).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('(3)'),
+    })
+  })
+})
+
+describe('locating the host checkout', () => {
+  it('refuses a host checkout that already has a directory at the attached path', async () => {
+    await execFileAsync('git', ['add', '-f', 'plugins/demo'], { cwd: host })
+    await git(['commit', '-q', '-m', 'track plugin'], host)
+    await expect(create()).rejects.toThrow(`The host worktree already contains ${pluginWorktree}. Remove it from the host repository or stop tracking it there.`)
+    expect(await attachedState()).toMatchObject({ status: 'failed' })
+  })
+
+  it('reports why the attached path in the host checkout cannot be inspected', async () => {
+    await writeFile(join(base, 'plugins-file'), 'not a directory\n')
+    const blob = await git([
+      'hash-object',
+      '-w',
+      join(base, 'plugins-file'),
+    ], host)
+    await git([
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `100644,${blob},plugins`,
+    ], host)
+    await git([
+      'commit',
+      '-q',
+      '-m',
+      'file where the plugins directory belongs',
+    ], host)
+    await expect(create()).rejects.toThrow('ENOTDIR')
+    expect(await attachedState()).toMatchObject({ status: 'failed' })
+  })
+
+  it('names the host environment generically when the mount directory has no usable name', async () => {
+    const unnamed = join(host, 'plugins', '@@')
+    await mkdir(unnamed)
+    await writeFile(join(unnamed, '.gitignore'), '.wt.yml\n')
+    await initRepository(unnamed)
+    await writeFile(join(unnamed, '.wt.yml'), 'host:\n  path: ../..\n')
+    await expect(createEnvironment('feat/x', {}, unnamed)).resolves.toMatchObject({
+      path: join(base, 'worktrees', 'attached--feat--x', 'plugins', '@@'),
+    })
+    expect(await new StateStore(join(host, '.git')).find('attached/feat/x')).toMatchObject({ status: 'ready' })
   })
 
   it('validates the host location and duplicate names', async () => {

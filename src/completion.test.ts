@@ -120,6 +120,10 @@ describe('complete: options', () => {
     expect(await valuesFor('docker', '-')).toEqual(['--working-dir', '--help'])
   })
 
+  it('offers only help as an option of completion, which ignores the working directory', async () => {
+    expect(await valuesFor('completion', '-')).toEqual(['--help'])
+  })
+
   it('does not count option values as the environment name', async () => {
     expect(await valuesFor('info', '--format', 'json', '')).toEqual(['feature/login', 'review'])
   })
@@ -151,6 +155,16 @@ describe('complete: docker, working directory and help', () => {
 
   it('offers nothing for an unknown command', async () => {
     expect(await valuesFor('nope', '')).toEqual([])
+  })
+
+  it('offers the commands when there are no words at all', async () => {
+    expect(await valuesFor()).toContain('create')
+  })
+
+  it('offers nothing after an empty working directory', async () => {
+    const given = sources()
+    expect(await complete(['--working-dir=', 'info', ''], given)).toEqual({ kind: 'values', values: [] })
+    expect(given.environments).not.toHaveBeenCalled()
   })
 })
 

@@ -1,9 +1,24 @@
 import type { ContainerInfo } from '../operations/manage.js'
-import { describe, expect, it } from 'vitest'
+import process from 'node:process'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { containerIndicator, formatEnvironmentInfo } from './environment-info.js'
 
 function container(service: string, state: string, status: string, name = `p-${service}-1`): ContainerInfo {
   return { name, service, state, status }
+}
+
+function withTTY(run: () => void) {
+  const descriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY')
+  Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true })
+  try {
+    run()
+  }
+  finally {
+    if (descriptor)
+      Object.defineProperty(process.stdout, 'isTTY', descriptor)
+    else
+      Reflect.deleteProperty(process.stdout, 'isTTY')
+  }
 }
 
 describe('formatEnvironmentInfo', () => {
@@ -77,6 +92,26 @@ describe('formatEnvironmentInfo', () => {
     })
     expect(output).toContain('  ● p-worker-1  Up 1 minute')
     expect(output).toContain('  ● p-worker-2  Up 1 minute')
+  })
+})
+
+describe('formatEnvironmentInfo status', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('marks an unknown or unusual status as a warning', () => {
+    const info = {
+      name: 'x',
+      branch: 'x',
+      path: '/x',
+      projectName: 'p',
+      containers: [],
+      volumes: {},
+    }
+    expect(formatEnvironmentInfo(info)).toContain('Status    unknown')
+    vi.stubEnv('NO_COLOR', undefined)
+    withTTY(() => {
+      expect(formatEnvironmentInfo({ ...info, status: 'creating' })).toContain('Status    \u001B[33mcreating\u001B[39m')
+    })
   })
 })
 

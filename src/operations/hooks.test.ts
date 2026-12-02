@@ -1,8 +1,8 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runCreateHooks, runHook, validateHook, validateSourceHooks } from './hooks.js'
+import { runCreateHooks, runHook, startWithHooks, validateHook, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 
 const run = vi.hoisted(() => vi.fn())
 vi.mock('./process.js', async original => ({
@@ -39,6 +39,36 @@ describe('startup hooks', () => {
     await expect(validateHook('start.sh', root)).resolves.toBeUndefined()
     await expect(validateHook({ script: 'echo inline' }, root)).resolves.toBeUndefined()
     await expect(validateHook('missing.sh', root)).rejects.toThrow('missing.sh is missing or not executable')
+  })
+
+  it('rejects a hook path that names a directory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wt-hooks-'))
+    directories.push(root)
+    await mkdir(join(root, 'scripts'))
+    const failure = validateHook('scripts', root, 'hooks.worktree.after_create')
+    await expect(failure).rejects.toThrow(`hooks.worktree.after_create: scripts is missing or not executable in ${root}.`)
+    await expect(failure).rejects.toMatchObject({
+      cause: new Error('Expected an executable file.'),
+    })
+  })
+
+  it('validates worktree path hooks in the directory chosen for each hook', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wt-worktree-hooks-'))
+    directories.push(root)
+    await mkdir(join(root, 'nested'))
+    await writeFile(join(root, 'nested', 'after.sh'), '#!/bin/sh\n')
+    await chmod(join(root, 'nested', 'after.sh'), 0o755)
+    const hooks = {
+      worktree: {
+        before_create: { script: 'echo inline' },
+        after_create: 'after.sh',
+      },
+    }
+    await expect(validateWorktreeHooks({}, root)).resolves.toBeUndefined()
+    await expect(validateWorktreeHooks(hooks, root)).rejects.toThrow('hooks.worktree.after_create: after.sh is missing or not executable')
+    const directoryForPath = vi.fn(() => join(root, 'nested'))
+    await expect(validateWorktreeHooks(hooks, root, directoryForPath)).resolves.toBeUndefined()
+    expect(directoryForPath).toHaveBeenCalledExactlyOnceWith('after.sh')
   })
 
   it('runs path hooks directly and inline scripts through sh with the same environment', async () => {
@@ -150,5 +180,70 @@ describe('startup hooks', () => {
       source: { before_create: 'only-before.sh' },
     }, environment)
     expect(run).not.toHaveBeenCalled()
+  })
+
+  it('starts Compose between the before and after hooks of every layer', async () => {
+    const pluginEnvironment = { ...environment, path: '/repo/feature/plugin', sourceWorktreePath: '/plugin/main' }
+    run.mockResolvedValue('')
+    const events: Array<{ label: string, status: string }> = []
+    await startWithHooks({
+      worktree: {
+        before_create: { script: 'echo host before' },
+        after_create: { script: 'echo host after' },
+      },
+    }, environment, event => events.push(event), [
+      {
+        hooks: {
+          worktree: {
+            before_create: { script: 'echo plugin before' },
+            after_create: { script: 'echo plugin after' },
+          },
+        },
+        environment: pluginEnvironment,
+        scope: 'plugin',
+      },
+    ])
+    expect(run.mock.calls.map(call => call[1].at(-1))).toEqual([
+      'echo host before',
+      'echo plugin before',
+      '-d',
+      'echo host after',
+      'echo plugin after',
+    ])
+    expect(run.mock.calls[2]).toEqual([
+      'docker',
+      [
+        'compose',
+        '--project-directory',
+        '/repo/feature',
+        '-f',
+        '/repo/feature/compose.yml',
+        '-f',
+        '/repo/main/.git/wt/override.yml',
+        '-p',
+        'wt-repo-feature--login',
+        'up',
+        '-d',
+      ],
+      '/repo/feature',
+      expect.objectContaining({
+        env: expect.objectContaining({ COMPOSE_PROJECT_NAME: 'wt-repo-feature--login' }),
+      }),
+    ])
+    expect(run.mock.calls[1][2]).toBe('/repo/feature/plugin')
+    expect(events.filter(event => event.status === 'started').map(event => event.label)).toEqual([
+      'Running worktree.before_create hook (inline script)',
+      'Running plugin worktree.before_create hook (inline script)',
+      'Starting Docker Compose services',
+      'Running worktree.after_create hook (inline script)',
+      'Running plugin worktree.after_create hook (inline script)',
+    ])
+  })
+
+  it('starts Compose without hooks or nested layers', async () => {
+    run.mockResolvedValue('')
+    await startWithHooks({}, environment)
+    expect(run).toHaveBeenCalledOnce()
+    expect(run.mock.calls[0][1]).toEqual(expect.arrayContaining(['up', '-d']))
   })
 })
