@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/joberthel/worktree/compare/worktree-v1.2.0...worktree-v1.3.0) (2026-12-02)
+
+
+### Features
+
+* publish a JSON Schema for .wt.yml ([#15](https://github.com/joberthel/worktree/issues/15)) ([a0adc39](https://github.com/joberthel/worktree/commit/a0adc394c4525bc58dad3c27bc18c9592d06e857))
+
 ## [1.2.0](https://github.com/joberthel/worktree/compare/worktree-v1.1.0...worktree-v1.2.0) (2026-12-02)
 
 
