@@ -98,7 +98,7 @@ jobs:
             done
           fi
 
-  test:
+  typecheck:
     needs: audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -121,10 +121,25 @@ jobs:
       - name: Type-check source and tests
         run: pnpm typecheck
 
-      - name: Run e2e tests
-        env:
-          WT_DOCKER_INTEGRATION: '1'
-        run: pnpm test:e2e
+  unit:
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Run tests with coverage
         run: pnpm test:coverage
@@ -137,6 +152,48 @@ jobs:
         with:
           token: ${{ env.CODECOV_TOKEN }}
           fail_ci_if_error: true
+
+  e2e:
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run e2e tests
+        env:
+          WT_DOCKER_INTEGRATION: '1'
+        run: pnpm test:e2e
+
+  test:
+    needs: [typecheck, unit, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all test jobs to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "A test job did not succeed: $RESULTS"
+              exit 1
+            fi
+          done
 
   lint:
     needs: audit
