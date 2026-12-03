@@ -10,6 +10,7 @@ import { access, realpath, unlink } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline/promises'
+import { isDeepStrictEqual } from 'node:util'
 import { configPath, loadConfig } from '../config/load.js'
 import { cloneNamedVolumes, composeFilesForWorktree, docker, prepareVolumeCopy, resolveSourceVolumes, runCompose, writeVolumeOverride } from '../docker/compose.js'
 import { containerAddresses, domainsLabel, orbstackNetwork, parseDomains } from '../docker/orbstack.js'
@@ -444,8 +445,14 @@ export async function exists(path: string) {
   }
 }
 
+/**
+ * Throws `changed` when the saved state differs from `state`, which was read
+ * before the command waited for its locks. Key order does not matter, and a
+ * property set to `undefined` counts as absent, as `save` leaves it out.
+ */
 export async function checkUnchanged<T extends { name: string }>(store: { get: (name: string) => Promise<T> }, state: T) {
-  if (JSON.stringify(await store.get(state.name)) !== JSON.stringify(state))
+  const asSaved = (value: T): unknown => JSON.parse(JSON.stringify(value))
+  if (!isDeepStrictEqual(asSaved(await store.get(state.name)), asSaved(state)))
     throw new WtError('changed', `Worktree ${state.name} changed while waiting. Retry the command.`)
 }
 
