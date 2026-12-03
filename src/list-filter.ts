@@ -1,4 +1,5 @@
 import { UsageError } from './cli-spec.js'
+import { environmentState } from './environment-state.js'
 
 /*
  * Filters for `wt ls --filter key=value`, modeled on `docker ps --filter`.
@@ -55,10 +56,7 @@ export function parseListFilter(expressions: readonly string[]): ListFilter {
 
 /** The state shown in the STATE column: the setup state until it is ready, then the Docker state without its exited count. */
 function displayedState(item: FilterableEnvironment) {
-  const status = item.status !== undefined && item.status !== 'ready'
-    ? item.status
-    : item.dockerStatus
-  return status.split(' ')[0]
+  return environmentState(item.status, item.dockerStatus).label.split(' ')[0]
 }
 
 export function matchesListFilter(item: FilterableEnvironment, filter: ListFilter) {

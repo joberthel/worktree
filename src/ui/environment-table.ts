@@ -1,3 +1,5 @@
+import type { EnvironmentStateKind } from '../environment-state.js'
+import { environmentState } from '../environment-state.js'
 import { colorize } from './format-status.js'
 
 export interface EnvironmentRow {
@@ -10,11 +12,17 @@ export interface EnvironmentRow {
   url?: string
 }
 
-const states = {
+type Variant = 'success' | 'warning' | 'error' | 'plain'
+
+const indicators: Record<EnvironmentStateKind, { icon: string, variant: Variant }> = {
   running: { icon: '●', variant: 'success' },
   stopped: { icon: '○', variant: 'warning' },
-} as const
-const unknownState = { icon: '!', variant: 'error' } as const
+  finished: { icon: '○', variant: 'plain' },
+  missing: { icon: '!', variant: 'error' },
+  busy: { icon: '!', variant: 'error' },
+  failed: { icon: '!', variant: 'error' },
+  unknown: { icon: '!', variant: 'error' },
+}
 
 /**
  * Formats managed worktrees as an aligned table. Cells are padded before they
@@ -24,23 +32,19 @@ const unknownState = { icon: '!', variant: 'error' } as const
 export function formatEnvironmentTable(items: EnvironmentRow[]) {
   const withUrls = items.some(item => item.url !== undefined)
   const rows = items.map((item) => {
-    const status = item.status !== undefined && item.status !== 'ready'
-      ? item.status
-      : item.dockerStatus
-    const state = status in states
-      ? states[status as keyof typeof states]
-      : unknownState
+    const state = environmentState(item.status, item.dockerStatus)
+    const indicator = indicators[state.kind]
     return {
       cells: [
         item.name,
         item.branch || '(detached)',
-        `${state.icon} ${status}`,
+        `${indicator.icon} ${state.label}`,
         item.projectName,
         ...(withUrls
           ? [item.url ?? '-']
           : []),
       ],
-      variant: state.variant,
+      variant: indicator.variant,
     }
   })
   const header = [
@@ -53,7 +57,7 @@ export function formatEnvironmentTable(items: EnvironmentRow[]) {
       : []),
   ]
   const widths = header.map((title, column) => Math.max(title.length, ...rows.map(row => row.cells[column].length)))
-  const line = (cells: string[], variant?: 'success' | 'warning' | 'error') => cells.map((cell, column) => {
+  const line = (cells: string[], variant?: Variant) => cells.map((cell, column) => {
     const padded = column === cells.length - 1
       ? cell
       : cell.padEnd(widths[column])
