@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto'
-import { link, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import type { Unlock } from './lock-file.js'
+import { mkdir, readdir, readFile, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -7,6 +7,9 @@ import { z } from 'zod'
 import { WtError } from '../errors.js'
 import { currentSignal } from '../operations/process.js'
 import { writeAtomicFile } from './atomic-file.js'
+import { acquireLock, inspectLock } from './lock-file.js'
+
+export type { Unlock } from './lock-file.js'
 
 const status = z.enum([
   'creating',
@@ -67,44 +70,8 @@ function isMissing(error: unknown) {
   return (error as NodeJS.ErrnoException).code === 'ENOENT'
 }
 
-export type Unlock = () => Promise<void>
-
 const repositoryLockTimeout = 60_000
 const lockPollInterval = 100
-
-/** What a lock file records about the command that holds it. */
-function lockOwner() {
-  const started = new Date(Date.now() - process.uptime() * 1000).toISOString()
-  const command = [
-    'wt',
-    ...process.argv.slice(2),
-  ].join(' ')
-  return `${process.pid} (started ${started}): ${command}`
-}
-
-/**
- * Creates the lock file at `path` atomically with the owner's details. A lock
- * file is never removed by another command, because its owner may still run.
- */
-async function acquire(path: string, locked: string): Promise<Unlock> {
-  const temporary = join(dirname(path), `${randomUUID()}.tmp`)
-  await writeFile(temporary, `${lockOwner()}\n`, { mode: 0o600, flag: 'wx' })
-  try {
-    await link(temporary, path)
-  }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
-      throw error
-    const owner = await readFile(path, 'utf8').catch(() => '')
-    throw new WtError('locked', `${locked} at ${path}${owner.trim()
-      ? ` by PID ${owner.trim()}`
-      : ''}. Retry when it exits. If the lock is stale, verify the owner has exited before removing the lock file.`)
-  }
-  finally {
-    await unlink(temporary)
-  }
-  return async () => unlink(path)
-}
 
 class JsonStore<T extends { name: string }> {
   constructor(readonly directory: string, private readonly schema: z.ZodType<T>, private readonly kind: string) {}
@@ -179,15 +146,27 @@ export class StateStore extends JsonStore<EnvironmentState> {
     super(join(gitCommonDir, 'wt'), stateSchema, 'worktree')
   }
 
+  private worktreeLockPath(name: string) {
+    return join(this.directory, 'locks', `${encodeURIComponent(name.toLowerCase())}.lock`)
+  }
+
+  private get repositoryLockPath() {
+    return join(this.directory, 'repository.lock')
+  }
+
   /**
    * Locks one worktree for as long as a command changes it. Fails at once when
    * another command holds the lock, because that command may run for minutes.
    * Names that differ only in case share a lock.
    */
   async lockWorktree(name: string): Promise<Unlock> {
-    const directory = join(this.directory, 'locks')
-    await mkdir(directory, { recursive: true })
-    return acquire(join(directory, `${encodeURIComponent(name.toLowerCase())}.lock`), `Worktree ${name} is busy: it is locked`)
+    const path = this.worktreeLockPath(name)
+    await mkdir(dirname(path), { recursive: true })
+    return acquireLock(path, {
+      busy: `Worktree ${name} is busy: it is locked`,
+      lock: `the lock of worktree ${name}`,
+      unlock: `wt unlock ${name}`,
+    })
   }
 
   /**
@@ -198,11 +177,14 @@ export class StateStore extends JsonStore<EnvironmentState> {
    */
   async lockRepository(timeout = repositoryLockTimeout): Promise<Unlock> {
     await mkdir(this.directory, { recursive: true })
-    const path = join(this.directory, 'repository.lock')
     const deadline = Date.now() + timeout
     for (;;) {
       try {
-        return await acquire(path, 'Worktree operations are locked')
+        return await acquireLock(this.repositoryLockPath, {
+          busy: 'Worktree operations are locked',
+          lock: 'the repository lock',
+          unlock: 'wt unlock --repository',
+        })
       }
       catch (error) {
         if ((error as WtError).code !== 'locked' || Date.now() >= deadline)
@@ -220,6 +202,16 @@ export class StateStore extends JsonStore<EnvironmentState> {
       return await work()
     }
     finally { await unlock() }
+  }
+
+  /** The lock of worktree `name` and its owner, or `undefined` when it is not locked. */
+  async inspectWorktreeLock(name: string) {
+    return inspectLock(this.worktreeLockPath(name))
+  }
+
+  /** The repository lock and its owner, or `undefined` when it is not locked. */
+  async inspectRepositoryLock() {
+    return inspectLock(this.repositoryLockPath)
   }
 }
 

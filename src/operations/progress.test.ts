@@ -1,5 +1,34 @@
-import { describe, expect, it, vi } from 'vitest'
-import { cloneLabel, hookLabel, outputReporter, runStep } from './progress.js'
+import process from 'node:process'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cloneLabel, hookLabel, outputReporter, reportNote, runStep, withProgress } from './progress.js'
+
+describe('notes', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('shows a note as a finished step of the current operation', async () => {
+    const report = vi.fn()
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await withProgress(report, async () => {
+      await Promise.resolve()
+      reportNote('Took over a lock')
+    })
+    expect(report.mock.calls).toEqual([
+      [
+        { label: 'Took over a lock', status: 'started' },
+      ],
+      [
+        { label: 'Took over a lock', status: 'completed' },
+      ],
+    ])
+    expect(stderr).not.toHaveBeenCalled()
+  })
+
+  it('prints a note on stderr outside an operation', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    reportNote('Took over a lock')
+    expect(stderr).toHaveBeenCalledExactlyOnceWith('Took over a lock\n')
+  })
+})
 
 describe('operation progress reporting', () => {
   it('reports when an operation starts and completes', async () => {

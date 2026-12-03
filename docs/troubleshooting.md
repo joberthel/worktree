@@ -24,7 +24,29 @@
 
 `wt` also takes a short repository lock while it registers a new worktree or adds or removes a Git worktree. A command waits up to a minute for it and fails with "Worktree operations are locked" when it is not released in time.
 
-Both errors name the lock file and its owner: the PID, its start time and the `wt` command. Usually that command is still running, for example a long `wt create`; retry when it has finished. If the process was killed before it could release the lock, the lock stays. Check that the PID no longer runs, then delete the lock file. Worktree locks are in `.git/wt/locks/`.
+Both errors name the lock file and its owner: the PID, the `wt` command, its start time and its host. Usually that command is still running, for example a long `wt create`; retry when it has finished.
+
+### Removing a stale lock
+
+A command that is killed, crashes, or is stopped by a reboot cannot release its lock. The next command that needs the lock takes it over when it can tell that the owner no longer runs: the owner ran on the same host, and its PID no longer runs or now belongs to a process that started at another time. It says so:
+
+```text
+Took over the lock of worktree feature/login from PID 24784 (wt create feature/login, started 2026-12-02T13:30:51.123Z on mbp.local), which no longer runs.
+```
+
+The killed command may have left the worktree half done. Run `wt info <name>` to see its status, and see [A create or reset failed](#a-create-or-reset-failed).
+
+`wt` keeps a lock whose owner it cannot check: one taken on another host, for example when the Git directory is on a shared drive, one taken by wt 1.4.0 or older, which did not record the host, or a lock file that does not name its owner. The error then suggests `wt unlock`:
+
+```sh
+wt unlock feature/login --dry-run   # show the lock, its owner, and whether it still runs
+wt unlock feature/login             # ask, then remove the lock
+wt unlock --repository              # the repository lock instead
+```
+
+`wt unlock` refuses while the owner still runs on this host. Remove a lock only when its command no longer runs: two commands that change the same worktree at once can break it. For a [nested repository](nested-repositories.md), run `wt unlock` in the nested repository: it also removes the lock of the host worktree, and `--repository` also the repository lock of the host repository.
+
+Worktree locks are in `.git/wt/locks/`, the repository lock is `.git/wt/repository.lock`. A file that ends in `.takeover` next to a lock belongs to a command that was killed while it took the lock over; `wt unlock` removes it with the lock. Prefer `wt unlock` to deleting lock files by hand: it checks that the lock did not change in the meantime.
 
 ## Containers conflict with the source project
 

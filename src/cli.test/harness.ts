@@ -15,6 +15,7 @@ export interface CommandMocks {
   resetEnvironment: Mock
   resolveEnvironmentName: Mock
   runningEnvironmentNames: Mock
+  unlockEnvironment: Mock
 }
 
 export function commandMocks(): CommandMocks {
@@ -29,6 +30,7 @@ export function commandMocks(): CommandMocks {
     resetEnvironment: vi.fn(),
     resolveEnvironmentName: vi.fn(),
     runningEnvironmentNames: vi.fn(),
+    unlockEnvironment: vi.fn(),
   }
 }
 

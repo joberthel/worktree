@@ -2,20 +2,26 @@ import type { Instance } from 'ink'
 import type { ConfirmationHandler } from '../operations/confirmation.js'
 import type { ProgressReporter } from '../operations/progress.js'
 import process from 'node:process'
+import { withProgress } from '../operations/progress.js'
 import { isHookLabel } from './progress-state.js'
 
+/**
+ * Runs `operation` and shows its progress on stderr, in a terminal UI when
+ * there is a terminal. Notes reported during the operation are shown too.
+ */
 export async function showOperation<T>(
   label: string,
   operation: (report: ProgressReporter, confirm?: ConfirmationHandler) => Promise<T>,
   interrupt: () => void,
 ): Promise<T> {
   if (!process.stderr.isTTY || !process.stdin.isTTY || !process.stdout.isTTY) {
-    return operation((event) => {
+    const report: ProgressReporter = (event) => {
       if (event.status === 'log')
         process.stderr.write(event.text)
       else if (event.status === 'started')
         process.stderr.write(`${event.label}\n`)
-    })
+    }
+    return withProgress(report, async () => operation(report))
   }
   // Ink takes ~200 ms to load, so only load it when a terminal UI is drawn.
   const [{ render }, { createElement }, { OperationView }] = await Promise.all([
@@ -37,7 +43,7 @@ export async function showOperation<T>(
             showsHookOutput ||= event.status === 'log' || isHookLabel(event.label)
             report(event)
           }
-          void operation(track, confirm).then(resolve, reject)
+          void withProgress(track, async () => operation(track, confirm)).then(resolve, reject)
         },
       }
       instance = render(

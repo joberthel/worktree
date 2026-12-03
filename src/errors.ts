@@ -25,13 +25,15 @@ export const errorCodes = [
   'not_ready',
   /** `wt create` made the worktree but its setup failed; run `wt reset` or `wt rm`. */
   'setup_failed',
-  /** `wt rm` or `wt reset` needs `--force` without a terminal. */
+  /** `wt rm`, `wt reset` or `wt unlock` needs `--force` without a terminal. */
   'confirmation_required',
   /** The current directory is inside the worktree that would be removed. */
   'inside_worktree',
   /** Another wt command holds the lock of the worktree, its source, or the repository. */
   'locked',
-  /** The worktree changed while the command waited; retry it. */
+  /** `wt unlock` found no lock to remove. */
+  'not_locked',
+  /** The worktree or its lock changed while the command waited; retry it. */
   'changed',
   /** No single running Compose project belongs to the source checkout. */
   'no_compose_project',

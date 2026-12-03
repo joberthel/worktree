@@ -181,6 +181,16 @@ A declined `reset` or `rm` prints `"completed": false` and exits with status 0. 
 
 The `details` labels are meant to be read, not matched: they can change in any release.
 
+## `wt unlock`
+
+`wt unlock` prints the worktree `name`, the `action`, and whether it `completed`. With `--repository`, `name` is `null`:
+
+```json
+{ "name": "feature/login", "action": "unlock", "completed": true }
+```
+
+A declined `unlock` prints `"completed": false` and exits with status 0. Like `rm` and `reset`, it needs `--force` without a terminal, and `--dry-run` prints its [plan](#dry-run) with the lock files, their owners, and whether those still run. It fails with `not_locked` when there is no lock to remove, and with `locked` while the command that holds a lock still runs.
+
 ## Errors
 
 With JSON output, a failure prints one object on stdout. The message is also printed as text on stderr:
@@ -203,10 +213,11 @@ React to the `code`. Messages are for people and can change in any release. A us
 | `branch_ambiguous` | The branch given to `--branch` exists on several remotes. Pass `<remote>/<branch>`. |
 | `not_ready` | The environment is not `ready`. Run `wt reset` or `wt rm`. |
 | `setup_failed` | `wt create` made the worktree, but its setup failed. Run `wt reset` to retry or `wt rm` to discard it. |
-| `confirmation_required` | `wt rm` or `wt reset` ran without a terminal and without `--force`. |
+| `confirmation_required` | `wt rm`, `wt reset` or `wt unlock` ran without a terminal and without `--force`. |
 | `inside_worktree` | The current directory is inside the worktree that would be removed. |
-| `locked` | Another `wt` command is changing the same worktree or its source, or holds the repository lock for longer than a minute. Retry when it has finished. |
-| `changed` | The environment changed while the command waited. Retry it. |
+| `locked` | Another `wt` command is changing the same worktree or its source, or holds the repository lock for longer than a minute. Retry when it has finished. When `wt` cannot check whether that command still runs, the message suggests [`wt unlock`](troubleshooting.md#removing-a-stale-lock). |
+| `not_locked` | `wt unlock` found no lock to remove. |
+| `changed` | The environment or its lock changed while the command waited. Retry it. |
 | `no_compose_project` | No single running Compose project belongs to the source checkout. Start it with `docker compose up -d` from the checkout root. |
 | `invalid_config` | `.wt.yml` is missing, is not valid YAML, or has invalid settings. |
 | `not_a_repository` | The directory is not inside a Git checkout. |

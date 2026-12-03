@@ -1,6 +1,6 @@
 import type { EnvironmentState } from './store.js'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -144,24 +144,54 @@ describe('repository lock', () => {
     await (await store.lockRepository(0))()
   })
 
-  it('records the owner and its command', async () => {
+  it('records the owner, its host, and its command', async () => {
     const { argv } = process
     process.argv = ['node', '/bin/wt', 'create', 'topic']
     try {
       const release = await store.lockRepository(0)
-      const owner = await readFile(join(store.directory, 'repository.lock'), 'utf8')
-      expect(owner).toMatch(new RegExp(`^${process.pid} \\(started .+\\): wt create topic\\n$`))
+      const owner = JSON.parse(await readFile(join(store.directory, 'repository.lock'), 'utf8')) as Record<string, unknown>
+      expect(owner).toMatchObject({
+        pid: process.pid,
+        host: hostname(),
+        command: 'wt create topic',
+      })
       await release()
     }
     finally { process.argv = argv }
   })
 
-  it('does not delete an existing lock based on stale observations', async () => {
+  it('keeps a lock of wt 1.4.0 or older, whose host it cannot check', async () => {
     await mkdir(store.directory)
     const path = join(store.directory, 'repository.lock')
-    await writeFile(path, '12345\n')
-    await expect(store.lockRepository(0)).rejects.toThrow('by PID 12345')
-    expect(await readFile(path, 'utf8')).toBe('12345\n')
+    await writeFile(path, '12345 (started 2026-12-02T13:30:51.123Z): wt rm topic\n')
+    await expect(store.lockRepository(0)).rejects.toThrow(`Worktree operations are locked at ${path} by PID 12345 (wt rm topic, started 2026-12-02T13:30:51.123Z). Retry when it exits.`)
+    await expect(store.lockRepository(0)).rejects.toThrow('remove the lock with wt unlock --repository.')
+    expect(await readFile(path, 'utf8')).toBe('12345 (started 2026-12-02T13:30:51.123Z): wt rm topic\n')
+  })
+
+  it('takes over a repository lock whose command exited on this host', async () => {
+    await mkdir(store.directory)
+    const path = join(store.directory, 'repository.lock')
+    await writeFile(path, `${JSON.stringify({
+      pid: 2_147_483_647,
+      host: hostname(),
+      command: 'wt rm topic',
+    })}\n`)
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await (await store.lockRepository(0))()
+    expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/^Took over the repository lock from PID 2147483647 \(wt rm topic, on .+\), which no longer runs\.\n$/))
+    expect(await readdir(store.directory)).toEqual([])
+  })
+
+  it('finds the owner of the repository lock', async () => {
+    expect(await store.inspectRepositoryLock()).toBeUndefined()
+    const release = await store.lockRepository(0)
+    expect(await store.inspectRepositoryLock()).toMatchObject({
+      path: join(store.directory, 'repository.lock'),
+      owner: { pid: process.pid },
+      status: 'running',
+    })
+    await release()
   })
 
   it.each([
@@ -178,7 +208,7 @@ describe('repository lock', () => {
     await createLock(join(store.directory, 'repository.lock'))
     const error = await store.lockRepository(0).catch((error: unknown) => error as Error)
     expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toMatch(/locked at .*repository\.lock\. Retry when it exits\./)
+    expect((error as Error).message).toMatch(/locked at .*repository\.lock\. The lock file does not name its owner\. If no wt command holds the lock, remove the lock with wt unlock --repository\.$/)
     expect(error).toMatchObject({ code: 'locked' })
   })
 })
@@ -190,8 +220,13 @@ describe('worktree lock', () => {
     const repository = await store.lockRepository(0)
     await expect(store.lockWorktree('Feature/Login')).rejects.toMatchObject({
       code: 'locked',
-      message: expect.stringMatching(/^Worktree Feature\/Login is busy: it is locked at .*feature%2Flogin\.lock by PID \d+/),
+      message: expect.stringMatching(/^Worktree Feature\/Login is busy: it is locked at .*feature%2Flogin\.lock by PID \d+ .*\. Retry when it exits\.$/),
     })
+    expect(await store.inspectWorktreeLock('FEATURE/login')).toMatchObject({
+      path: join(store.directory, 'locks', 'feature%2Flogin.lock'),
+      status: 'running',
+    })
+    expect(await store.inspectWorktreeLock('missing')).toBeUndefined()
     await Promise.all([
       feature(),
       other(),
