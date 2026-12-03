@@ -1,0 +1,115 @@
+{
+  "publisher": "joberthel",
+  "name": "wt",
+  "displayName": "wt",
+  "version": "0.0.0",
+  "private": true,
+  "description": "See your wt worktree environments in the Source Control view: their state, branch and URL.",
+  "license": "MIT",
+  "homepage": "https://github.com/joberthel/worktree/tree/main/vscode#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joberthel/worktree.git",
+    "directory": "vscode"
+  },
+  "bugs": {
+    "url": "https://github.com/joberthel/worktree/issues"
+  },
+  "keywords": [
+    "git",
+    "worktree",
+    "docker",
+    "docker compose"
+  ],
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "engines": {
+    "vscode": "^1.93.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "wt runs Git, Docker and the hooks from the repository's .wt.yml."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "wt.refresh",
+        "title": "Refresh Worktrees",
+        "category": "wt",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "wt.refresh",
+          "when": "view == wt.environments",
+          "group": "navigation"
+        }
+      ]
+    },
+    "views": {
+      "scm": [
+        {
+          "id": "wt.environments",
+          "name": "Worktrees",
+          "contextualTitle": "wt"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "wt.environments",
+        "contents": "The wt command line tool was not found.\n[Install wt](https://github.com/joberthel/worktree#install)\nIf it is installed somewhere else, set its path in the [wt.path](command:workbench.action.openSettings?%5B%22wt.path%22%5D) setting.",
+        "when": "wt.cli == missing"
+      },
+      {
+        "view": "wt.environments",
+        "contents": "This extension needs wt 1.4.0 or newer.\n[Update wt](https://github.com/joberthel/worktree#install)",
+        "when": "wt.cli == outdated"
+      },
+      {
+        "view": "wt.environments",
+        "contents": "Open a folder that contains a Git repository to see the worktrees wt manages for it.",
+        "when": "wt.cli == ready && wt.repositories == 0"
+      },
+      {
+        "view": "wt.environments",
+        "contents": "wt manages no worktrees in this repository yet. Run wt create feature/my-change in a terminal to create one.",
+        "when": "wt.cli == ready && wt.repositories > 0 && wt.empty"
+      }
+    ],
+    "configuration": {
+      "title": "wt",
+      "properties": {
+        "wt.path": {
+          "type": "string",
+          "default": "wt",
+          "scope": "machine",
+          "markdownDescription": "Path of the `wt` executable. Leave it as `wt` to find it on the `PATH`."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --sourcemap --outfile=dist/extension.js",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "package": "pnpm build && vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/vscode": "1.93.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "vitest": "^5.1.2"
+  }
+}

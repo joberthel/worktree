@@ -2,5 +2,13 @@ minimumReleaseAgeExcludePrune: true
 trustPolicy: no-downgrade
 shellEmulator: true
 
+packages:
+  - vscode
+
 overrides:
   katex@>=0.11.0 <0.18.2: ^0.18.2
+  minimatch@>=7.0.0 <11.0.8: ^11.0.9
+
+allowBuilds:
+  '@vscode/vsce-sign': false
+  esbuild: false

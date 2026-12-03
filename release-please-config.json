@@ -1,9 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "pull-request-title-pattern": "chore: release ${version}",
+  "separate-pull-requests": true,
   "packages": {
     ".": {
-      "release-type": "node"
+      "release-type": "node",
+      "exclude-paths": ["vscode"]
+    },
+    "vscode": {
+      "release-type": "node",
+      "component": "vscode",
+      "pull-request-title-pattern": "chore: release vscode ${version}"
     }
   }
 }
