@@ -33,6 +33,17 @@ describe('wt', () => {
     expect(exec).toHaveBeenCalledWith('/usr/local/bin/wt', ['ls', '--format', 'json'], '/code/shop')
   })
 
+  it('asks wt info about one environment', async () => {
+    const exec = vi.fn<Exec>(async () => ({ stdout: '{"name":"feature/login","containers":[]}', stderr: '' }))
+    await expect(wtWith(exec).info('feature/login', '/code/shop')).resolves.toEqual({ name: 'feature/login', containers: [] })
+    expect(exec).toHaveBeenCalledWith('/usr/local/bin/wt', [
+      'info',
+      'feature/login',
+      '--format',
+      'json',
+    ], '/code/shop')
+  })
+
   it('reads the version', async () => {
     const exec = vi.fn<Exec>(async () => ({ stdout: '{"version":"1.5.0"}\n', stderr: '' }))
     await expect(wtWith(exec).version('/code/shop')).resolves.toBe('1.5.0')

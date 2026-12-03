@@ -39,6 +39,7 @@ export class TreeItem {
   tooltip?: unknown
   contextValue?: string
   accessibilityInformation?: { label: string }
+  command?: { command: string, title: string, arguments?: unknown[] }
 
   constructor(public label: string, public collapsibleState = TreeItemCollapsibleState.None) {}
 }
@@ -51,13 +52,32 @@ export class ThemeIcon {
   constructor(readonly id: string, readonly color?: ThemeColor) {}
 }
 
+/** A theme icon such as `$(copy)` or `$(loading~spin)`, and a backslash that escapes it. */
+const iconPattern = /(\\)?\$\([a-z0-9-]+(?:~[a-z]+)?\)/gi
+
 export class MarkdownString {
   value = ''
   isTrusted?: boolean | { enabledCommands: string[] }
   supportThemeIcons?: boolean
 
+  /**
+   * Escapes text as VS Code 1.148 does: theme icons when they are supported,
+   * Markdown syntax, a hyphen that starts a line, and `>`. Spaces and tabs
+   * become `&nbsp;`, and a line break starts a new paragraph. VS Code 1.93
+   * escaped every hyphen, which renders the same.
+   */
   appendText(text: string) {
-    this.value += text.replace(/[\\`*_{}[\]()#+\-.!]/g, '\\$&')
+    const icons = this.supportThemeIcons === true
+      ? text.replace(iconPattern, (icon, escaped?: string) => escaped === undefined
+          ? `\\${icon}`
+          : icon)
+      : text
+    this.value += icons
+      .replace(/[\\`*_{}[\]()#+!~]/g, '\\$&')
+      .replace(/^([ \t]*)-/gm, '$1\\-')
+      .replace(/[ \t]+/g, spaces => '&nbsp;'.repeat(spaces.length))
+      .replace(/>/g, '\\>')
+      .replace(/\n/g, '\n\n')
     return this
   }
 
@@ -67,8 +87,18 @@ export class MarkdownString {
   }
 }
 
+/** A parsed URI. Like VS Code, it keeps the case of the scheme and takes `file` when the value has none. */
+export class FakeUri {
+  constructor(readonly scheme: string, private readonly value: string) {}
+
+  toString() {
+    return this.value
+  }
+}
+
 export const Uri = {
   file: (path: string) => ({ scheme: 'file', fsPath: path, path }),
+  parse: (value: string) => new FakeUri(/^([a-z][\w+.-]*):/i.exec(value)?.[1] ?? 'file', value),
 }
 
 export class RelativePattern {
@@ -113,12 +143,14 @@ function createFake() {
     commands: new Map<string, (...args: unknown[]) => unknown>(),
     watchers: [] as FakeWatcher[],
     logs: [] as FakeLog[],
-    treeViews: new Map<string, { treeDataProvider: unknown }>(),
+    treeViews: new Map<string, FakeTreeView>(),
     folderChanges: new EventEmitter<unknown>(),
     configurationChanges: new EventEmitter<{ affectsConfiguration: (section: string) => boolean }>(),
     windowStates: new EventEmitter<{ focused: boolean }>(),
     clipboard: '',
     statusBarMessages: [] as Array<{ text: string, timeout: number }>,
+    /** The URIs `env.openExternal` was asked to open. */
+    opened: [] as string[],
   }
 }
 
@@ -127,6 +159,28 @@ export const fake = createFake()
 /** Forgets everything a previous test set up or registered. */
 export function resetFake() {
   Object.assign(fake, createFake())
+}
+
+/** A tree view. Like VS Code's, it is hidden until VS Code reports that it shows it. */
+export class FakeTreeView {
+  visible = false
+  disposed = false
+  private readonly visibility = new EventEmitter<{ visible: boolean }>()
+  readonly onDidChangeVisibility = this.visibility.event
+
+  /** `options` is what the extension passed to `createTreeView`. */
+  constructor(readonly id: string, readonly options: { treeDataProvider: unknown, showCollapseAll?: boolean }) {}
+
+  /** Shows or hides the view, as when the user opens or closes it. */
+  setVisible(visible: boolean) {
+    this.visible = visible
+    this.visibility.fire({ visible })
+  }
+
+  dispose() {
+    this.disposed = true
+    fake.treeViews.delete(this.id)
+  }
 }
 
 /** A workspace folder with a `file:` URI, as `workspace.workspaceFolders` lists it. */
@@ -142,6 +196,10 @@ export const env = {
       fake.clipboard = text
     },
   },
+  openExternal: async (target: FakeUri) => {
+    fake.opened.push(target.toString())
+    return true
+  },
 }
 
 export const window = {
@@ -156,11 +214,10 @@ export const window = {
     fake.logs.push(log)
     return log
   },
-  createTreeView: (id: string, options: { treeDataProvider: unknown }) => {
-    fake.treeViews.set(id, options)
-    return {
-      dispose: () => fake.treeViews.delete(id),
-    }
+  createTreeView: (id: string, options: { treeDataProvider: unknown, showCollapseAll?: boolean }) => {
+    const view = new FakeTreeView(id, options)
+    fake.treeViews.set(id, view)
+    return view
   },
   onDidChangeWindowState: (listener: Listener<{ focused: boolean }>) => fake.windowStates.event(listener),
 }

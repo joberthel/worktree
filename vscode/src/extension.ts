@@ -1,18 +1,11 @@
 import type { Exec } from './cli.js'
 import * as vscode from 'vscode'
 import { execProgram, Wt } from './cli.js'
+import { registerCommands } from './commands.js'
 import { Controller } from './controller.js'
+import { ContainerEvents } from './events.js'
 import { EnvironmentStore } from './store.js'
-import { copyToClipboard, EnvironmentTree } from './tree.js'
-
-/** How long the status bar confirms a copy. */
-export const copiedMessageTimeout = 3000
-
-/** Copies a value from a tooltip, such as a path, and confirms it in the status bar. */
-async function copy(value: string) {
-  await vscode.env.clipboard.writeText(value)
-  vscode.window.setStatusBarMessage(`Copied ${value}`, copiedMessageTimeout)
-}
+import { EnvironmentTree } from './tree.js'
 
 /** Runs a program and writes the command and any failure to the log. */
 function loggedExec(log: vscode.LogOutputChannel): Exec {
@@ -41,13 +34,15 @@ export function activate(context: vscode.ExtensionContext) {
   const store = new EnvironmentStore(wt)
   const controller = new Controller(wt, store, exec, log)
   const tree = new EnvironmentTree(store, () => controller.folders)
+  const view = vscode.window.createTreeView('wt.environments', { treeDataProvider: tree, showCollapseAll: true })
   context.subscriptions.push(
     log,
     controller,
     tree,
-    vscode.window.createTreeView('wt.environments', { treeDataProvider: tree }),
+    view,
+    new ContainerEvents(store, view, log),
     vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
-    vscode.commands.registerCommand(copyToClipboard, copy),
+    ...registerCommands(),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('wt.path'))

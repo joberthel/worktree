@@ -27,7 +27,10 @@ function setup({ version = async () => '1.5.0', list = async () => [], commonDir
     version: vi.fn(version),
   }
   const listEnvironments = vi.fn(list)
-  const store = new EnvironmentStore({ list: listEnvironments })
+  const store = new EnvironmentStore({
+    list: listEnvironments,
+    info: async () => Promise.reject(new Error('wt info was not expected')),
+  })
   const git = vi.fn(exec)
   const log = new FakeLog()
   const controller = new Controller(wt, store, git, log as unknown as vscode.LogOutputChannel)

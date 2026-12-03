@@ -1,6 +1,7 @@
-import type { Environment } from './cli.js'
+import type { Container, Environment, EnvironmentInfo } from './cli.js'
 import { describe, expect, it } from 'vitest'
-import { contains, presentEnvironment } from './environments.js'
+import { WtError } from './cli.js'
+import { contains, environmentTooltip, presentEnvironment, showsDetails } from './environments.js'
 
 function environment(overrides: Partial<Environment> = {}): Environment {
   return {
@@ -11,6 +12,42 @@ function environment(overrides: Partial<Environment> = {}): Environment {
     dockerStatus: 'running',
     projectName: 'wt-1a2b3c-feature--login',
     url: 'https://feature--login.orb.local',
+    ...overrides,
+  }
+}
+
+function container(overrides: Partial<Container> = {}): Container {
+  return {
+    name: 'wt-1a2b3c-feature--login-app-1',
+    service: 'app',
+    state: 'running',
+    status: 'Up 2 hours (healthy)',
+    hostname: null,
+    urls: [],
+    ports: [
+      {
+        hostIp: '0.0.0.0',
+        hostPort: 55001,
+        containerPort: 80,
+        protocol: 'tcp',
+        address: 'localhost:55001',
+      },
+    ],
+    ...overrides,
+  }
+}
+
+function info(overrides: Partial<EnvironmentInfo> = {}): EnvironmentInfo {
+  return {
+    name: 'feature/login',
+    branch: 'feature/login',
+    path: '/code/worktrees/feature--login',
+    status: 'ready',
+    projectName: 'wt-1a2b3c-feature--login',
+    error: null,
+    host: null,
+    containers: [],
+    volumes: {},
     ...overrides,
   }
 }
@@ -35,26 +72,6 @@ describe('presentEnvironment', () => {
       accessibilityLabel: 'feature/login, running, this window',
       icon: { id: 'circle-filled', color: 'testing.iconPassed' },
       contextValue: 'environment.running',
-      tooltip: {
-        title: 'feature/login',
-        fields: [
-          { label: 'Branch', value: 'feature/login', copy: true },
-          { label: 'State', value: 'running' },
-          {
-            label: 'Path',
-            value: '/code/worktrees/feature--login',
-            opens: 'folder',
-            copy: true,
-          },
-          { label: 'Compose project', value: 'wt-1a2b3c-feature--login', copy: true },
-          {
-            label: 'URL',
-            value: 'https://feature--login.orb.local',
-            opens: 'url',
-            copy: true,
-          },
-        ],
-      },
     })
   })
 
@@ -79,19 +96,8 @@ describe('presentEnvironment', () => {
     expect(presentation.accessibilityLabel).toBe('feature/login, stopped')
   })
 
-  it('marks a detached checkout and leaves out what wt does not know', () => {
-    const presentation = presentEnvironment(environment({
-      branch: null,
-      path: null,
-      projectName: null,
-      url: null,
-      dockerStatus: 'stopped',
-    }), false)
-    expect(presentation.description).toBe('detached')
-    expect(presentation.tooltip.fields).toEqual([
-      { label: 'Branch', value: 'detached' },
-      { label: 'State', value: 'stopped' },
-    ])
+  it('marks a detached checkout', () => {
+    expect(presentEnvironment(environment({ branch: null }), false).description).toBe('detached · feature--login.orb.local')
   })
 
   it.each([
@@ -127,5 +133,236 @@ describe('presentEnvironment', () => {
     ],
   ])('draws status %s with Docker status %s', (status, dockerStatus, icon) => {
     expect(presentEnvironment(environment({ status, dockerStatus }), false).icon).toEqual(icon)
+  })
+})
+
+describe('showsDetails', () => {
+  it.each([
+    ['ready', 'running', true],
+    ['ready', 'missing', true],
+    ['failed', 'missing', true],
+    ['creating', 'missing', false],
+    ['resetting', 'running', false],
+    ['removing', 'stopped', false],
+  ])('knows whether an environment with status %s and Docker status %s has services to show', (status, dockerStatus, expected) => {
+    expect(showsDetails(environment({ status, dockerStatus }))).toBe(expected)
+  })
+})
+
+describe('environmentTooltip', () => {
+  it('shows what wt ls reports until wt info has answered', () => {
+    expect(environmentTooltip(environment())).toEqual({
+      title: 'feature/login',
+      sections: [
+        [
+          {
+            label: 'Branch',
+            values: [
+              {
+                text: 'feature/login',
+                copy: { name: 'Branch' },
+              },
+            ],
+          },
+          {
+            label: 'State',
+            values: [
+              { text: 'running' },
+            ],
+          },
+          {
+            label: 'Path',
+            values: [
+              {
+                text: '/code/worktrees/feature--login',
+                opens: 'folder',
+                copy: { name: 'Path' },
+              },
+            ],
+          },
+          {
+            label: 'Compose project',
+            values: [
+              {
+                text: 'wt-1a2b3c-feature--login',
+                copy: { name: 'Compose project' },
+              },
+            ],
+          },
+          {
+            label: 'URL',
+            values: [
+              {
+                text: 'https://feature--login.orb.local',
+                opens: 'url',
+                copy: { name: 'URL' },
+              },
+            ],
+          },
+        ],
+        [],
+      ],
+    })
+  })
+
+  it('adds the volumes and a line per service from wt info', () => {
+    const tooltip = environmentTooltip(environment(), info({
+      containers: [
+        container(),
+        container({
+          name: 'wt-1a2b3c-feature--login-worker-1',
+          service: 'worker',
+          status: 'Up 2 hours',
+          ports: [],
+        }),
+        container({
+          name: 'wt-1a2b3c-feature--login-worker-2',
+          service: 'worker',
+          state: 'exited',
+          status: 'Exited (143) 2 days ago',
+          ports: [],
+        }),
+      ],
+      volumes: {
+        'db-data': 'wt-1a2b3c-feature--login-0f8e2c1a',
+        'search-data': 'wt-1a2b3c-feature--login-77b1d04e',
+      },
+    }))
+    expect(tooltip.sections[0].at(-1)).toEqual({
+      label: 'Volumes',
+      values: [
+        {
+          text: 'db-data',
+          copy: { name: 'Docker volume', value: 'wt-1a2b3c-feature--login-0f8e2c1a' },
+        },
+        {
+          text: 'search-data',
+          copy: { name: 'Docker volume', value: 'wt-1a2b3c-feature--login-77b1d04e' },
+        },
+      ],
+    })
+    expect(tooltip.sections[1]).toEqual([
+      {
+        icon: 'circle-filled',
+        label: 'app',
+        values: [
+          { text: 'Up 2 hours (healthy)' },
+          {
+            text: 'localhost:55001 → 80',
+            copy: { name: 'Port', value: 'localhost:55001' },
+          },
+        ],
+      },
+      {
+        icon: 'circle-filled',
+        label: 'worker-1',
+        values: [
+          { text: 'Up 2 hours' },
+        ],
+      },
+      {
+        icon: 'circle-outline',
+        label: 'worker-2',
+        values: [
+          { text: 'Exited (143) 2 days ago' },
+        ],
+      },
+    ])
+  })
+
+  it('shows why the setup failed after the state, and the host after the path', () => {
+    const tooltip = environmentTooltip(environment({ status: 'failed', dockerStatus: 'missing', url: null }), info({
+      status: 'failed',
+      error: 'worktree.after_create hook failed (1): npm ERR!\nnpm ERR! missing script: seed',
+      host: { name: 'swagexample/feature/checkout', path: '/code/worktrees/swagexample--feature--checkout' },
+    }))
+    expect(tooltip.sections[0].map(line => line.label)).toEqual([
+      'Branch',
+      'State',
+      'Error',
+      'Path',
+      'Host',
+      'Compose project',
+    ])
+    expect(tooltip.sections[0][2]).toEqual({
+      label: 'Error',
+      values: [
+        {
+          text: 'worktree.after_create hook failed (1): npm ERR!',
+          copy: { name: 'Error', value: 'worktree.after_create hook failed (1): npm ERR!\nnpm ERR! missing script: seed' },
+        },
+      ],
+    })
+    expect(tooltip.sections[0][4]).toEqual({
+      label: 'Host',
+      values: [
+        { text: 'swagexample/feature/checkout' },
+        {
+          text: '/code/worktrees/swagexample--feature--checkout',
+          opens: 'folder',
+          copy: { name: 'Host path' },
+        },
+      ],
+    })
+    expect(tooltip.sections[1]).toEqual([])
+  })
+
+  it('names a host whose worktree is gone', () => {
+    const tooltip = environmentTooltip(environment(), info({
+      host: { name: 'swagexample/feature/checkout', path: null },
+    }))
+    expect(tooltip.sections[0].find(line => line.label === 'Host')).toEqual({
+      label: 'Host',
+      values: [
+        { text: 'swagexample/feature/checkout' },
+      ],
+    })
+  })
+
+  it('says why wt info failed in place of the services', () => {
+    const tooltip = environmentTooltip(environment(), new WtError('command_failed', 'docker ps failed (1): Cannot connect to the Docker daemon'))
+    expect(tooltip.sections[0].map(line => line.label)).toEqual([
+      'Branch',
+      'State',
+      'Path',
+      'Compose project',
+      'URL',
+    ])
+    expect(tooltip.sections[1]).toEqual([
+      {
+        icon: 'warning',
+        label: 'Services',
+        values: [
+          { text: 'docker ps failed (1): Cannot connect to the Docker daemon' },
+        ],
+      },
+    ])
+  })
+
+  it('shows a detached checkout and leaves out what wt does not know', () => {
+    const tooltip = environmentTooltip(environment({
+      branch: null,
+      path: null,
+      projectName: null,
+      url: null,
+      dockerStatus: 'stopped',
+    }), info())
+    expect(tooltip.sections).toEqual([
+      [
+        {
+          label: 'Branch',
+          values: [
+            { text: 'detached' },
+          ],
+        },
+        {
+          label: 'State',
+          values: [
+            { text: 'stopped' },
+          ],
+        },
+      ],
+      [],
+    ])
   })
 })

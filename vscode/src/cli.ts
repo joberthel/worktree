@@ -51,6 +51,49 @@ export interface Environment {
   url: string | null
 }
 
+/** A container port that is published on the host, as `wt info --format json` reports it. */
+export interface PublishedPort {
+  hostIp: string
+  hostPort: number
+  containerPort: number
+  /** `tcp`, `udp` or `sctp`. */
+  protocol: string
+  /** Where to reach the port from the host, such as `localhost:55001`. */
+  address: string
+}
+
+/** A container of an environment's Compose project, as `wt info --format json` reports it. */
+export interface Container {
+  name: string
+  /** The Compose service. */
+  service: string
+  /** The Docker state, such as `running`, `exited` or `restarting`. */
+  state: string
+  /** Docker's status text, such as `Up 2 hours (healthy)` or `Exited (0) 2 days ago`. */
+  status: string
+  /** OrbStack's domain of the container, or null without OrbStack. */
+  hostname: string | null
+  /** URLs of the container's custom OrbStack domains. */
+  urls: string[]
+  ports: PublishedPort[]
+}
+
+/** One environment of `wt info --format json`. */
+export interface EnvironmentInfo {
+  name: string
+  branch: string | null
+  path: string
+  status: string | null
+  projectName: string | null
+  /** Why the last create or reset failed. */
+  error: string | null
+  /** The host worktree of an environment that runs inside another checkout. */
+  host: { name: string, path: string | null } | null
+  containers: Container[]
+  /** The cloned volumes, from the volume name in the Compose file to the Docker volume. */
+  volumes: Record<string, string>
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text)
@@ -105,5 +148,10 @@ export class Wt {
 
   async list(cwd: string) {
     return this.json<Environment[]>(['ls'], cwd)
+  }
+
+  /** Runs `wt info` for an environment. wt only accepts names that do not start with `-`. */
+  async info(name: string, cwd: string) {
+    return this.json<EnvironmentInfo>(['info', name], cwd)
   }
 }
