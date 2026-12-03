@@ -199,6 +199,7 @@ describe('listEnvironments', () => {
     ]
     mocks.manage.listEnvironments.mockResolvedValue(own)
     await expect(listEnvironments(cwd)).resolves.toEqual(own)
+    expect(mocks.manage.listEnvironments).toHaveBeenCalledWith(cwd)
     expect(mocks.manage.dockerStatuses).not.toHaveBeenCalled()
   })
 
@@ -217,7 +218,7 @@ describe('listEnvironments', () => {
     expect(mocks.projectUrls).toHaveBeenCalledWith(cwd)
   })
 
-  it('merges attached worktrees with the status of their host environment', async () => {
+  it('merges attached worktrees with the status of their host environment from one Docker status lookup', async () => {
     mocks.manage.listEnvironments.mockResolvedValue([
       { name: 'b-own', status: 'ready' },
     ])
@@ -227,7 +228,8 @@ describe('listEnvironments', () => {
     mocks.attachedHost.mockImplementation(async (state: AttachedState) => state === ready
       ? environment('host', { status: 'resetting' })
       : undefined)
-    mocks.manage.dockerStatuses.mockResolvedValue((project: string) => `running (${project})`)
+    const dockerStatus = (project: string) => `running (${project})`
+    mocks.manage.dockerStatuses.mockResolvedValue(dockerStatus)
     expect(await listEnvironments(cwd)).toEqual([
       {
         name: 'a-failed',
@@ -247,7 +249,9 @@ describe('listEnvironments', () => {
         dockerStatus: 'running (wt-repo-host)',
       },
     ])
+    expect(mocks.manage.dockerStatuses).toHaveBeenCalledOnce()
     expect(mocks.manage.dockerStatuses).toHaveBeenCalledWith(cwd)
+    expect(mocks.manage.listEnvironments).toHaveBeenCalledWith(cwd, dockerStatus)
   })
 })
 

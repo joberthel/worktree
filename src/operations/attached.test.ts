@@ -167,6 +167,15 @@ describe('creating attached worktrees', () => {
     await composeOperation('feat/x', 'docker', ['ps'], plugin)
     expect(mocks.runCompose).toHaveBeenLastCalledWith(expect.objectContaining({ projectName }), expect.any(Array), ['ps'], expect.anything())
   })
+
+  it('reads the Docker statuses once to list own and attached worktrees', async () => {
+    await create()
+    const host_ = (await hostState())!
+    await new StateStore(join(plugin, '.git')).save({ ...host_, name: 'own', attachment: undefined })
+    mocks.docker.mockClear()
+    expect((await listEnvironments(plugin)).map(({ name }) => name)).toEqual(['feat/x', 'own'])
+    expect(mocks.docker.mock.calls.filter(([args]) => args[0] === 'ps')).toHaveLength(1)
+  })
 })
 
 describe('locking attached worktrees', () => {

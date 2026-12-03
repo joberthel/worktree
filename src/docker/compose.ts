@@ -5,7 +5,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { WtError } from '../errors.js'
 import { repositoryInfo } from '../git/repository.js'
-import { run } from '../operations/process.js'
+import { checkInterrupted, run } from '../operations/process.js'
 import { writeAtomicFile } from '../state/atomic-file.js'
 import { StateStore } from '../state/store.js'
 
@@ -171,6 +171,16 @@ export async function prepareVolumeCopy(cwd: string) {
   return image
 }
 
+/** How many volumes are copied at the same time. */
+const volumeCopyConcurrency = 3
+
+/**
+ * Clones the source volumes into new volumes of `owner` and returns them by
+ * logical name in the order of `sources`. Each new volume is passed to
+ * `onVolume` before it is created, one call at a time, so cleanup finds it
+ * after a failure. The volumes are created one after the other and then
+ * copied `volumeCopyConcurrency` at a time.
+ */
 export async function cloneNamedVolumes(
   sources: Record<string, string>,
   owner: { repositoryId: string, name: string },
@@ -180,6 +190,7 @@ export async function cloneNamedVolumes(
 ): Promise<Record<string, string>> {
   const { repositoryId: repoId, name } = owner
   const mapping = new Map<string, string>()
+  const copies: { source: string, target: string, sourceBefore: string }[] = []
   for (const [logicalName, source] of Object.entries(sources)) {
     const target = `wt-${repoId}-${worktreeResourceName(name)}-${randomUUID()}`
     mapping.set(logicalName, target)
@@ -210,9 +221,16 @@ export async function cloneNamedVolumes(
     const targetLabels = JSON.parse(targetLabelsRaw || 'null') as Record<string, string> | null
     if (targetLabels?.['com.wt.repository'] !== repoId || targetLabels['com.wt.worktree'] !== name)
       throw new Error(`Refusing to clone data into volume ${target}: ownership labels do not match this repository and worktree.`)
+    copies.push({ source, target, sourceBefore })
+  }
+  await forEachLimited(copies, volumeCopyConcurrency, async ({ source, target, sourceBefore }) => {
     await docker([
       'run',
       '--rm',
+      // As PID 1, bash would ignore an interrupt; docker-init passes it on to the whole copy.
+      '--init',
+      '-e',
+      'TINI_KILL_PROCESS_GROUP=1',
       '-v',
       `${source}:/src:ro`,
       '-v',
@@ -231,8 +249,34 @@ export async function cloneNamedVolumes(
     ], cwd)
     if (sourceBefore !== sourceAfter)
       throw new Error(`Source volume ${source} changed during the copy. Retry once it is stable.`)
-  }
+  })
   return Object.fromEntries(mapping)
+}
+
+/**
+ * Runs `task` for each item, at most `limit` at a time. After a task fails or
+ * the operation is interrupted, it starts no further tasks, waits for the
+ * running ones to settle, and throws the first error.
+ */
+async function forEachLimited<T>(items: T[], limit: number, task: (item: T) => Promise<void>) {
+  const errors: unknown[] = []
+  const workers = Math.min(limit, items.length)
+  let next = 0
+  const worker = async () => {
+    while (errors.length === 0 && next < items.length) {
+      const item = items[next++]
+      try {
+        checkInterrupted()
+        await task(item)
+      }
+      catch (error) {
+        errors.push(error)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: workers }, worker))
+  if (errors.length > 0)
+    throw errors[0]
 }
 
 export function composeArgs(files: string[], override: string | undefined, project: string, worktree: string, args: string[]) {

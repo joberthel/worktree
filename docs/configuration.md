@@ -125,7 +125,7 @@ The slug is useful in hostnames and resource names. Use the original name for co
 
 ## Docker volumes
 
-`wt` clones the non-external named volumes declared in the source Compose configuration, including volumes that currently have no container attached.
+`wt` clones the non-external named volumes declared in the source Compose configuration, including volumes that currently have no container attached. It copies up to three volumes at a time.
 
 - External volumes remain shared between the source and all worktrees.
 - Anonymous volumes start empty and are removed when you reset or remove a worktree.
