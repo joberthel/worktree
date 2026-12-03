@@ -43,6 +43,6 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 echo "docs: explain nested repositories" | pnpm run commitlint
 ```
 
-Releases are automated. [Release Please](https://github.com/googleapis/release-please) opens a release pull request from the commit messages. Merging it tags the release, updates the [changelog](CHANGELOG.md), and publishes the package to npm. `feat` commits raise the minor version, `fix` and `perf` commits the patch version, and a `BREAKING CHANGE` footer the major version.
+Releases are automated. [Release Please](https://github.com/googleapis/release-please) opens a release pull request from the commit messages. Merging it tags the release, updates the [changelog](CHANGELOG.md), and publishes the package to npm. Before publishing, the release workflow runs `pnpm typecheck` and `pnpm test` and fails if the package would contain test code (`*.test.*` files or `*.test/` folders). `feat` commits raise the minor version, `fix` and `perf` commits the patch version, and a `BREAKING CHANGE` footer the major version.
 
 Update the documentation in [README.md](README.md) and [docs/](docs) in the same pull request as the change it describes.
