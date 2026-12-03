@@ -4,7 +4,7 @@
   "displayName": "wt",
   "version": "0.0.0",
   "private": true,
-  "description": "See your wt worktree environments in the Source Control view: their state, branch, URL, services and volumes.",
+  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes, and start, stop and open them.",
   "license": "MIT",
   "homepage": "https://github.com/joberthel/worktree/tree/main/vscode#readme",
   "repository": {
@@ -38,6 +38,9 @@
     },
     "virtualWorkspaces": false
   },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "commands": [
       {
@@ -45,6 +48,71 @@
         "title": "Refresh Worktrees",
         "category": "wt",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "wt.start",
+        "title": "Start",
+        "category": "wt",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "wt.stop",
+        "title": "Stop",
+        "category": "wt",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "wt.restart",
+        "title": "Restart",
+        "category": "wt",
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "wt.openInNewWindow",
+        "title": "Open in New Window",
+        "category": "wt",
+        "icon": "$(empty-window)"
+      },
+      {
+        "command": "wt.openInCurrentWindow",
+        "title": "Open in Current Window",
+        "category": "wt"
+      },
+      {
+        "command": "wt.openTerminal",
+        "title": "Open Terminal in Worktree",
+        "category": "wt",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "wt.openInIntegratedTerminal",
+        "title": "Open in Integrated Terminal",
+        "category": "wt"
+      },
+      {
+        "command": "wt.revealInFinder",
+        "title": "Reveal in Finder",
+        "category": "wt"
+      },
+      {
+        "command": "wt.revealInFileExplorer",
+        "title": "Reveal in File Explorer",
+        "category": "wt"
+      },
+      {
+        "command": "wt.openContainingFolder",
+        "title": "Open Containing Folder",
+        "category": "wt"
+      },
+      {
+        "command": "wt.copyPath",
+        "title": "Copy Path",
+        "category": "wt"
+      },
+      {
+        "command": "wt.reveal",
+        "title": "Reveal in Worktrees View",
+        "category": "wt"
       },
       {
         "command": "wt.openUrl",
@@ -74,8 +142,56 @@
     "menus": {
       "commandPalette": [
         {
-          "command": "wt.openUrl",
+          "command": "wt.start",
+          "when": "wt.currentEnvironment =~ /^environment\\.(stopped|finished|missing)\\b/"
+        },
+        {
+          "command": "wt.stop",
+          "when": "wt.currentEnvironment =~ /^environment\\.running\\b/"
+        },
+        {
+          "command": "wt.restart",
+          "when": "wt.currentEnvironment =~ /^environment\\.running\\b/"
+        },
+        {
+          "command": "wt.openInNewWindow",
           "when": "false"
+        },
+        {
+          "command": "wt.openInCurrentWindow",
+          "when": "false"
+        },
+        {
+          "command": "wt.openTerminal",
+          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/"
+        },
+        {
+          "command": "wt.openInIntegratedTerminal",
+          "when": "false"
+        },
+        {
+          "command": "wt.revealInFinder",
+          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isMac"
+        },
+        {
+          "command": "wt.revealInFileExplorer",
+          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isWindows"
+        },
+        {
+          "command": "wt.openContainingFolder",
+          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isLinux"
+        },
+        {
+          "command": "wt.copyPath",
+          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/"
+        },
+        {
+          "command": "wt.reveal",
+          "when": "false"
+        },
+        {
+          "command": "wt.openUrl",
+          "when": "wt.currentEnvironment =~ /^environment\\.running\\b.*\\.url\\b/"
         },
         {
           "command": "wt.openInBrowser",
@@ -98,6 +214,86 @@
         }
       ],
       "view/item/context": [
+        {
+          "command": "wt.openUrl",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b.*\\.url\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "wt.openTerminal",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing)\\.path\\b/ && viewItem =~ /\\.current\\b/",
+          "group": "inline@2"
+        },
+        {
+          "command": "wt.openInNewWindow",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing)\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
+          "group": "inline@2"
+        },
+        {
+          "command": "wt.stop",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "group": "inline@3"
+        },
+        {
+          "command": "wt.start",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing)\\b/",
+          "group": "inline@3"
+        },
+        {
+          "command": "wt.openInNewWindow",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
+          "group": "1_open@1"
+        },
+        {
+          "command": "wt.openInCurrentWindow",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
+          "group": "1_open@2"
+        },
+        {
+          "command": "wt.openInIntegratedTerminal",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/",
+          "group": "1_open@3"
+        },
+        {
+          "command": "wt.revealInFinder",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isMac",
+          "group": "1_open@4"
+        },
+        {
+          "command": "wt.revealInFileExplorer",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isWindows",
+          "group": "1_open@4"
+        },
+        {
+          "command": "wt.openContainingFolder",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isLinux",
+          "group": "1_open@4"
+        },
+        {
+          "command": "wt.copyPath",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/",
+          "group": "1_open@5"
+        },
+        {
+          "command": "wt.openUrl",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b.*\\.url\\b/",
+          "group": "1_open@6"
+        },
+        {
+          "command": "wt.start",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing)\\b/",
+          "group": "2_lifecycle@1"
+        },
+        {
+          "command": "wt.stop",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "group": "2_lifecycle@1"
+        },
+        {
+          "command": "wt.restart",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "group": "2_lifecycle@2"
+        },
         {
           "command": "wt.openUrl",
           "when": "view == wt.environments && viewItem =~ /^service\\b.*\\.url\\b/",

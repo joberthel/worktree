@@ -1,26 +1,92 @@
-import type { Node } from './tree.js'
+import type { OperationRequest } from './operations.js'
+import type { EnvironmentNode, Node } from './tree.js'
 import * as vscode from 'vscode'
 import { copyToClipboard } from './markdown.js'
 
 /** How long the status bar confirms a copy. */
 export const copiedMessageTimeout = 3000
 
-/** Commands of the items in the Worktrees view. VS Code passes them the item's node. */
+/**
+ * Commands of the items in the Worktrees view. VS Code passes them the item's
+ * node. The commands of an environment act on the environment this window
+ * has open when they run without a node, from the Command Palette.
+ */
 export const itemCommands = {
-  /** The globe of a service row: opens its first URL. */
+  /** The globe of a service row: opens its first URL. On an environment, opens its URL. */
   openUrl: 'wt.openUrl',
   /** Opens a URL row. Clicking the row runs it too. */
   openInBrowser: 'wt.openInBrowser',
   copyUrl: 'wt.copyUrl',
   copyVolumeName: 'wt.copyVolumeName',
+  start: 'wt.start',
+  stop: 'wt.stop',
+  restart: 'wt.restart',
+  openInNewWindow: 'wt.openInNewWindow',
+  openInCurrentWindow: 'wt.openInCurrentWindow',
+  /** The inline action and the Command Palette entry that open a terminal in the worktree. */
+  openTerminal: 'wt.openTerminal',
+  /** The same as `openTerminal`, with the title of the context menu. */
+  openInIntegratedTerminal: 'wt.openInIntegratedTerminal',
+  /** Reveals the worktree in the file manager, with the title of macOS. */
+  revealInFinder: 'wt.revealInFinder',
+  /** The same, with the title of Windows. */
+  revealInFileExplorer: 'wt.revealInFileExplorer',
+  /** The same, with the title of Linux. */
+  openContainingFolder: 'wt.openContainingFolder',
+  copyPath: 'wt.copyPath',
+  /** Shows an environment in the Worktrees view. The status bar item runs it. */
+  reveal: 'wt.reveal',
 } as const
 
-/** The URL of a URL row, or the first URL of a service row. */
+/** What the commands of an environment need from the rest of the extension. */
+export interface CommandContext {
+  /** Runs the operations of wt, such as `wt stop`. */
+  operations: { run: (request: OperationRequest) => Promise<unknown> }
+  /** The environment this window has open, for commands run from the Command Palette. */
+  current: () => EnvironmentNode | undefined
+  /** Shows an environment in the Worktrees view. */
+  reveal: (node: EnvironmentNode) => Thenable<void>
+}
+
+/** The operations of wt that the lifecycle commands run, with the words the progress and the row use for them. */
+const lifecycle = [
+  {
+    command: itemCommands.start,
+    action: 'start',
+    title: 'Starting',
+    activity: 'starting',
+  },
+  {
+    command: itemCommands.stop,
+    action: 'stop',
+    title: 'Stopping',
+    activity: 'stopping',
+  },
+  {
+    command: itemCommands.restart,
+    action: 'restart',
+    title: 'Restarting',
+    activity: 'restarting',
+  },
+] as const
+
+/** The URL of a URL row, the first URL of a service row, or the URL of an environment. */
 export function urlOf(node: Node | undefined): string | undefined {
   if (node?.kind === 'url')
     return node.url
-  return node?.kind === 'service'
-    ? node.container.urls.at(0)
+  if (node?.kind === 'service')
+    return node.container.urls.at(0)
+  return node?.kind === 'environment'
+    ? node.environment.url ?? undefined
+    : undefined
+}
+
+/** The environment of a row, or the one this window has open for a command run without a row. */
+function environmentOf(node: Node | undefined, context: CommandContext) {
+  if (node === undefined)
+    return context.current()
+  return node.kind === 'environment'
+    ? node
     : undefined
 }
 
@@ -46,15 +112,66 @@ async function openInBrowser(url: string | undefined) {
     await vscode.env.openExternal(uri)
 }
 
+/** Opens a worktree in a new window, or in this one. */
+async function openFolder(path: string | undefined, newWindow: boolean) {
+  if (path === undefined)
+    return
+  await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(path), newWindow
+    ? { forceNewWindow: true }
+    : { forceReuseWindow: true })
+}
+
+/** Opens an integrated terminal in a worktree. */
+function openTerminal(path: string | undefined) {
+  if (path === undefined)
+    return
+  vscode.window.createTerminal({ cwd: path }).show()
+}
+
+/** Reveals a worktree in the file manager of the operating system. */
+async function revealInOS(path: string | undefined) {
+  if (path === undefined)
+    return
+  await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(path))
+}
+
 /** Registers the copy button of the tooltips and the commands of the items. */
-export function registerCommands(): vscode.Disposable[] {
+export function registerCommands(context: CommandContext): vscode.Disposable[] {
+  const register = (command: string, run: (node?: Node) => unknown) => vscode.commands.registerCommand(command, run)
+  const pathOf = (node?: Node) => environmentOf(node, context)?.environment.path ?? undefined
   return [
     vscode.commands.registerCommand(copyToClipboard, async (value?: string, name?: string) => copy(value, name ?? 'value')),
-    vscode.commands.registerCommand(itemCommands.openUrl, async (node?: Node) => openInBrowser(urlOf(node))),
-    vscode.commands.registerCommand(itemCommands.openInBrowser, async (node?: Node) => openInBrowser(urlOf(node))),
-    vscode.commands.registerCommand(itemCommands.copyUrl, async (node?: Node) => copy(urlOf(node), 'URL')),
-    vscode.commands.registerCommand(itemCommands.copyVolumeName, async (node?: Node) => copy(node?.kind === 'volume'
+    register(itemCommands.openUrl, async node => openInBrowser(urlOf(node ?? context.current()))),
+    register(itemCommands.openInBrowser, async node => openInBrowser(urlOf(node))),
+    register(itemCommands.copyUrl, async node => copy(urlOf(node), 'URL')),
+    register(itemCommands.copyVolumeName, async node => copy(node?.kind === 'volume'
       ? node.volume
       : undefined, 'Docker volume')),
+    ...lifecycle.map(({ command, action, title, activity }) => register(command, async (node) => {
+      const target = environmentOf(node, context)
+      if (target === undefined)
+        return
+      const { name } = target.environment
+      await context.operations.run({
+        repository: target.repository,
+        name,
+        args: [action, name],
+        title: `${title} ${name}`,
+        activity,
+      })
+    })),
+    register(itemCommands.openInNewWindow, async node => openFolder(pathOf(node), true)),
+    register(itemCommands.openInCurrentWindow, async node => openFolder(pathOf(node), false)),
+    register(itemCommands.openTerminal, node => openTerminal(pathOf(node))),
+    register(itemCommands.openInIntegratedTerminal, node => openTerminal(pathOf(node))),
+    register(itemCommands.revealInFinder, async node => revealInOS(pathOf(node))),
+    register(itemCommands.revealInFileExplorer, async node => revealInOS(pathOf(node))),
+    register(itemCommands.openContainingFolder, async node => revealInOS(pathOf(node))),
+    register(itemCommands.copyPath, async node => copy(pathOf(node), 'Path')),
+    register(itemCommands.reveal, async (node) => {
+      const target = environmentOf(node, context)
+      if (target !== undefined)
+        await context.reveal(target)
+    }),
   ]
 }

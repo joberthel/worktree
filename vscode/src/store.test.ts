@@ -117,7 +117,7 @@ describe('environmentStore', () => {
     ])
   })
 
-  it('runs wt ls once more when a refresh was asked for while one ran', async () => {
+  it('runs wt ls once more when a refresh was asked for while one ran, and resolves once that run has answered', async () => {
     const { list, calls } = deferredList()
     const store = new EnvironmentStore({ list, info: noInfo })
     store.setRepositories([
@@ -125,18 +125,100 @@ describe('environmentStore', () => {
     ])
     const first = store.refresh()
     const second = store.refresh()
-    void store.refresh()
+    const third = store.refresh()
     expect(list).toHaveBeenCalledTimes(1)
     calls[0].resolve([])
-    await Promise.all([first, second])
-    expect(list).toHaveBeenCalledTimes(2)
+    await first
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    const answered = vi.fn()
+    void Promise.all([second, third]).then(answered)
+    await Promise.resolve()
+    expect(answered).not.toHaveBeenCalled()
     calls[1].resolve([
       environment('feature/login'),
     ])
-    await vi.waitFor(() => expect(store.list()[0].environments).toEqual([
+    await Promise.all([second, third])
+    expect(store.list()[0].environments).toEqual([
       environment('feature/login'),
-    ]))
+    ])
     expect(list).toHaveBeenCalledTimes(2)
+    const fourth = store.refresh()
+    expect(list).toHaveBeenCalledTimes(3)
+    calls[2].resolve([])
+    await fourth
+  })
+
+  it('runs the waiting refresh even when the running one failed, and keeps refreshing', async () => {
+    const { list, calls } = deferredList()
+    const store = new EnvironmentStore({ list, info: noInfo })
+    store.setRepositories([
+      repository('shop'),
+    ])
+    let fail = true
+    store.onDidChange(() => {
+      if (fail) {
+        fail = false
+        throw new Error('listener failed')
+      }
+    })
+    const first = store.refresh()
+    const waiting = store.refresh()
+    calls[0].resolve([])
+    await expect(first).rejects.toThrow('listener failed')
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    calls[1].resolve([
+      environment('feature/login'),
+    ])
+    await expect(waiting).resolves.toBeUndefined()
+    expect(store.list()[0].environments).toEqual([
+      environment('feature/login'),
+    ])
+    const later = store.refreshEnvironments('/code/shop/.git', ['feature/login'])
+    expect(list).toHaveBeenCalledTimes(3)
+    calls[2].resolve([])
+    await later
+  })
+
+  it('runs the waiting refresh with the repository as the workspace has it after a reload', async () => {
+    const { list, calls } = deferredList()
+    const store = new EnvironmentStore({ list, info: noInfo })
+    store.setRepositories([
+      repository('shop'),
+    ])
+    const first = store.refresh()
+    const waiting = store.refresh()
+    const reloaded = repository('shop')
+    store.setRepositories([reloaded])
+    calls[0].resolve([])
+    await first
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    calls[1].resolve([
+      environment('feature/login'),
+    ])
+    await waiting
+    expect(store.list()).toEqual([
+      {
+        repository: reloaded,
+        environments: [
+          environment('feature/login'),
+        ],
+      },
+    ])
+    expect(store.list()[0].repository).toBe(reloaded)
+  })
+
+  it('leaves out the waiting refresh of a repository that left the workspace', async () => {
+    const { list, calls } = deferredList()
+    const store = new EnvironmentStore({ list, info: noInfo })
+    store.setRepositories([
+      repository('shop'),
+    ])
+    const first = store.refresh()
+    const waiting = store.refresh()
+    store.setRepositories([])
+    calls[0].resolve([])
+    await Promise.all([first, waiting])
+    expect(list).toHaveBeenCalledTimes(1)
   })
 
   it('forgets what it loaded for a repository that was removed', async () => {

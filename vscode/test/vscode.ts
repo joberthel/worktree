@@ -124,14 +124,95 @@ export class FakeWatcher {
 export class FakeLog {
   readonly lines: string[] = []
   disposed = false
+  /** How often the output was shown. */
+  shown = 0
   readonly trace = (message: string) => this.lines.push(`trace ${message}`)
   readonly debug = (message: string) => this.lines.push(`debug ${message}`)
   readonly info = (message: string) => this.lines.push(`info ${message}`)
   readonly warn = (message: string) => this.lines.push(`warn ${message}`)
   readonly error = (message: string) => this.lines.push(`error ${message}`)
 
+  show() {
+    this.shown++
+  }
+
   dispose() {
     this.disposed = true
+  }
+}
+
+export enum ProgressLocation {
+  SourceControl = 1,
+  Window = 10,
+  Notification = 15,
+}
+
+/** A progress notification of `window.withProgress`, which a test can cancel like the user. */
+export class FakeProgress {
+  /** The messages reported so far. */
+  readonly messages: Array<string | undefined> = []
+  finished = false
+  cancelled = false
+  private readonly cancellation = new EventEmitter<undefined>()
+  readonly token = {
+    isCancellationRequested: false,
+    onCancellationRequested: this.cancellation.event,
+  }
+
+  constructor(readonly options: { location: ProgressLocation, title?: string, cancellable?: boolean }) {}
+
+  /** Clicks Cancel. Like VS Code, the notification closes, while the task goes on until it ends. */
+  cancel() {
+    this.cancelled = true
+    this.token.isCancellationRequested = true
+    this.cancellation.fire(undefined)
+  }
+}
+
+/** A notification of `showErrorMessage`, `showWarningMessage` or `showInformationMessage`. */
+export interface FakeMessage {
+  severity: 'error' | 'warning' | 'information'
+  message: string
+  items: string[]
+}
+
+export enum StatusBarAlignment {
+  Left = 1,
+  Right = 2,
+}
+
+export class FakeStatusBarItem {
+  name?: string
+  text = ''
+  tooltip?: unknown
+  command?: string | { command: string, title: string, arguments?: unknown[] }
+  accessibilityInformation?: { label: string }
+  visible = false
+  disposed = false
+
+  constructor(readonly id: string, readonly alignment: StatusBarAlignment, readonly priority?: number) {}
+
+  show() {
+    this.visible = true
+  }
+
+  hide() {
+    this.visible = false
+  }
+
+  dispose() {
+    this.visible = false
+    this.disposed = true
+  }
+}
+
+export class FakeTerminal {
+  shown = 0
+
+  constructor(readonly options: { name?: string, cwd?: string | { fsPath: string } }) {}
+
+  show() {
+    this.shown++
   }
 }
 
@@ -151,6 +232,14 @@ function createFake() {
     statusBarMessages: [] as Array<{ text: string, timeout: number }>,
     /** The URIs `env.openExternal` was asked to open. */
     opened: [] as string[],
+    /** Commands run with `commands.executeCommand`, other than `setContext`. */
+    executed: [] as Array<{ command: string, args: unknown[] }>,
+    progress: [] as FakeProgress[],
+    messages: [] as FakeMessage[],
+    /** The button a test clicks in a notification, or undefined to close it. */
+    answer: (_message: FakeMessage): string | undefined => undefined,
+    statusBarItems: [] as FakeStatusBarItem[],
+    terminals: [] as FakeTerminal[],
   }
 }
 
@@ -161,10 +250,21 @@ export function resetFake() {
   Object.assign(fake, createFake())
 }
 
+/** The parts of a `TreeDataProvider` that `reveal` uses. */
+interface FakeTreeDataProvider {
+  getTreeItem: (element: unknown) => { id?: string, label?: unknown } | Promise<{ id?: string, label?: unknown }>
+  getChildren: (element?: unknown) => unknown[] | Promise<unknown[]>
+  getParent?: (element: unknown) => unknown
+}
+
 /** A tree view. Like VS Code's, it is hidden until VS Code reports that it shows it. */
 export class FakeTreeView {
   visible = false
   disposed = false
+  /** The elements `reveal` showed, with its options. */
+  readonly revealed: Array<{ element: unknown, options?: { select?: boolean, focus?: boolean, expand?: boolean | number } }> = []
+  /** What VS Code would log instead, such as an element that `reveal` cannot find. */
+  readonly errors: string[] = []
   private readonly visibility = new EventEmitter<{ visible: boolean }>()
   readonly onDidChangeVisibility = this.visibility.event
 
@@ -175,6 +275,38 @@ export class FakeTreeView {
   setVisible(visible: boolean) {
     this.visible = visible
     this.visibility.fire({ visible })
+  }
+
+  /**
+   * Like VS Code's `ExtHostTreeView`, it follows `getParent` up to the root,
+   * then finds each element of that chain among the children of its parent
+   * by the ID of its tree item, or by its label without one. When an element
+   * cannot be found, VS Code logs an error and reveals nothing.
+   */
+  async reveal(element: unknown, options?: { select?: boolean, focus?: boolean, expand?: boolean | number }) {
+    const provider = this.options.treeDataProvider as FakeTreeDataProvider
+    if (typeof provider.getParent !== 'function')
+      throw new TypeError('Required registered TreeDataProvider to implement \'getParent\' method to access \'reveal\' method')
+    const handleOf = async (node: unknown) => {
+      const item = await provider.getTreeItem(node)
+      return item.id ?? String(item.label)
+    }
+    const chain = [element]
+    for (let parent = await provider.getParent(element); parent !== undefined && parent !== null; parent = await provider.getParent(parent))
+      chain.unshift(parent)
+    let parent: unknown
+    for (const node of chain) {
+      const handle = await handleOf(node)
+      const children = await provider.getChildren(parent)
+      const handles = await Promise.all(children.map(handleOf))
+      const index = handles.indexOf(handle)
+      if (index === -1) {
+        this.errors.push(`Cannot resolve tree item for element ${handle}`)
+        return
+      }
+      parent = children[index]
+    }
+    this.revealed.push({ element, options })
   }
 
   dispose() {
@@ -202,12 +334,47 @@ export const env = {
   },
 }
 
+/** Shows a notification and resolves with the button `fake.answer` clicks. */
+async function showMessage(severity: FakeMessage['severity'], message: string, items: string[]) {
+  const shown = { severity, message, items }
+  fake.messages.push(shown)
+  return fake.answer(shown)
+}
+
 export const window = {
   setStatusBarMessage: (text: string, timeout: number) => {
     fake.statusBarMessages.push({ text, timeout })
     return {
       dispose: () => {},
     }
+  },
+  showErrorMessage: async (message: string, ...items: string[]) => showMessage('error', message, items),
+  showWarningMessage: async (message: string, ...items: string[]) => showMessage('warning', message, items),
+  showInformationMessage: async (message: string, ...items: string[]) => showMessage('information', message, items),
+  withProgress: async <T>(
+    options: { location: ProgressLocation, title?: string, cancellable?: boolean },
+    task: (progress: { report: (value: { message?: string }) => void }, token: FakeProgress['token']) => Promise<T>,
+  ) => {
+    const progress = new FakeProgress(options)
+    fake.progress.push(progress)
+    try {
+      return await task({
+        report: value => progress.messages.push(value.message),
+      }, progress.token)
+    }
+    finally {
+      progress.finished = true
+    }
+  },
+  createStatusBarItem: (id: string, alignment: StatusBarAlignment, priority?: number) => {
+    const item = new FakeStatusBarItem(id, alignment, priority)
+    fake.statusBarItems.push(item)
+    return item
+  },
+  createTerminal: (options: { name?: string, cwd?: string }) => {
+    const terminal = new FakeTerminal(options)
+    fake.terminals.push(terminal)
+    return terminal
   },
   createOutputChannel: () => {
     const log = new FakeLog()
@@ -252,6 +419,7 @@ export const commands = {
       fake.contexts.set(args[0] as string, args[1])
       return undefined
     }
+    fake.executed.push({ command: id, args })
     return fake.commands.get(id)?.(...args)
   },
 }

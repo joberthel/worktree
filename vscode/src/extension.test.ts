@@ -2,7 +2,7 @@ import type * as vscode from 'vscode'
 import type { Environment, EnvironmentInfo } from './cli.js'
 import type { EnvironmentTree } from './tree.js'
 import { execFile } from 'node:child_process'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -17,7 +17,11 @@ let directory: string
 let repository: string
 let calls: string
 
-/** Writes an executable that answers like wt and appends each command line to `calls`. `wt info` reports `details`. */
+/**
+ * Writes an executable that answers like wt and appends each command line to
+ * `calls`. `wt info` reports `details`. `wt start`, `stop` and `restart` print
+ * a step on stderr, as wt does without a terminal, and complete.
+ */
 async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
   const path = join(directory, 'wt')
   await writeFile(path, [
@@ -26,6 +30,10 @@ async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
     `require('node:fs').appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n')`,
     `if (args[0] === '--version') console.log(JSON.stringify({ version: '1.5.0' }))`,
     `else if (args[0] === 'info') console.log(${JSON.stringify(JSON.stringify(details ?? null))})`,
+    `else if (['start', 'stop', 'restart'].includes(args[0])) {`,
+    `  process.stderr.write('Running ' + args[0] + ' in ' + process.cwd() + '\\n')`,
+    `  console.log(JSON.stringify({ name: args[1], action: args[0], completed: true }))`,
+    '}',
     `else console.log(${JSON.stringify(JSON.stringify(environments))})`,
   ].join('\n'))
   await chmod(path, 0o755)
@@ -213,17 +221,48 @@ describe('activate', () => {
     ])
   })
 
-  it('registers the commands of the rows', async () => {
+  it('registers every command that package.json declares, and the copy button of the tooltips', async () => {
+    const manifest = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8')) as { contributes: { commands: Array<{ command: string }> } }
     fake.configuration.set('wt.path', await fakeWt([]))
     start()
     expect([
       ...fake.commands.keys(),
-    ]).toEqual(expect.arrayContaining([
-      'wt.openUrl',
-      'wt.openInBrowser',
-      'wt.copyUrl',
-      'wt.copyVolumeName',
+    ].sort()).toEqual([
+      ...manifest.contributes.commands.map(({ command }) => command),
+      'wt.copyToClipboard',
+    ].sort())
+  })
+
+  it('stops an environment with wt stop in its repository, logs the progress, and refreshes it', async () => {
+    fake.configuration.set('wt.path', await fakeWt([environment]))
+    const { tree } = start()
+    await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(1))
+    const [node] = await tree.getChildren()
+    await fake.commands.get('wt.stop')?.(node)
+    expect(fake.progress.map(progress => progress.options.title)).toEqual(['Stopping feature/login'])
+    expect(fake.progress[0].messages).toEqual([`Running stop in ${await realpath(repository)}`])
+    expect(fake.logs[0].lines).toContain(`info Running stop in ${await realpath(repository)}`)
+    expect(fake.messages).toEqual([])
+    expect((await commandLines()).slice(2)).toEqual(['stop feature/login --format json', 'ls --format json'])
+  })
+
+  it('shows the environment of this window in the status bar and reveals it in the view on a click', async () => {
+    fake.configuration.set('wt.path', await fakeWt([
+      { ...environment, path: repository },
     ]))
+    const { view, tree } = start()
+    await vi.waitFor(() => expect(fake.statusBarItems[0].visible).toBe(true))
+    const [item] = fake.statusBarItems
+    expect(item.text).toBe('$(circle-filled) feature/login')
+    expect(fake.contexts.get('wt.currentEnvironment')).toBe('environment.running.path.current')
+    const command = item.command as { command: string }
+    await fake.commands.get(command.command)?.()
+    expect(view?.revealed).toEqual([
+      {
+        element: tree.current(),
+        options: { select: true, focus: true },
+      },
+    ])
   })
 
   it('gives back everything it registered', async () => {
@@ -233,6 +272,7 @@ describe('activate', () => {
       subscription.dispose()
     expect(fake.commands.size).toBe(0)
     expect(fake.treeViews.size).toBe(0)
+    expect(fake.statusBarItems[0].disposed).toBe(true)
     expect(fake.logs[0].disposed).toBe(true)
     expect(deactivate()).toBeUndefined()
   })
