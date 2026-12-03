@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.5.0](https://github.com/joberthel/worktree/compare/worktree-v1.4.0...worktree-v1.5.0) (2026-12-03)
+
+
+### Features
+
+* add volumes.pause_source for consistent volume copies ([#37](https://github.com/joberthel/worktree/issues/37)) ([25fe20d](https://github.com/joberthel/worktree/commit/25fe20df5ab412cfd2ec2aa8024f69f56c6f03f9))
+* add wt path and a shell function for wt cd ([#35](https://github.com/joberthel/worktree/issues/35)) ([f8d61bc](https://github.com/joberthel/worktree/commit/f8d61bc017b2f46672c6c15f7079068504419c47))
+* take over locks of killed commands and add wt unlock ([#36](https://github.com/joberthel/worktree/issues/36)) ([aa54647](https://github.com/joberthel/worktree/commit/aa54647d03d8951a673d1889a8df39bf534a84cd))
+
+
+### Bug Fixes
+
+* keep test helpers out of the npm package ([#29](https://github.com/joberthel/worktree/issues/29)) ([1a0b453](https://github.com/joberthel/worktree/commit/1a0b453afb6544fcd745733b03a73efca675a97c))
+
+
+### Performance Improvements
+
+* cache repository lookups for the duration of a command ([#33](https://github.com/joberthel/worktree/issues/33)) ([35bc5b2](https://github.com/joberthel/worktree/commit/35bc5b2754fd69d3d6ae20495ed4c4435e08b3d3))
+* clone volumes in parallel and read Docker statuses once in wt ls ([#34](https://github.com/joberthel/worktree/issues/34)) ([425bb2c](https://github.com/joberthel/worktree/commit/425bb2c669d4ecf53ece68ec2d62aa396e664a2c))
+
 ## [1.4.0](https://github.com/joberthel/worktree/compare/worktree-v1.3.0...worktree-v1.4.0) (2026-12-02)
 
 
