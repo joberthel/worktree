@@ -10,8 +10,22 @@ describe('worktree configuration', () => {
     expect(parseConfig({})).toEqual({
       worktrees: { directory: '../worktrees' },
       copy: [],
+      volumes: { pause_source: false },
       hooks: {},
     })
+  })
+
+  it('pauses the source containers during volume copies only when asked', () => {
+    expect(parseConfig({
+      volumes: { pause_source: true },
+    }).volumes).toEqual({ pause_source: true })
+    expect(parseConfig({ volumes: {} }).volumes).toEqual({ pause_source: false })
+    expect(() => parseConfig({
+      volumes: { pause_source: 'yes' },
+    })).toThrow(/pause_source/)
+    expect(() => parseConfig({
+      volumes: { pause: true },
+    })).toThrow(/pause/)
   })
 
   it('rejects unknown keys and unsafe paths', () => {
@@ -42,6 +56,7 @@ describe('worktree configuration', () => {
     })).toEqual({
       worktrees: { directory: '../worktrees' },
       copy: ['vendor', 'public/uploads'],
+      volumes: { pause_source: false },
       hooks: {
         worktree: { before_create: 'scripts/before.sh' },
       },
@@ -121,6 +136,7 @@ describe('worktree configuration', () => {
       expect(await loadConfig(root)).toEqual({
         worktrees: { directory: '../trees' },
         copy: ['vendor'],
+        volumes: { pause_source: false },
         hooks: {
           worktree: { before_create: 'scripts/setup.sh' },
         },
@@ -137,6 +153,7 @@ describe('worktree configuration', () => {
       await expect(loadConfig(root)).resolves.toEqual({
         worktrees: { directory: '../worktrees' },
         copy: [],
+        volumes: { pause_source: false },
         hooks: {},
       })
     }
@@ -158,7 +175,12 @@ describe('worktree configuration', () => {
 
   it('accepts empty documents and sections and normalizes trailing slashes', () => {
     expect(parseConfig(null)).toEqual(parseConfig({}))
-    expect(parseConfig({ worktrees: null, copy: null, hooks: null })).toEqual(parseConfig({}))
+    expect(parseConfig({
+      worktrees: null,
+      copy: null,
+      volumes: null,
+      hooks: null,
+    })).toEqual(parseConfig({}))
     expect(parseConfig({
       copy: ['folder/'],
     }).copy).toEqual(['folder'])
@@ -179,7 +201,7 @@ describe('worktree configuration', () => {
     })).toThrow()
   })
 
-  it('accepts a host checkout but not alongside a worktree directory', () => {
+  it('accepts a host checkout but not alongside the settings of the host checkout', () => {
     expect(parseConfig({
       host: { path: '../host', from: 'main' },
     }).host).toEqual({ path: '../host', from: 'main' })
@@ -189,7 +211,11 @@ describe('worktree configuration', () => {
     expect(() => parseConfig({
       host: { path: '../host' },
       worktrees: { directory: '../trees' },
-    })).toThrow('worktrees: cannot be combined with host')
+    })).toThrow('worktrees: cannot be combined with host; the host checkout\'s .wt.yml sets the worktree directory')
+    expect(() => parseConfig({
+      host: { path: '../host' },
+      volumes: { pause_source: true },
+    })).toThrow('volumes: cannot be combined with host; the host checkout\'s .wt.yml sets how volumes are cloned')
   })
 
   it('includes the config filename and invalid field in errors', async () => {

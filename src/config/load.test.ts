@@ -7,6 +7,7 @@ import { configPath, loadConfig } from './load.js'
 const defaults = {
   worktrees: { directory: '../worktrees' },
   copy: [],
+  volumes: { pause_source: false },
   hooks: {},
 }
 

@@ -6,7 +6,7 @@
   "type": "object",
   "properties": {
     "host": {
-      "description": "Runs this repository inside the Docker environment of a host repository. Cannot be combined with `worktrees`.",
+      "description": "Runs this repository inside the Docker environment of a host repository. Cannot be combined with `worktrees` or `volumes`.",
       "type": "object",
       "properties": {
         "path": {
@@ -57,6 +57,28 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "volumes": {
+      "description": "How the named Docker volumes of the source project are cloned.",
+      "default": {
+        "pause_source": false
+      },
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "pause_source": {
+              "default": false,
+              "description": "Pauses the running containers that mount a source volume while `wt create` and `wt reset` copy the volumes, for a crash-consistent copy. These services do not respond until the copy has finished.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         {
           "type": "null"
@@ -200,9 +222,19 @@
   },
   "additionalProperties": false,
   "not": {
-    "required": [
-      "host",
-      "worktrees"
+    "anyOf": [
+      {
+        "required": [
+          "host",
+          "worktrees"
+        ]
+      },
+      {
+        "required": [
+          "host",
+          "volumes"
+        ]
+      }
     ]
   }
 }

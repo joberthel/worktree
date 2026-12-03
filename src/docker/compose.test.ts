@@ -21,6 +21,7 @@ describe('compose resources', () => {
   let base: string
   let cwd: string
   const owner = { repositoryId: 'repo', name: 'feature' }
+  const copy = { image: 'copy-image', pauseSource: false }
 
   beforeEach(async () => {
     vi.resetAllMocks()
@@ -237,7 +238,7 @@ describe('compose resources', () => {
 
   it('refuses to clone into a volume that reports no labels', async () => {
     mocks.run.mockResolvedValue('')
-    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', vi.fn())).rejects.toThrow('ownership labels do not match')
+    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, copy, vi.fn())).rejects.toThrow('ownership labels do not match')
     expect(mocks.run.mock.calls.some(call => call[1][0] === 'run')).toBe(false)
   })
 
@@ -248,8 +249,8 @@ describe('compose resources', () => {
       return 'stable source metadata'
     })
     const record = vi.fn()
-    const first = await cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)
-    const second = await cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)
+    const first = await cloneNamedVolumes({ db: 'original' }, owner, cwd, copy, record)
+    const second = await cloneNamedVolumes({ db: 'original' }, owner, cwd, copy, record)
     expect(first.db).not.toBe(second.db)
     expect(record).toHaveBeenCalledWith(first.db, first)
     expect(mocks.run).toHaveBeenCalledWith('docker', expect.arrayContaining([
@@ -259,10 +260,11 @@ describe('compose resources', () => {
       'copy-image',
       expect.stringContaining('pipefail'),
     ]), cwd, expect.anything())
+    expect(mocks.run.mock.calls.some(call => ['ps', 'pause'].includes(call[1][0]))).toBe(false)
     mocks.run.mockResolvedValue('{}')
-    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)).rejects.toThrow('ownership labels')
+    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, copy, record)).rejects.toThrow('ownership labels')
     mocks.run.mockResolvedValueOnce('before').mockResolvedValueOnce('').mockResolvedValueOnce('{"com.wt.repository":"repo","com.wt.worktree":"feature"}').mockResolvedValueOnce('').mockResolvedValueOnce('after')
-    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, 'copy-image', record)).rejects.toThrow('changed during the copy')
+    await expect(cloneNamedVolumes({ db: 'original' }, owner, cwd, copy, record)).rejects.toThrow('Source volume original was removed or recreated while it was being cloned.')
   })
 
   describe('cloning several volumes', () => {
@@ -338,7 +340,7 @@ describe('compose resources', () => {
         await flush()
         saving--
       })
-      const clone = cloneNamedVolumes(sources, owner, cwd, 'copy-image', record)
+      const clone = cloneNamedVolumes(sources, owner, cwd, copy, record)
       const progress = track(clone)
       await vi.waitFor(() => expect(docker.copies).toHaveLength(3))
       await flush()
@@ -371,9 +373,43 @@ describe('compose resources', () => {
       expect(docker.mostRunning()).toBe(3)
     })
 
-    it('clones nothing without source volumes', async () => {
+    it('pauses the containers that use the source volumes from before the first copy until the last has finished', async () => {
+      const docker = holdCopies()
+      const answer = mocks.run.getMockImplementation()!
+      mocks.run.mockImplementation(async (bin: string, args: string[]) => {
+        if (args[0] === 'ps')
+          return 'app\nsearch'
+        if (['pause', 'unpause'].includes(args[0]))
+          docker.log.push(args.join(' '))
+        return answer(bin, args)
+      })
+      const clone = cloneNamedVolumes(sources, owner, cwd, { ...copy, pauseSource: true }, vi.fn())
+      for (let copied = 0; copied < 5; copied++) {
+        await vi.waitFor(() => expect(docker.copies.length).toBeGreaterThan(copied))
+        expect(docker.log).not.toContain('unpause app search')
+        docker.copies[copied].finish()
+      }
+      const mapping = await clone
+      expect(mocks.run).toHaveBeenCalledWith('docker', [
+        'ps',
+        '--quiet',
+        '--no-trunc',
+        '--filter',
+        'status=running',
+        ...Object.values(sources).flatMap(volume => ['--filter', `volume=${volume}`]),
+      ], cwd)
+      expect(docker.log).toEqual([
+        ...Object.values(mapping).map(target => `create ${target}`),
+        'pause app',
+        'pause search',
+        ...Object.entries(sources).map(([name, source]) => `copy ${source} into ${mapping[name]}`),
+        'unpause app search',
+      ])
+    })
+
+    it('clones and pauses nothing without source volumes', async () => {
       const record = vi.fn()
-      await expect(cloneNamedVolumes({}, owner, cwd, 'copy-image', record)).resolves.toEqual({})
+      await expect(cloneNamedVolumes({}, owner, cwd, { ...copy, pauseSource: true }, record)).resolves.toEqual({})
       expect(record).not.toHaveBeenCalled()
       expect(mocks.run).not.toHaveBeenCalled()
     })
@@ -387,7 +423,7 @@ describe('compose resources', () => {
         return answer(bin, args)
       })
       const record = vi.fn()
-      await expect(cloneNamedVolumes(sources, owner, cwd, 'copy-image', record)).rejects.toThrow('No such volume: source-cache')
+      await expect(cloneNamedVolumes(sources, owner, cwd, copy, record)).rejects.toThrow('No such volume: source-cache')
       const recorded = record.mock.calls.map(([volume]) => volume as string)
       expect(recorded).toHaveLength(3)
       expect(docker.log).toEqual(recorded.slice(0, 2).map(volume => `create ${volume}`))
@@ -395,7 +431,7 @@ describe('compose resources', () => {
 
     it('starts no further copies after a copy fails and throws the first error once the running copies settle', async () => {
       const docker = holdCopies()
-      const clone = cloneNamedVolumes(sources, owner, cwd, 'copy-image', vi.fn())
+      const clone = cloneNamedVolumes(sources, owner, cwd, copy, vi.fn())
       const progress = track(clone)
       await vi.waitFor(() => expect(docker.copies).toHaveLength(3))
       const failure = new Error('copy of search failed')
@@ -415,7 +451,7 @@ describe('compose resources', () => {
       const docker = holdCopies()
       const controller = new AbortController()
       const interrupted = new Error('Interrupted by SIGINT.')
-      const clone = withOperationSignal(controller.signal, async () => cloneNamedVolumes(sources, owner, cwd, 'copy-image', vi.fn()))
+      const clone = withOperationSignal(controller.signal, async () => cloneNamedVolumes(sources, owner, cwd, copy, vi.fn()))
       const progress = track(clone)
       await vi.waitFor(() => expect(docker.copies).toHaveLength(3))
       controller.abort(interrupted)

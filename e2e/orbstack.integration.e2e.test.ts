@@ -1,10 +1,10 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 const execFileAsync = promisify(execFile)
 const enabled = process.env.WT_DOCKER_INTEGRATION === '1' || process.env.WT_ORBSTACK_INTEGRATION === '1'
@@ -61,6 +61,43 @@ async function anonymousVolume(container: string) {
     'inspect',
     '--format',
     '{{range .Mounts}}{{if eq .Destination "/anonymous"}}{{.Name}}{{end}}{{end}}',
+    container,
+  ], root)
+}
+
+/**
+ * Streams the pause and unpause events of `containers` until `stop` is
+ * called. A stream sees every event, while Docker keeps only the latest ones
+ * for `docker events --since`.
+ */
+function watchPauses(containers: string[]) {
+  const events = spawn('docker', [
+    'events',
+    '--format',
+    '{{.Actor.ID}} {{.Action}}',
+    '--filter',
+    'event=pause',
+    '--filter',
+    'event=unpause',
+    ...containers.flatMap(container => ['--filter', `container=${container}`]),
+  ], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  let output = ''
+  events.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    output += chunk
+  })
+  return {
+    actions: (container: string) => output.split('\n').filter(line => line.startsWith(container)).map(line => line.split(' ')[1]),
+    stop: () => events.kill(),
+  }
+}
+
+async function containerState(container: string) {
+  return command('docker', [
+    'inspect',
+    '--format',
+    '{{.State.Status}}',
     container,
   ], root)
 }
@@ -129,6 +166,7 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     if (!base)
       return
     await wt(['rm', 'feat/foo', '--force']).catch(() => undefined)
+    await wt(['rm', 'paused', '--force']).catch(() => undefined)
     await wt(['rm', 'second', '--force']).catch(() => undefined)
     await wt(['rm', 'feature', '--force']).catch(() => undefined)
     if (sourceProject) {
@@ -291,4 +329,35 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     expect(await wt(['rm', 'feat/foo', '--force'])).toContain('Removed feat/foo')
     await expect(readFile(join(root, '.git', 'wt', 'feat%2Ffoo.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
   }, 180_000)
+
+  it('pauses the running source containers that use the copied volumes and leaves paused ones alone', async () => {
+    const config = await readFile(join(root, '.wt.yml'), 'utf8')
+    await writeFile(join(root, '.wt.yml'), `${config}volumes:\n  pause_source: true\n`)
+    const app = await compose(['ps', '-q', 'app'])
+    const worker = await compose(['ps', '-q', 'worker'])
+    const pauses = watchPauses([app, worker])
+    try {
+      await command('docker', ['pause', worker], root)
+      await vi.waitFor(() => expect(pauses.actions(worker)).toEqual(['pause']), { timeout: 10_000 })
+      // The source after_create hook runs docker compose exec in app, which fails while app is paused.
+      await wt(['create', 'paused'])
+      await vi.waitFor(() => expect(pauses.actions(app)).toEqual(['pause', 'unpause']), { timeout: 10_000 })
+      expect(pauses.actions(worker)).toEqual(['pause'])
+      expect(await containerState(worker)).toBe('paused')
+      expect(await worktreeDocker('paused', 'exec', '-T', 'app', 'cat', '/data/.hidden')).toBe('source')
+
+      await command('docker', ['unpause', worker], root)
+      await wt(['reset', 'paused', '--force'])
+      await vi.waitFor(() => expect(pauses.actions(worker)).toEqual(['pause', 'unpause', 'pause', 'unpause']), { timeout: 10_000 })
+      expect(pauses.actions(app)).toEqual(['pause', 'unpause', 'pause', 'unpause'])
+      expect(await containerState(app)).toBe('running')
+      expect(await containerState(worker)).toBe('running')
+      expect(await worktreeDocker('paused', 'exec', '-T', 'app', 'cat', '/data/.hidden')).toBe('source')
+      await wt(['rm', 'paused', '--force'])
+    }
+    finally {
+      pauses.stop()
+      await writeFile(join(root, '.wt.yml'), config)
+    }
+  }, 240_000)
 })

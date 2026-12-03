@@ -13,7 +13,7 @@ description: Use the wt CLI to give a task its own Git worktree with an isolated
 - `wt rm` and `wt reset` destroy data. Never pass `--force` until the user has agreed. First run the command with `--dry-run`, show the user its `plan`, and ask.
 - Only remove or reset worktrees you created in this task, unless the user names one.
 - Manage environments only with `wt`. Do not run `git worktree remove`, `docker compose down -v`, or `docker volume rm` on them, and do not edit the state in `.git/wt`.
-- `wt create` and `wt reset` copy volumes and run setup hooks, which can take minutes. Give them a long timeout and do not run two `wt` commands on the same repository at once.
+- `wt create` and `wt reset` copy volumes and run setup hooks, which can take minutes. Give them a long timeout and do not run two `wt` commands on the same repository at once. If `.wt.yml` sets `volumes.pause_source`, the source services do not respond while the volumes are copied.
 
 ## Workflow
 

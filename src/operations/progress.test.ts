@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { hookLabel, outputReporter, runStep } from './progress.js'
+import { cloneLabel, hookLabel, outputReporter, runStep } from './progress.js'
 
 describe('operation progress reporting', () => {
   it('reports when an operation starts and completes', async () => {
@@ -34,6 +34,11 @@ describe('operation progress reporting', () => {
     expect(hookLabel('worktree.before_create', 'scripts/before.sh')).toBe('Running worktree.before_create hook (scripts/before.sh)')
     expect(hookLabel('worktree.after_create', { script: 'echo ready' })).toBe('Running worktree.after_create hook (inline script)')
     expect(hookLabel('source.after_create', 'scripts/notify.sh')).toBe('Running source.after_create hook (scripts/notify.sh)')
+  })
+
+  it('tells whether live writes can reach a volume clone', () => {
+    expect(cloneLabel('Cloning fresh Docker volumes', false)).toBe('Cloning fresh Docker volumes (live writes may cause inconsistent data)')
+    expect(cloneLabel('Cloning fresh Docker volumes', true)).toBe('Cloning fresh Docker volumes (source containers paused)')
   })
 
   it('forwards hook output through progress and omits the handler without a reporter', () => {

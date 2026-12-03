@@ -20,7 +20,7 @@ hooks:
         docker compose exec -T web bin/console plugin:install --activate --reinstall SwagExample
 ```
 
-`host.path` is absolute or relative to the nested checkout. `host` cannot be combined with `worktrees`, because the host's configuration sets the worktree directory. The host checkout must not set `host` itself.
+`host.path` is absolute or relative to the nested checkout. `host` cannot be combined with `worktrees` or `volumes`, because the host's configuration sets the worktree directory and how volumes are cloned. The host checkout must not set `host` itself.
 
 ## Creating a worktree
 

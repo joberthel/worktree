@@ -30,12 +30,21 @@ const host = z.object({
   from: z.string().min(1).optional().meta({ description: 'Host ref to check out. Defaults to the host checkout\'s HEAD.' }),
 }).strict()
 
+/** Keys that a nested repository leaves to its host checkout's .wt.yml, with what they set. */
+export const hostKeys = {
+  worktrees: 'the worktree directory',
+  volumes: 'how volumes are cloned',
+}
+
 export const configSchema = z.object({
-  host: host.optional().meta({ description: 'Runs this repository inside the Docker environment of a host repository. Cannot be combined with `worktrees`.' }),
+  host: host.optional().meta({ description: 'Runs this repository inside the Docker environment of a host repository. Cannot be combined with `worktrees` or `volumes`.' }),
   worktrees: z.preprocess(emptySection, z.object({
     directory: z.string().min(1).refine(value => !value.startsWith('~'), 'use an absolute path or a path relative to the main checkout').default('../worktrees').meta({ description: 'Where worktrees are created, absolute or relative to the main checkout.' }),
   }).strict().default({ directory: '../worktrees' })).meta({ description: 'Worktree placement.' }),
   copy: z.preprocess(emptySection, z.array(relativePath).default([])).meta({ description: 'Relative files and directories copied from the source checkout into each new worktree. Entries must not overlap.' }),
+  volumes: z.preprocess(emptySection, z.object({
+    pause_source: z.boolean().default(false).meta({ description: 'Pauses the running containers that mount a source volume while `wt create` and `wt reset` copy the volumes, for a crash-consistent copy. These services do not respond until the copy has finished.' }),
+  }).strict().default({ pause_source: false })).meta({ description: 'How the named Docker volumes of the source project are cloned.' }),
   hooks: z.preprocess(emptySection, z.object({
     worktree: hookGroup('Hooks that run in the new worktree.'),
     source: hookGroup('Hooks that run in the source checkout.'),
@@ -59,8 +68,12 @@ export type WtConfig = z.infer<typeof configSchema>
 export type Hook = z.infer<typeof hook>
 
 export function parseConfig(input: unknown): WtConfig {
-  if (typeof input === 'object' && input !== null && 'host' in input && 'worktrees' in input)
-    throw new Error('worktrees: cannot be combined with host; the host checkout\'s .wt.yml sets the worktree directory')
+  if (typeof input === 'object' && input !== null && 'host' in input) {
+    for (const [key, setting] of Object.entries(hostKeys)) {
+      if (key in input)
+        throw new Error(`${key}: cannot be combined with host; the host checkout's .wt.yml sets ${setting}`)
+    }
+  }
   const result = configSchema.safeParse(input ?? {})
   if (!result.success)
     throw new Error(z.prettifyError(result.error))

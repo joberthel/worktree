@@ -30,6 +30,15 @@ Both errors name the lock file and its owner: the PID, its start time and the `w
 
 If a worktree's services fail to start because a port or container name is already in use, the Compose file pins them. Use dynamic host ports, for example `"8000"` instead of `"8000:8000"` or a port from an environment variable copied with `copy`, and leave out fixed `container_name` values.
 
+## Source containers stay paused
+
+With [`volumes.pause_source`](configuration.md#volumespause_source), `wt create` and `wt reset` pause the source containers that use the copied volumes, and unpause them when the copy has ended, also after a failure or Ctrl+C. If `wt` is killed before that, for example with `kill -9` or by closing its terminal, the containers stay paused and their services do not respond. Find and unpause them:
+
+```sh
+docker ps --filter status=paused
+docker unpause <container>...
+```
+
 ## Reusing the branch of a removed worktree
 
 `wt rm` keeps the branch. Create a new worktree on it with:

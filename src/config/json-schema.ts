@@ -1,6 +1,6 @@
 import type { JSONSchema } from 'zod/v4/core'
 import { z } from 'zod'
-import { configSchema } from './schema.js'
+import { configSchema, hostKeys } from './schema.js'
 
 export const configSchemaUrl = 'https://unpkg.com/@joberthel/worktree@1/schema/wt.schema.json'
 
@@ -35,7 +35,9 @@ export function configJsonSchema(): JSONSchema.BaseSchema {
     description: 'Configuration for wt, read from .wt.yml at the root of the source checkout.',
     ...schema,
     not: {
-      required: ['host', 'worktrees'],
+      anyOf: Object.keys(hostKeys).map(key => ({
+        required: ['host', key],
+      })),
     },
   }
 }
