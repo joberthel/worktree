@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 import { commandOptions, commands, extractWorkingDir, isCommand, isFormat, parseOptions, requestedFormat, shells, UsageError, workingDirectory } from './cli-spec.js'
 import { complete, completionScripts, formatCompletion } from './completion.js'
 import { errorCode, WtError } from './errors.js'
-import { listBranches } from './git/repository.js'
+import { listBranches, withRepositoryCache } from './git/repository.js'
 import { hasListFilter, matchesListFilter, parseListFilter } from './list-filter.js'
 import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './operations/commands.js'
 import { formatDryRun } from './operations/confirmation.js'
@@ -467,7 +467,7 @@ process.stdout.on('error', (error) => {
     throw error
 })
 try {
-  await withOperationSignal(controller.signal, async () => main(process.argv.slice(2), controller.signal, interrupt))
+  await withOperationSignal(controller.signal, async () => withRepositoryCache(async () => main(process.argv.slice(2), controller.signal, interrupt)))
 }
 catch (error) {
   const reason: unknown = controller.signal.aborted ? controller.signal.reason : error
