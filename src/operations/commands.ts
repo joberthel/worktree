@@ -54,10 +54,10 @@ export async function listEnvironments(cwd: string) {
     listedEnvironments(cwd),
     projectUrls(cwd),
   ])
-  return rows.map(row => ({
+  return Promise.all(rows.map(async row => ({
     ...row,
-    url: url(row.projectName),
-  }))
+    url: await url(row.projectName),
+  })))
 }
 
 async function listedEnvironments(cwd: string) {

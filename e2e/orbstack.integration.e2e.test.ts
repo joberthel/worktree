@@ -117,6 +117,33 @@ async function checkResetRecovery() {
   expect(await featureData()).toBe('refreshed')
 }
 
+/**
+ * Checks that wt info lists the containers of feature in the order of the
+ * Compose files, with a one-off container after the numbered one of its
+ * service, and that on OrbStack the service that comes first in the files
+ * gives the main URL: app.feature.orb.local, although admin.feature.orb.local
+ * has the same depth and sorts first.
+ */
+async function checkServiceOrder() {
+  const services = async () => (JSON.parse(await wt(['info', 'feature', '--format', 'json'])) as { containers: { name: string, service: string }[] }).containers
+  expect((await services()).map(({ service }) => service)).toEqual(['worker', 'app', 'built', 'admin'])
+  await worktreeDocker('feature', 'run', '-d', 'worker', 'sleep', '600')
+  const containers = await services()
+  expect(containers.map(({ service }) => service)).toEqual([
+    'worker',
+    'worker',
+    'app',
+    'built',
+    'admin',
+  ])
+  expect(containers[1].name).toMatch(/-worker-run-/)
+  await command('docker', ['rm', '--force', containers[1].name], root)
+  if (await command('docker', ['info', '--format', '{{.OperatingSystem}}'], root) === 'OrbStack') {
+    const listed = JSON.parse(await wt(['ls', '--format', 'json'])) as { name: string, url: string | null }[]
+    expect(listed.find(({ name }) => name === 'feature')?.url).toMatch(/^https?:\/\/app\.feature\.orb\.local$/)
+  }
+}
+
 describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
   beforeAll(async () => {
     base = await mkdtemp(join(tmpdir(), 'wt-docker-'))
@@ -133,8 +160,10 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     await writeFile(join(root, '.gitignore'), 'runtime/\nsource-after-*\n')
     await writeFile(join(root, '.env'), 'REQUIRE_BEFORE=no\n')
     await writeFile(join(root, '.wt.yml'), `worktrees:\n  directory: ../${basename(worktrees)}\ncopy:\n  - integration-data\n  - .env\n  - compose.override.yml\nhooks:\n  worktree:\n    before_create: ./scripts/before-start.sh\n    after_create: ./scripts/after-start.sh\n  source:\n    after_create:\n      script: |\n        set -eu\n        test -f "$WORKTREE_PATH/runtime/after"\n        if [ -n "$(docker compose ps -q app)" ]; then docker compose exec -T app true; fi\n        test "$COMPOSE_PROJECT_NAME" = "$SOURCE_COMPOSE_PROJECT_NAME"\n        printf '%s' "$WORKTREE_NAME" > "source-after-$WORKTREE_NAME"\n`)
-    await writeFile(join(root, 'compose.yml'), `services:\n  app:\n    image: nginx:1.27-alpine\n    stop_grace_period: 1s\n    command: ["/bin/sh", "-c", 'if [ "$REQUIRE_BEFORE" = yes ]; then test -f /runtime/before; fi; exec nginx -g "daemon off;"']\n    environment:\n      REQUIRE_BEFORE: \${REQUIRE_BEFORE:-no}\n    volumes:\n      - dbdata:/data\n      - /anonymous\n      - shared:/shared\n      - ./runtime:/runtime\n    ports:\n      - "80"\n  built:\n    build: .\n    command: ["true"]\n  worker:\n    image: alpine:3.20\n    stop_grace_period: 1s\n    command: ["sleep", "3600"]\n    volumes:\n      - shared:/shared\n      - cache:/cache\nvolumes:\n  dbdata:\n    driver: local\n  shared:\n  cache:\n`)
-    await writeFile(join(root, 'compose.override.yml'), `services:\n  app:\n    environment:\n      CONFIG_MARKER: source\n    labels:\n      - dev.orbstack.domains=app.TEST_DOMAIN.orb.local,de.TEST_DOMAIN.orb.local\n`)
+    // The services are not in alphabetical order, so wt info shows the order of the files.
+    await writeFile(join(root, 'compose.yml'), `services:\n  worker:\n    image: alpine:3.20\n    stop_grace_period: 1s\n    command: ["sleep", "3600"]\n    volumes:\n      - shared:/shared\n      - cache:/cache\n  app:\n    image: nginx:1.27-alpine\n    stop_grace_period: 1s\n    command: ["/bin/sh", "-c", 'if [ "$REQUIRE_BEFORE" = yes ]; then test -f /runtime/before; fi; exec nginx -g "daemon off;"']\n    environment:\n      REQUIRE_BEFORE: \${REQUIRE_BEFORE:-no}\n    volumes:\n      - dbdata:/data\n      - /anonymous\n      - shared:/shared\n      - ./runtime:/runtime\n    ports:\n      - "80"\n  built:\n    build: .\n    command: ["true"]\nvolumes:\n  dbdata:\n    driver: local\n  shared:\n  cache:\n`)
+    // admin is first defined in the override, and its domain has the depth of app's.
+    await writeFile(join(root, 'compose.override.yml'), `services:\n  app:\n    environment:\n      CONFIG_MARKER: source\n    labels:\n      - dev.orbstack.domains=app.TEST_DOMAIN.orb.local,de.TEST_DOMAIN.orb.local\n  admin:\n    image: alpine:3.20\n    stop_grace_period: 1s\n    command: ["sleep", "3600"]\n    labels:\n      - dev.orbstack.domains=admin.TEST_DOMAIN.orb.local\n`)
     await writeFile(join(root, 'Dockerfile'), 'FROM alpine:3.20\n')
     await mkdir(join(root, 'scripts'), { recursive: true })
     await mkdir(join(root, 'integration-data'), { recursive: true })
@@ -195,6 +224,7 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     expect(metadata).toMatch(/123:456:750\s+123:456:640\s+source/)
     expect(await worktreeDocker('feature', 'exec', '-T', 'worker', 'cat', '/shared/shared.txt')).toBe('shared-source')
     expect(await worktreeDocker('feature', 'exec', '-T', 'worker', 'cat', '/cache/marker')).toBe('retained')
+    await checkServiceOrder()
     if (process.env.WT_ORBSTACK_REQUIRE_DOMAINS === '1') {
       const html = await command('curl', [
         '--noproxy',
@@ -214,8 +244,6 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
           expect.stringMatching(/^https?:\/\/de\.feature\.orb\.local$/),
         ],
       })
-      const listed = JSON.parse(await wt(['ls', '--format', 'json'])) as { name: string, url: string | null }[]
-      expect(listed.find(({ name }) => name === 'feature')?.url).toMatch(/^https?:\/\/app\.feature\.orb\.local$/)
     }
     await worktreeDocker('feature', 'exec', '-T', 'app', 'sh', '-c', 'printf changed > /data/.hidden')
     expect(await composeExec('app', 'cat', '/data/.hidden')).toBe('source')

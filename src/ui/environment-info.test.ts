@@ -1,4 +1,4 @@
-import type { ContainerInfo } from '../operations/manage.js'
+import type { ContainerInfo } from '../docker/containers.js'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { containerIndicator, formatEnvironmentInfo } from './environment-info.js'

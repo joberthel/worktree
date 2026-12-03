@@ -1,4 +1,4 @@
-import type { ContainerInfo } from '../operations/manage.js'
+import type { ContainerInfo } from '../docker/containers.js'
 import { portAddress } from '../docker/ports.js'
 import { colorize } from './format-status.js'
 

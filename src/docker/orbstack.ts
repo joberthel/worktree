@@ -1,5 +1,7 @@
+import type { ComposeFiles } from './service-order.js'
 import { run } from '../operations/process.js'
 import { docker } from './compose.js'
+import { composeFilesFormat, parseComposeFiles, serviceOrderReader, servicePosition } from './service-order.js'
 
 /** Container label that gives a container custom OrbStack domains. */
 export const domainsLabel = 'dev.orbstack.domains'
@@ -62,37 +64,56 @@ export function containerAddresses(
   }))
 }
 
+/** A custom domain of a container, with what ranks it as a project's main URL. */
+interface Domain {
+  domain: string
+  /** Position of the domain in its container's label. */
+  position: number
+  service: string
+  files: ComposeFiles
+}
+
 /**
  * The main URL of each Compose project: its custom domain closest to the
  * root, so `shop.orb.local` wins over `admin.shop.orb.local`. Among domains
- * of equal depth, the one listed first in its label wins.
+ * of equal depth, the one of the service that comes first in the Compose
+ * files wins, then the one listed first in its label. Services the files do
+ * not name come after the others. The files are read only when domains of
+ * several services tie.
  */
-export async function projectUrls(cwd: string): Promise<(project: string) => string | undefined> {
+export async function projectUrls(cwd: string): Promise<(project: string) => Promise<string | undefined>> {
   const network = await orbstackNetwork(cwd)
   if (network === undefined)
-    return () => undefined
+    return async () => undefined
   const output = await docker([
     'ps',
     '-a',
     '--filter',
     `label=${domainsLabel}`,
     '--format',
-    `{{.Label "com.docker.compose.project"}}\t{{.Label "${domainsLabel}"}}`,
+    `{{.Label "com.docker.compose.project"}}\t{{.Label "com.docker.compose.service"}}\t${composeFilesFormat}\t{{.Label "${domainsLabel}"}}`,
   ], cwd)
-  const domains = new Map<string, { domain: string, position: number }[]>()
+  const domains = new Map<string, Domain[]>()
   for (const line of output.split('\n').filter(Boolean)) {
-    const [project, label = ''] = line.split('\t')
+    const [project, service = '', workingDir, configFiles, label = ''] = line.split('\t')
+    const files = parseComposeFiles(workingDir, configFiles)
     domains.set(project, [
       ...domains.get(project) ?? [],
-      ...parseDomains(label).map((domain, position) => ({ domain, position })),
+      ...parseDomains(label).map((domain, position) => ({ domain, position, service, files })),
     ])
   }
+  const readServiceOrder = serviceOrderReader()
   const depth = (domain: string) => domain.split('.').length
-  return (project) => {
-    const [main] = [
-      ...domains.get(project) ?? [],
-    ].sort((a, b) =>
-      depth(a.domain) - depth(b.domain) || a.position - b.position || a.domain.localeCompare(b.domain))
+  return async (project) => {
+    const candidates = domains.get(project) ?? []
+    const closest = Math.min(...candidates.map(({ domain }) => depth(domain)))
+    const tied = candidates.filter(({ domain }) => depth(domain) === closest)
+    const order = new Set(tied.map(({ service }) => service)).size > 1
+      ? await readServiceOrder(candidates.map(({ files }) => files))
+      : []
+    const position = servicePosition(order)
+    const [main] = tied.sort((a, b) =>
+      position(a.service) - position(b.service) || a.position - b.position || a.domain.localeCompare(b.domain))
     return main === undefined
       ? undefined
       : `${network.scheme}://${main.domain}`

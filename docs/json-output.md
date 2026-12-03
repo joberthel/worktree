@@ -80,8 +80,19 @@ One object for the environment:
 | `name`, `branch`, `path`, `status`, `projectName` | As for `wt ls`. |
 | `error` | The error of the last failed create or reset, or `null`. |
 | `host` | For a [nested repository](nested-repositories.md), the host worktree as `{ "name", "path" }`. Otherwise `null`. |
-| `containers` | The project's containers: the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
+| `containers` | The project's containers in [Compose file order](#container-order): the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
 | `volumes` | The cloned volumes, from the volume name in the Compose file to the Docker volume of this environment. |
+
+## Container order
+
+`containers` lists the containers in the order their services appear in the Compose files the project runs with:
+
+- The files count in the order they were passed to Compose, so a service that only an override file defines comes after the services of the base file.
+- The services of a file that a Compose file pulls in with `include` count where the `include` stands. `wt` does not follow an `include` whose path uses a variable, such as `${DIR}/compose.yml`, or points to a remote file, such as an OCI artifact or a Git repository. The services of those files come last, with the services the files do not name.
+- The containers of one service come in container number order, then the one-off containers of `docker compose run`.
+- Services the files do not name come last, in alphabetical order. When `wt` cannot read the Compose files, for example because they were removed or are larger than 1 MiB, all services are in alphabetical order.
+
+`wt` reads the files that Compose recorded on the containers when it created them. The text output of `wt info` lists the services, domains, and ports in the same order.
 
 ## Published ports
 
@@ -103,7 +114,7 @@ When Docker runs on [OrbStack](https://orbstack.dev), `wt` reports the domains O
 
 - `hostname` is OrbStack's automatic domain, `<service>.<project>.orb.local`. For a service with several containers it is `<container>.orb.local`.
 - `urls` are the custom domains from the container's `dev.orbstack.domains` label, with `https://` or `http://` as set by `orbctl config get network.https`. Wildcard domains are left out.
-- `url` in `wt ls` is the custom domain closest to the root, such as `shop.orb.local` before `admin.shop.orb.local`. Among domains of equal depth, the one listed first in its label wins.
+- `url` in `wt ls` is the custom domain closest to the root, such as `shop.orb.local` before `admin.shop.orb.local`. Among domains of equal depth, the one of the service that comes first in the [Compose files](#container-order) wins. Between domains of the same service, or of services the files do not name, the one listed first in its label wins.
 
 The text output shows the same as a `Domains` section in `wt info` and a `URL` column in `wt ls`.
 
