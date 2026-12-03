@@ -91,6 +91,9 @@ describe.skipIf(!enabled)('attached worktree integration', () => {
     expect(await readFile(join(pluginWorktree, 'local.env'), 'utf8')).toBe('copied\n')
     expect(await readFile(join(hostWorktree, 'runtime', 'host-after'), 'utf8')).toBe('')
     expect(await readFile(join(pluginWorktree, 'seen'), 'utf8')).toBe('plugin source\nfeat/x demo--feat--x')
+    expect(await wt(['path', 'feat/x'])).toBe(pluginWorktree)
+    expect(await wt(['path'], pluginWorktree)).toBe(pluginWorktree)
+    expect(await wt(['path', 'demo/feat/x'], host)).toBe(hostWorktree)
 
     expect(await wt(['ls'])).toMatch(/feat\/x\s+feat\/x\s+\S+ running/)
     expect(await wt(['info', 'feat/x'])).toContain(`Host      demo/feat/x (${hostWorktree})`)

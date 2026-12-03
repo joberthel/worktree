@@ -3,27 +3,40 @@ import type { Command, Format, Shell } from './cli-spec.js'
 import type { ListFilter } from './list-filter.js'
 import type { ConfirmationHandler, ConfirmationRequest } from './operations/confirmation.js'
 import type { ProgressReporter } from './operations/progress.js'
-import { readFileSync } from 'node:fs'
 import process from 'node:process'
 import { parseArgs } from 'node:util'
-import { commandOptions, commands, extractWorkingDir, isCommand, isFormat, parseOptions, requestedFormat, shells, UsageError, workingDirectory } from './cli-spec.js'
+import { commands, extractWorkingDir, isCommand, isFormat, parseOptions, printsScript, requestedFormat, shells, UsageError, workingDirectory } from './cli-spec.js'
 import { complete, completionScripts, formatCompletion } from './completion.js'
 import { errorCode, WtError } from './errors.js'
 import { listBranches, withRepositoryCache } from './git/repository.js'
+import { helpJson, usage, version } from './help.js'
 import { hasListFilter, matchesListFilter, parseListFilter } from './list-filter.js'
-import { composeOperation, createEnvironment, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './operations/commands.js'
+import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './operations/commands.js'
 import { formatDryRun } from './operations/confirmation.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
+import { shellInitScripts } from './shell-init.js'
 import { formatEnvironmentInfo } from './ui/environment-info.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
 import { environmentInfoJson, environmentListJson, formatJson } from './ui/json-output.js'
 import { showOperation } from './ui/show-operation.js'
 
-const description = 'Manage isolated Git worktrees with Docker Compose.'
+/** Commands that print their own output, without the progress view of an operation. */
+const directCommands = [
+  'docker',
+  'path',
+  'cd',
+  'completion',
+  'shell-init',
+] as const
+type DirectCommand = typeof directCommands[number]
 
 /** Commands that run an operation and print its result. */
-type OperationCommand = Exclude<Command, 'docker' | 'completion'>
+type OperationCommand = Exclude<Command, DirectCommand>
+
+function isDirect(command: Command): command is DirectCommand {
+  return directCommands.includes(command as DirectCommand)
+}
 
 /** What a command prints: `text` for people and `json` for `--format json`. */
 interface CommandResult {
@@ -35,125 +48,6 @@ class Interrupted extends WtError {
   constructor(readonly signal: 'SIGINT' | 'SIGTERM') {
     super('interrupted', `Interrupted by ${signal}.`)
   }
-}
-
-/** An option as help shows it, in text and as JSON. */
-interface OptionHelp {
-  name: string
-  alias: string | null
-  value: string | null
-  description: string
-  repeatable: boolean
-}
-
-const workingDirOption: OptionHelp = {
-  name: '--working-dir',
-  alias: '-w',
-  value: '<dir>',
-  description: 'Run as if wt was started in <dir>',
-  repeatable: false,
-}
-const formatOption: OptionHelp = {
-  name: '--format',
-  alias: null,
-  value: '<text|json>',
-  description: 'Output format (default: text, or WT_FORMAT)',
-  repeatable: false,
-}
-
-function optionHelp(command: Command): OptionHelp[] {
-  return [
-    ...commandOptions(command).map(([name, { type, value, description }]) => ({
-      name: `--${name}`,
-      alias: null,
-      value: value ?? null,
-      description,
-      repeatable: type === 'strings',
-    })),
-    ...(command === 'completion'
-      ? []
-      : [workingDirOption]),
-    ...(commands[command].shared
-      ? [formatOption]
-      : []),
-  ]
-}
-
-function optionFlags({ name, alias, value }: OptionHelp) {
-  return `${alias === null
-    ? ''
-    : `${alias}, `}${name}${value === null
-    ? ''
-    : ` ${value}`}`
-}
-
-function commandUsage(command: Command) {
-  return `wt ${command} ${commands[command].usage}`.trimEnd()
-}
-
-function usage(command?: Command) {
-  if (command !== undefined) {
-    const options = optionHelp(command).map(option => [
-      optionFlags(option),
-      option.description,
-    ])
-    const width = Math.max(...options.map(([flags]) => flags.length))
-    const optionList = options.length
-      ? `\n\nOptions:\n${options.map(([flags, text]) => `  ${flags.padEnd(width)}  ${text}`).join('\n')}`
-      : ''
-    return `Usage: ${commandUsage(command)}\n\n${commands[command].summary}${optionList}`
-  }
-  const width = Math.max(...Object.keys(commands).map(name => name.length))
-  const list = Object.entries(commands).map(([name, spec]) => `  ${name.padEnd(width)} ${spec.usage.padEnd(43)} ${spec.summary}`).join('\n')
-  return `${description}\n\nUsage: wt [-w <dir>] <command>\n\n${list}\n\n  -w, --working-dir <dir>  Run as if wt was started in <dir>\n  --format <text|json>     Output format, for all commands except docker\n  -h, --help               Show help\n  -v, --version            Show the version`
-}
-
-function commandHelpJson(command: Command) {
-  return {
-    name: command,
-    usage: commandUsage(command),
-    summary: commands[command].summary,
-    options: optionHelp(command),
-    formats: commands[command].shared
-      ? ['text', 'json']
-      : ['text'],
-  }
-}
-
-/** `--help --format json`: the commands and options, read from the same table as the text help. */
-function helpJson(command?: Command) {
-  if (command !== undefined)
-    return commandHelpJson(command)
-  return {
-    name: 'wt',
-    description,
-    version: version(),
-    usage: 'wt [-w <dir>] <command>',
-    commands: Object.keys(commands).map(name => commandHelpJson(name as Command)),
-    options: [
-      workingDirOption,
-      { ...formatOption, description: 'Output format, for all commands except docker and completion (default: text, or WT_FORMAT)' },
-      {
-        name: '--help',
-        alias: '-h',
-        value: null,
-        description: 'Show help',
-        repeatable: false,
-      },
-      {
-        name: '--version',
-        alias: '-v',
-        value: null,
-        description: 'Show the version',
-        repeatable: false,
-      },
-    ],
-  }
-}
-
-function version() {
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
-  return pkg.version
 }
 
 function unknownFormat(format: string) {
@@ -217,10 +111,32 @@ async function printCompletion(words: string[]) {
     process.stdout.write(formatCompletion(completion))
 }
 
-function printCompletionScript([shell, extra]: string[]) {
+const scripts = {
+  'completion': completionScripts,
+  'shell-init': shellInitScripts,
+}
+
+function printScript(command: keyof typeof scripts, [shell, extra]: string[]) {
   if (extra !== undefined || !shells.includes(shell as Shell))
-    throw new UsageError(usage('completion'))
-  process.stdout.write(completionScripts[shell as Shell])
+    throw new UsageError(usage(command))
+  process.stdout.write(scripts[command][shell as Shell])
+}
+
+/** `wt cd` reaches the program only when the shell function from `wt shell-init` is not loaded. */
+const cdNeedsShellFunction = 'wt cd needs the shell function from wt shell-init, because a program cannot change the directory of the shell that runs it. Add eval "$(wt shell-init zsh)" to ~/.zshrc or eval "$(wt shell-init bash)" to ~/.bashrc, or run cd "$(wt path <name>)".'
+
+async function runDirect(action: DirectCommand, args: string[], workingDir: string | undefined) {
+  if (printsScript(action)) {
+    printScript(action, args)
+    return
+  }
+  if (action === 'cd')
+    throw new UsageError(cdNeedsShellFunction)
+  const cwd = await workingDirectory(workingDir)
+  if (action === 'docker')
+    await dispatchDocker(args, cwd)
+  else
+    await printPath(args, cwd)
 }
 
 /**
@@ -258,15 +174,11 @@ async function main(argv: string[], signal: AbortSignal, interrupt: () => void) 
     printHelp(helpFormat(ownArgs), action)
     return
   }
-  if (action === 'completion') {
-    printCompletionScript(args)
+  if (isDirect(action)) {
+    await runDirect(action, args, workingDir)
     return
   }
   const cwd = await workingDirectory(workingDir)
-  if (action === 'docker') {
-    await dispatchDocker(args, cwd)
-    return
-  }
   const { format, filter, positionals, values } = parseCommandArgs(action, args)
   const result = await showOperation(`Running wt ${action}`, async (report, confirm) => withOperationSignal(signal, async () => runCommand(action, positionals, values, cwd, {
     format,
@@ -302,8 +214,16 @@ async function dispatchDocker(args: string[], cwd: string) {
   }
 }
 
+/** Prints the path of a worktree. It reads only state files and Git, so it shows no progress. */
+async function printPath(args: string[], cwd: string) {
+  const { format, positionals: [name] } = parseCommandArgs('path', args)
+  const target = await resolveEnvironmentName(name, cwd)
+  const json = { name: target, path: await environmentPath(target, cwd) }
+  process.stdout.write(`${renderResult({ text: json.path, json }, format)}\n`)
+}
+
 /** Parses and validates arguments before anything runs, so a usage error never leaves a half-done operation. */
-function parseCommandArgs(action: OperationCommand, args: string[]) {
+function parseCommandArgs(action: OperationCommand | 'path', args: string[]) {
   const { positionals, values } = parseArgs({
     args,
     allowPositionals: true,

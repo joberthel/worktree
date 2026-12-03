@@ -45,7 +45,7 @@ interface CommandSpec {
 }
 
 export const commands = {
-  create: {
+  'create': {
     usage: '<name> [--branch <branch> | --from <ref>]',
     summary: 'Create an environment',
     options: {
@@ -55,7 +55,7 @@ export const commands = {
     environment: false,
     shared: true,
   },
-  ls: {
+  'ls': {
     usage: '[--filter <key=value>...]',
     summary: 'List managed environments',
     options: {
@@ -64,58 +64,79 @@ export const commands = {
     environment: false,
     shared: true,
   },
-  info: {
+  'info': {
     usage: '[name]',
     summary: 'Show environment details',
     options: {},
     environment: 'any',
     shared: true,
   },
-  start: {
+  'path': {
+    usage: '[name]',
+    summary: 'Print the worktree path',
+    options: {},
+    environment: 'any',
+    shared: true,
+  },
+  'cd': {
+    usage: '[name]',
+    summary: 'Change to the worktree directory (needs wt shell-init)',
+    options: {},
+    environment: 'any',
+    shared: false,
+  },
+  'start': {
     usage: '[name]',
     summary: 'Start services',
     options: {},
     environment: 'stopped',
     shared: true,
   },
-  stop: {
+  'stop': {
     usage: '[name]',
     summary: 'Stop services',
     options: {},
     environment: 'running',
     shared: true,
   },
-  restart: {
+  'restart': {
     usage: '[name]',
     summary: 'Restart services',
     options: {},
     environment: 'running',
     shared: true,
   },
-  docker: {
+  'docker': {
     usage: '[name] -- <compose arguments...>',
     summary: 'Run a Compose command',
     options: {},
     environment: 'any',
     shared: false,
   },
-  reset: {
+  'reset': {
     usage: '[name] [--force | --dry-run]',
     summary: 'Refresh files and volumes from the source',
     options: { force, 'dry-run': dryRun },
     environment: 'any',
     shared: true,
   },
-  rm: {
+  'rm': {
     usage: '<name> [--force | --dry-run]',
     summary: 'Remove an environment and keep its branch',
     options: { force, 'dry-run': dryRun },
     environment: 'any',
     shared: true,
   },
-  completion: {
+  'completion': {
     usage: '<zsh|bash>',
     summary: 'Print a shell completion script',
+    options: {},
+    environment: false,
+    shared: false,
+  },
+  'shell-init': {
+    usage: '<zsh|bash>',
+    summary: 'Print the shell function for wt cd',
     options: {},
     environment: false,
     shared: false,
@@ -129,6 +150,14 @@ export type Shell = typeof shells[number]
 
 export function isCommand(value: string): value is Command {
   return Object.hasOwn(commands, value)
+}
+
+/**
+ * Whether the command prints a script for the shell named by its argument.
+ * Such commands need no repository, so `-w` does not apply to them.
+ */
+export function printsScript(command: Command): command is 'completion' | 'shell-init' {
+  return command === 'completion' || command === 'shell-init'
 }
 
 /** Options of a command without the shared ones, as name and spec. */

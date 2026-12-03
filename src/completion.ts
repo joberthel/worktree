@@ -1,5 +1,5 @@
 import type { Command } from './cli-spec.js'
-import { commandOptions, commands, extractWorkingDir, isCommand, shells, workingDirectory } from './cli-spec.js'
+import { commandOptions, commands, extractWorkingDir, isCommand, printsScript, shells, workingDirectory } from './cli-spec.js'
 import { filterStates } from './list-filter.js'
 
 /*
@@ -64,7 +64,7 @@ function optionCandidates(command: Command) {
           { value: '--format', description: 'Output format' },
         ]
       : []),
-    ...(command === 'completion'
+    ...(printsScript(command)
       ? []
       : [
           { value: '--working-dir', description: 'Run as if wt was started in this directory' },
@@ -176,7 +176,7 @@ async function completeArguments(
       ? values({ value: '--', description: 'Compose arguments follow' })
       : none
   }
-  if (command === 'completion')
+  if (printsScript(command))
     return values(...shells.map(value => ({ value, description: '' })))
   return commands[command].environment !== false
     ? environmentCandidates(command, await cwd(), sources)

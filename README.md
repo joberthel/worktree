@@ -43,10 +43,10 @@ Start the project's Compose environment from the root of your checkout, so that 
 docker compose up -d
 wt create feature/login
 wt ls
-cd ../worktrees/feature--login
+cd "$(wt path feature/login)"
 ```
 
-This creates the branch `feature/login`, the worktree `../worktrees/feature--login`, and a running copy of the Compose project. To check out an existing local or remote branch instead, give the worktree a name and pass `--branch`. To branch off a ref other than `HEAD`, pass `--from`:
+This creates the branch `feature/login`, the worktree `../worktrees/feature--login`, and a running copy of the Compose project. With the [shell function](#changing-to-a-worktree), `wt cd feature/login` changes to the worktree. To check out an existing local or remote branch instead, give the worktree a name and pass `--branch`. To branch off a ref other than `HEAD`, pass `--from`:
 
 ```sh
 wt create login-review --branch origin/feature/login
@@ -66,6 +66,8 @@ wt rm feature/login
 | `wt create <name> [--branch <branch> \| --from <ref>]` | Create a worktree, branch, and isolated Compose environment. |
 | `wt ls [--filter <key=value>...]` | List managed worktrees, their Docker status and, with OrbStack, their main URL. Filter by `name`, `branch` or `state`. |
 | `wt info [name]` | Show a worktree's branch, path, status, services, published ports, OrbStack domains and volumes. |
+| `wt path [name]` | Print the absolute path of a worktree. |
+| `wt cd [name]` | Change to a worktree's directory. Needs the [shell function](#changing-to-a-worktree). |
 | `wt start [name]` | Start its Compose services. |
 | `wt stop [name]` | Stop its Compose services. |
 | `wt restart [name]` | Restart its Compose services. |
@@ -73,6 +75,7 @@ wt rm feature/login
 | `wt reset [name] [--force \| --dry-run]` | Stop the environment, recopy configured paths, refresh cloned volumes, and start it again. |
 | `wt rm <name> [--force \| --dry-run]` | Remove the managed environment and Git worktree while keeping its branch. |
 | `wt completion <zsh\|bash>` | Print a shell completion script. |
+| `wt shell-init <zsh\|bash>` | Print the shell function for `wt cd`. |
 
 Run them from any worktree of the repository. Commands with an optional `[name]` default to the worktree that contains the current directory.
 
@@ -84,7 +87,7 @@ wt docker -- exec app sh   # from inside the feature/login worktree
 Two options are shared by the commands:
 
 - `-w <dir>` or `--working-dir <dir>` runs `wt` as if it was started in `<dir>`, for example for a repository in a subdirectory. It can go before or after the command, but not after `--`.
-- `--format json` prints the result, or an error with a stable code, as JSON on stdout, for every command except `wt docker` and `wt completion`. Set `WT_FORMAT=json` to make it the default. See [JSON output](docs/json-output.md).
+- `--format json` prints the result, or an error with a stable code, as JSON on stdout, for every command except `wt docker`, `wt cd`, `wt completion` and `wt shell-init`. Set `WT_FORMAT=json` to make it the default. See [JSON output](docs/json-output.md).
 
 `wt reset` and `wt rm` ask before they change anything. Pass `--force` to skip the question, for example in scripts, or `--dry-run` to only see what would change. See [Commands](docs/commands.md) for how branches are resolved, the confirmation prompt, and the progress view.
 
@@ -99,6 +102,26 @@ source <(wt completion zsh)
 # ~/.bashrc
 eval "$(wt completion bash)"
 ```
+
+### Changing to a worktree
+
+`wt path [name]` prints the absolute path of a worktree and nothing else. It reads only `wt`'s state, never Docker, so it is quick enough for scripts:
+
+```sh
+cd "$(wt path feature/login)"
+```
+
+A program cannot change the directory of the shell that started it, so `wt cd` needs a shell function. Load it from your shell's startup file:
+
+```sh
+# ~/.zshrc
+eval "$(wt shell-init zsh)"
+
+# ~/.bashrc
+eval "$(wt shell-init bash)"
+```
+
+Then `wt cd feature/login` changes to that worktree, and `wt cd` without a name to the root of the worktree you are in. The function passes every other command to `wt` unchanged.
 
 ### Coding agents
 
@@ -137,7 +160,7 @@ By default, the source services keep running while `wt` copies their volumes, so
 
 ## Documentation
 
-- [Commands](docs/commands.md): branches, confirmations, progress, and shell completion in detail.
+- [Commands](docs/commands.md): branches, confirmations, progress, `wt cd`, and shell completion in detail.
 - [Configuration](docs/configuration.md): `.wt.yml`, hooks, environment variables, and Docker volumes.
 - [Nested repositories](docs/nested-repositories.md): worktrees of a repository that lives inside another checkout.
 - [JSON output](docs/json-output.md): the output of `--format json` for scripts and coding agents, including error codes.

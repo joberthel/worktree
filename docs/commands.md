@@ -6,7 +6,7 @@ Run `wt --help` or `wt <command> --help` for a short overview. This page explain
 
 By default, the worktree name is also the name of the new Git branch. A slash-separated name such as `feature/login` keeps that exact branch name. Its directory is flat, `feature--login`, under the configured [worktree directory](configuration.md#worktreesdirectory).
 
-Commands with an optional `[name]` (`info`, `start`, `stop`, `restart`, `docker`, `reset`) default to the managed worktree that contains the current directory. `wt rm` always needs a name.
+Commands with an optional `[name]` (`info`, `path`, `cd`, `start`, `stop`, `restart`, `docker`, `reset`) default to the managed worktree that contains the current directory. `wt rm` always needs a name.
 
 ## Choosing the branch
 
@@ -60,6 +60,33 @@ wt -w apps/shop create feature/login
 wt ls --working-dir apps/shop
 wt docker -w apps/shop feature/login -- logs -f app
 ```
+
+## Changing to a worktree
+
+`wt path [name]` prints the absolute path of a worktree, whatever its status, and nothing else. It reads only `wt`'s state files and asks Git where the repository is. It never asks Docker, so it stays fast. With `--format json` it prints `{ "name": "feature/login", "path": "/code/worktrees/feature--login" }`.
+
+```sh
+cd "$(wt path feature/login)"
+```
+
+`wt cd [name]` changes to that directory. A program cannot change the directory of the shell that started it, so `wt cd` is a shell function, printed by `wt shell-init`. Load it from your shell's startup file:
+
+```sh
+# ~/.zshrc
+eval "$(wt shell-init zsh)"
+
+# ~/.bashrc
+eval "$(wt shell-init bash)"
+```
+
+The function defines `wt` in your shell:
+
+- `wt cd [name]` runs `wt path [name]` and changes to the printed directory. When `wt path` fails, for example for an unknown name, the error is shown, the directory stays the same, and the exit status is that of `wt path`. `-w <dir>` works before or after `cd`, and `wt cd --help` shows its help.
+- Every other command goes to the `wt` program unchanged, with its exit status.
+
+`wt shell-init` is separate from `wt completion` because completion scripts are often installed as files, which the shell only loads when it completes a command. Load both if you want both; completion works through the function. Without the function, `wt cd` fails with a usage error that explains how to load it.
+
+`wt create` does not change the directory. Run `wt create feature/login && wt cd feature/login`.
 
 ## Running Compose commands
 
@@ -116,4 +143,4 @@ eval "$(wt completion bash)"
 
 In zsh you can instead save the script as `_wt` in a directory on your `fpath`. In bash, use `eval` as shown: the bash 3.2 that ships with macOS cannot `source` a process substitution.
 
-Worktree names are read from `wt`'s state files. Only `wt start`, `wt stop` and `wt restart` also ask Docker, to offer just the worktrees that are stopped or running. If Docker does not answer within 1.5 seconds, they offer every worktree.
+Worktree names, for example after `wt info`, `wt path` or `wt cd`, are read from `wt`'s state files. Only `wt start`, `wt stop` and `wt restart` also ask Docker, to offer just the worktrees that are stopped or running. If Docker does not answer within 1.5 seconds, they offer every worktree.

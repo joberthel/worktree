@@ -185,6 +185,8 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     await composeExec('worker', 'sh', '-c', 'printf retained > /cache/marker')
     await compose(['rm', '--stop', '--force', 'worker'])
     await wt(['create', 'feature'])
+    expect(await wt(['path', 'feature'])).toBe(await realpath(featurePath))
+    expect(await wt(['path'], join(featurePath, 'integration-data'))).toBe(await realpath(featurePath))
     expect(await readFile(join(featurePath, 'integration-data', 'seed.txt'), 'utf8')).toBe('copied file\n')
     expect(await readFile(join(featurePath, 'runtime', 'before'), 'utf8')).toBe('before')
     expect(await readFile(join(featurePath, 'runtime', 'after'), 'utf8')).toBe('after')
