@@ -12,6 +12,8 @@ export interface ListedEnvironment {
   branch: string
   path?: string
   status?: string
+  step?: string | null
+  startedAt?: string
   dockerStatus: string
   projectName: string
   url?: string
@@ -29,6 +31,8 @@ export function environmentListJson(items: ListedEnvironment[]) {
     branch: missing(item.branch),
     path: missing(item.path),
     status: missing(item.status),
+    step: item.step ?? null,
+    startedAt: item.startedAt ?? null,
     dockerStatus: item.dockerStatus,
     projectName: missing(item.projectName),
     url: item.url ?? null,
@@ -41,6 +45,8 @@ export function environmentInfoJson(info: EnvironmentInfo) {
     branch: missing(info.branch),
     path: info.path,
     status: missing(info.status),
+    step: info.step ?? null,
+    startedAt: info.startedAt ?? null,
     projectName: missing(info.projectName),
     error: missing(info.error),
     host: info.host === undefined

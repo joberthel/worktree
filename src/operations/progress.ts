@@ -14,11 +14,28 @@ export type ProgressEvent = {
 
 export type ProgressReporter = (event: ProgressEvent) => void
 
-const operationProgress = new AsyncLocalStorage<ProgressReporter>()
+interface Operation {
+  progress: ProgressReporter
+  /** Called with the label of each step that starts, such as the state store recording it. */
+  stepListeners: Set<(step: string) => void>
+}
+
+const operationProgress = new AsyncLocalStorage<Operation>()
 
 /** Runs `operation` with `progress` as the reporter of its notes. */
 export async function withProgress<T>(progress: ProgressReporter, operation: () => Promise<T>) {
-  return operationProgress.run(progress, operation)
+  return operationProgress.run({
+    progress,
+    stepListeners: new Set(),
+  }, operation)
+}
+
+/**
+ * Calls `listener` with the label of every step that starts later in the
+ * current operation. Outside an operation it does nothing.
+ */
+export function onStepStarted(listener: (step: string) => void) {
+  operationProgress.getStore()?.stepListeners.add(listener)
 }
 
 /**
@@ -27,7 +44,7 @@ export async function withProgress<T>(progress: ProgressReporter, operation: () 
  * note goes to stderr.
  */
 export function reportNote(label: string) {
-  const progress = operationProgress.getStore()
+  const progress = operationProgress.getStore()?.progress
   if (progress === undefined) {
     process.stderr.write(`${label}\n`)
     return
@@ -39,6 +56,8 @@ export function reportNote(label: string) {
 export async function runStep<T>(progress: ProgressReporter | undefined, label: string, operation: () => Promise<T>): Promise<T> {
   checkInterrupted()
   progress?.({ label, status: 'started' })
+  for (const listener of operationProgress.getStore()?.stepListeners ?? [])
+    listener(label)
   try {
     const result = await operation()
     checkInterrupted()

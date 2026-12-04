@@ -224,9 +224,11 @@ describe('listEnvironments', () => {
     ])
     const ready = attachedState('c-ready')
     const failed = attachedState('a-failed', { status: 'failed' })
-    mocks.attached.list.mockResolvedValue([ready, failed])
-    mocks.attachedHost.mockImplementation(async (state: AttachedState) => state === ready
-      ? environment('host', { status: 'resetting' })
+    const creating = attachedState('e-creating', { status: 'creating', step: 'Creating Git worktree', startedAt: '2026-12-04T10:00:00.000Z' })
+    const orphaned = attachedState('d-orphaned')
+    mocks.attached.list.mockResolvedValue([ready, failed, orphaned, creating])
+    mocks.attachedHost.mockImplementation(async (state: AttachedState) => state === ready || state === creating
+      ? environment('host', { status: 'resetting', step: 'Cloning fresh Docker volumes', startedAt: '2026-12-04T11:00:00.000Z' })
       : undefined)
     const dockerStatus = (project: string) => `running (${project})`
     mocks.manage.dockerStatuses.mockResolvedValue(dockerStatus)
@@ -245,6 +247,25 @@ describe('listEnvironments', () => {
         branch: 'c-ready',
         path: '/plugin/c-ready',
         status: 'resetting',
+        step: 'Cloning fresh Docker volumes',
+        startedAt: '2026-12-04T11:00:00.000Z',
+        projectName: 'wt-repo-host',
+        dockerStatus: 'running (wt-repo-host)',
+      },
+      {
+        name: 'd-orphaned',
+        branch: 'd-orphaned',
+        path: '/plugin/d-orphaned',
+        projectName: '-',
+        dockerStatus: 'missing',
+      },
+      {
+        name: 'e-creating',
+        branch: 'e-creating',
+        path: '/plugin/e-creating',
+        status: 'creating',
+        step: 'Creating Git worktree',
+        startedAt: '2026-12-04T10:00:00.000Z',
         projectName: 'wt-repo-host',
         dockerStatus: 'running (wt-repo-host)',
       },

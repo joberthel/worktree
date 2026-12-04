@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { WtError } from '../errors.js'
 import { currentSignal } from '../operations/process.js'
+import { onStepStarted } from '../operations/progress.js'
 import { writeAtomicFile } from './atomic-file.js'
 import { acquireLock, inspectLock } from './lock-file.js'
 
@@ -18,6 +19,17 @@ const status = z.enum([
   'removing',
   'failed',
 ])
+
+/** The statuses of a create, reset or remove that runs or was interrupted. */
+const busyStatuses = new Set<string>(['creating', 'resetting', 'removing'])
+
+/** Fields that wt writes while a create, reset or remove runs; see {@link JsonStore.save}. */
+const operationFields = {
+  /** Label of the step of the operation that started last, or `null` before its first step. */
+  step: z.string().nullable().optional(),
+  /** When wt recorded the start of the operation, as an ISO 8601 time. */
+  startedAt: z.string().optional(),
+}
 
 const stateSchema = z.object({
   schemaVersion: z.literal(1),
@@ -43,6 +55,7 @@ const stateSchema = z.object({
   }).optional(),
   status,
   error: z.string().optional(),
+  ...operationFields,
 })
 
 const attachedSchema = z.object({
@@ -61,6 +74,7 @@ const attachedSchema = z.object({
   }),
   status,
   error: z.string().optional(),
+  ...operationFields,
 })
 
 export type EnvironmentState = z.infer<typeof stateSchema>
@@ -73,7 +87,62 @@ function isMissing(error: unknown) {
 const repositoryLockTimeout = 60_000
 const lockPollInterval = 100
 
-class JsonStore<T extends { name: string }> {
+let pendingWrites: Promise<unknown> = Promise.resolve()
+
+/**
+ * Runs the changes of state files one after another, in the order they are
+ * requested, so a step recorded in the background never lands after a later
+ * status.
+ */
+async function queueWrite(write: () => Promise<unknown>) {
+  const result = pendingWrites.then(write)
+  pendingWrites = result.catch(() => undefined)
+  await result
+}
+
+async function writeState(path: string, state: object) {
+  const contents = `${JSON.stringify(state, null, 2)}\n`
+  await queueWrite(async () => {
+    await mkdir(dirname(path), { recursive: true })
+    await writeAtomicFile(path, contents)
+  })
+}
+
+interface RunningOperation {
+  state: { status: string }
+  startedAt: string
+  step: string | null
+}
+
+/**
+ * The operations this process saw start, by the path of their state file,
+ * until any store saves another status there or removes the file.
+ */
+const runningOperations = new Map<string, RunningOperation>()
+const stepRecorders = new Map<string, (step: string) => void>()
+
+function withOperation({ state, step, startedAt }: RunningOperation) {
+  return { ...state, step, startedAt }
+}
+
+/** The listener that saves the state at `path` again with each step that starts. */
+function stepRecorder(path: string) {
+  let recorder = stepRecorders.get(path)
+  if (recorder === undefined) {
+    recorder = (step: string) => {
+      const operation = runningOperations.get(path)
+      if (operation === undefined)
+        return
+      operation.step = step
+      // The step only informs readers, so a failed write must not fail the operation.
+      writeState(path, withOperation(operation)).catch(() => undefined)
+    }
+    stepRecorders.set(path, recorder)
+  }
+  return recorder
+}
+
+class JsonStore<T extends { name: string, status: string, step?: string | null, startedAt?: string }> {
   constructor(readonly directory: string, private readonly schema: z.ZodType<T>, private readonly kind: string) {}
 
   protected pathFor(name: string, suffix: string) {
@@ -90,9 +159,30 @@ class JsonStore<T extends { name: string }> {
     }
   }
 
+  /**
+   * Saves `state`. While its status is `creating`, `resetting` or `removing`,
+   * the saved state also holds when the operation started and the label of
+   * its current step, which is saved again each time a step of the current
+   * operation starts. Other statuses drop both fields.
+   */
   async save(state: T) {
-    await mkdir(this.directory, { recursive: true })
-    await writeAtomicFile(this.pathFor(state.name, '.json'), `${JSON.stringify(state, null, 2)}\n`)
+    const { step: _step, startedAt: _startedAt, ...plain } = state
+    const path = this.pathFor(state.name, '.json')
+    if (!busyStatuses.has(state.status)) {
+      runningOperations.delete(path)
+      return writeState(path, plain)
+    }
+    const previous = runningOperations.get(path)
+    const operation = previous?.state.status === state.status
+      ? { ...previous, state: plain }
+      : {
+          state: plain,
+          startedAt: new Date().toISOString(),
+          step: null,
+        }
+    runningOperations.set(path, operation)
+    onStepStarted(stepRecorder(path))
+    return writeState(path, withOperation(operation))
   }
 
   /** Returns the state saved under `name`, or `undefined` when there is none. */
@@ -115,7 +205,9 @@ class JsonStore<T extends { name: string }> {
   }
 
   async remove(name: string) {
-    await unlink(this.pathFor(name, '.json'))
+    const path = this.pathFor(name, '.json')
+    runningOperations.delete(path)
+    await queueWrite(async () => unlink(path))
   }
 
   async list(): Promise<T[]> {

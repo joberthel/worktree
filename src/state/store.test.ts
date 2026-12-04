@@ -1,10 +1,20 @@
 import type { EnvironmentState } from './store.js'
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runStep, withProgress } from '../operations/progress.js'
+import { writeAtomicFile } from './atomic-file.js'
 import { AttachedStore, StateStore } from './store.js'
+
+vi.mock('./atomic-file.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./atomic-file.js')>()
+  return {
+    writeAtomicFile: vi.fn(original.writeAtomicFile),
+  }
+})
 
 const example: EnvironmentState = {
   schemaVersion: 1,
@@ -30,6 +40,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   await rm(root, { recursive: true, force: true })
 })
@@ -48,7 +59,12 @@ describe('worktree state', () => {
       readFile(path, 'utf8').then(contents => JSON.parse(contents) as EnvironmentState),
     ])
     expect(['ready', 'resetting']).toContain(states[1].status)
-    expect(await store.get(example.name)).toEqual({ ...example, status: 'resetting' })
+    expect(await store.get(example.name)).toEqual({
+      ...example,
+      status: 'resetting',
+      step: null,
+      startedAt: expect.any(String),
+    })
     expect(await readdir(store.directory)).toEqual(['feature%2Flogin.json'])
     await store.remove(example.name)
     await expect(store.get(example.name)).rejects.toMatchObject({
@@ -99,6 +115,131 @@ describe('worktree state', () => {
     expect(attached.directory).toBe(join(root, 'wt', 'attached'))
     expect(await attached.list()).toEqual([state])
     expect(await store.list()).toEqual([])
+  })
+})
+
+describe('operation step', () => {
+  const read = async () => JSON.parse(await readFile(join(store.directory, 'feature%2Flogin.json'), 'utf8')) as Record<string, unknown>
+
+  it('records the start and each started step of a running operation and drops them when it ends', async () => {
+    vi.useFakeTimers({
+      toFake: ['Date'],
+    })
+    vi.setSystemTime(new Date('2026-12-04T10:00:00.000Z'))
+    await withProgress(() => undefined, async () => {
+      await store.save({ ...example, status: 'creating' })
+      expect(await read()).toMatchObject({
+        status: 'creating',
+        step: null,
+        startedAt: expect.stringMatching(/^2026-12-04T10:00/),
+      })
+      vi.setSystemTime(new Date('2026-12-04T10:05:00.000Z'))
+      await runStep(undefined, 'Copying configured files', async () => {
+        await expect.poll(async () => (await read()).step).toBe('Copying configured files')
+      })
+      await store.save({
+        ...example,
+        status: 'creating',
+        volumes: {},
+        step: 'stale',
+        startedAt: 'stale',
+      })
+      expect(await read()).toMatchObject({
+        volumes: {},
+        step: 'Copying configured files',
+        startedAt: expect.stringMatching(/^2026-12-04T10:00/),
+      })
+      await store.save({ ...example, status: 'failed', error: 'boom' })
+      await runStep(undefined, 'Not recorded', async () => undefined)
+      await store.save({ ...example, status: 'resetting' })
+    })
+    const state = await read()
+    expect(state).toMatchObject({
+      status: 'resetting',
+      step: null,
+      startedAt: expect.stringMatching(/^2026-12-04T10:05/),
+    })
+    await store.save({
+      ...example,
+      status: 'ready',
+      step: 'stale',
+      startedAt: 'stale',
+    })
+    expect(await read()).toEqual(example)
+  })
+
+  it('records no step outside an operation', async () => {
+    await store.save({ ...example, status: 'removing' })
+    await runStep(undefined, 'Not recorded', async () => undefined)
+    expect(await read()).toMatchObject({ status: 'removing', step: null })
+  })
+
+  it('never brings back a removed state', async () => {
+    await withProgress(() => undefined, async () => {
+      await store.save({ ...example, status: 'removing' })
+      const removed = store.remove(example.name)
+      await runStep(undefined, 'Removing Git worktree', async () => removed)
+    })
+    expect(await readdir(store.directory)).toEqual([])
+  })
+
+  it('ignores a step it cannot write', async () => {
+    await withProgress(() => undefined, async () => {
+      await store.save({ ...example, status: 'creating' })
+      await chmod(store.directory, 0o500)
+      try {
+        await runStep(undefined, 'Copying configured files', async () => undefined)
+        await expect(store.save({ ...example, status: 'creating' })).rejects.toMatchObject({ code: 'EACCES' })
+      }
+      finally { await chmod(store.directory, 0o700) }
+    })
+    expect(await read()).toMatchObject({ status: 'creating', step: null })
+  })
+
+  /** Delays the next state write, as a slow disk would, and resolves when it has landed. */
+  async function slowNextWrite() {
+    const write = vi.mocked(writeAtomicFile).getMockImplementation()!
+    return new Promise<void>((landed) => {
+      vi.mocked(writeAtomicFile).mockImplementationOnce(async (...args) => {
+        await sleep(50)
+        await write(...args)
+        landed()
+      })
+    })
+  }
+
+  it('lets the final status win over a step that is still being written', async () => {
+    await withProgress(() => undefined, async () => {
+      await store.save({ ...example, status: 'creating' })
+      const stepWritten = slowNextWrite()
+      const step = runStep(undefined, 'Copying configured files', async () => undefined)
+      await store.save(example)
+      await step
+      await stepWritten
+    })
+    expect(await read()).toEqual(example)
+  })
+
+  it('lets a removal win over a step that is still being written', async () => {
+    await withProgress(() => undefined, async () => {
+      await store.save({ ...example, status: 'removing' })
+      const stepWritten = slowNextWrite()
+      const step = runStep(undefined, 'Removing Git worktree', async () => undefined)
+      await store.remove(example.name)
+      await step
+      await stepWritten
+    })
+    expect(await readdir(store.directory)).toEqual([])
+  })
+
+  it('stops recording steps once another store of the directory saves the final status', async () => {
+    await withProgress(() => undefined, async () => {
+      await store.save({ ...example, status: 'creating' })
+      await new StateStore(root).save(example)
+      await runStep(undefined, 'Not recorded', async () => undefined)
+      await store.save(example)
+    })
+    expect(await read()).toEqual(example)
   })
 })
 

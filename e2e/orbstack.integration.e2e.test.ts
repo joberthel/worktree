@@ -110,6 +110,7 @@ async function checkResetRecovery() {
   expect(await featureData()).toBe('refreshed')
   const copyFailure = wt(['reset', 'feature', '--force'], root, { ...process.env, WT_VOLUME_COPY_IMAGE: 'alpine:3.20' })
   await expect(copyFailure).rejects.toThrow('docker run failed')
+  expect(JSON.parse(await wt(['info', 'feature', '--format', 'json']))).toMatchObject({ status: 'failed', step: null, startedAt: null })
   expect(await featureData()).toBe('refreshed')
 
   await compose(['down', '--volumes'])
@@ -215,6 +216,12 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     await composeExec('worker', 'sh', '-c', 'printf retained > /cache/marker')
     await compose(['rm', '--stop', '--force', 'worker'])
     await wt(['create', 'feature'])
+    expect(JSON.parse(await wt(['ls', '--format', 'json']))).toContainEqual(expect.objectContaining({
+      name: 'feature',
+      status: 'ready',
+      step: null,
+      startedAt: null,
+    }))
     expect(await wt(['path', 'feature'])).toBe(await realpath(featurePath))
     expect(await wt(['path'], join(featurePath, 'integration-data'))).toBe(await realpath(featurePath))
     expect(await readFile(join(featurePath, 'integration-data', 'seed.txt'), 'utf8')).toBe('copied file\n')
