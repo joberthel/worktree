@@ -33,6 +33,13 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
   **Back** returns to the previous step and keeps what you entered. In a workspace with several repositories, it first asks for the repository, starting with the one of the active editor. **Create Environment...** on a repository in the view creates the environment there without asking. When the view has no environments yet, it offers **Create Environment** too.
 
   A notification shows each step of wt, and **Cancel** ends wt. wt then stops at the next step. When it has made the worktree already, the environment stays as a failed one, and the notification offers **Reset** to set it up again and **Remove** to discard it. Every line wt prints, including the output of the hooks of `.wt.yml`, goes to the **wt** output in the **Output** panel, with the time of each line. Once the environment is ready, its entry is selected in the view, and a notification offers **Open in New Window** and **Open URL**. When wt fails, the notification offers the next step that fits, as for **Start**, and **Show Output** in any case, because the output has what the hooks printed.
+- An environment that is created, reset, or removed outside this window, such as with `wt create` in a terminal or from another window, gets notifications too, as if this window had started it:
+  - The focused window shows a notification such as "Creating feature/checkout, started outside this window." with the current step of wt and a **Show in Sidebar** link that selects the environment in the view. When no window has the focus, the first window that gets it shows the notification.
+  - Once the environment is ready, the window that has the focus then, or else the first one that gets it, says so with **Open in New Window** and **Open URL**. When the setup failed, it shows why, with **Reset** and **Remove**. A removal ends with a short notice.
+  - Only one window shows each notification. The windows agree on it through small marker files in the extension's global storage, which are deleted after a day. Only windows that have the repository open take part. An operation that a window runs itself, such as **Create Environment...**, is never announced by the others.
+  - When wt runs in a terminal of this window, the terminal shows the progress, so this window only shows the result. It recognizes the command through shell integration. Without shell integration, the command counts as one started outside this window.
+  - The window that has the worktree of a reset or removal open shows its own notice of it, focused or not. Once the worktree is removed, the notice offers **Close Window**.
+  - A notification that no window has shown yet is dropped 30 minutes after the window last saw progress, that is the start or a new step, or the result. So an environment that a killed wt command left marked as busy is not announced long afterwards.
 - **Show Logs...** in the context menu of an environment asks for one of its services, or all of them, and follows their logs in a terminal, starting with the last 200 lines of each container. **Show Logs**, next to a service, follows the logs of that container without asking.
 - **Open Shell in Service...** in the context menu of a running environment asks for one of its running services and opens a shell in it: bash when the container has it, otherwise sh. **Open Shell**, next to a running service, opens one in that container. Each shell gets a new terminal, which closes when the shell exits with 0, such as after `exit`.
 - Containers that `docker compose run` started, such as `app-run-3f2a1c9d8e7b`, have neither, because Docker Compose cannot reach their logs or open a shell in them. With a wt that does not report the number of a container yet, only a container that is the only one of its service has them.
@@ -48,7 +55,7 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
 
 ## Requirements
 
-- wt 1.4.0 or newer. See [Install](https://github.com/joberthel/worktree#install).
+- wt 1.4.0 or newer. See [Install](https://github.com/joberthel/worktree#install). Notifications for operations started outside the window need a wt that reports `step` and `startedAt` in `wt ls --format json`.
 - A trusted workspace. wt runs Git, Docker, and the hooks of the repository's `.wt.yml`, so the extension stays off in Restricted Mode.
 - The `docker` command on the `PATH`, as wt needs it too. The extension runs `docker events` to notice container changes.
 

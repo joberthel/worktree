@@ -1,16 +1,20 @@
 import type { Exec } from './cli.js'
+import { join } from 'node:path'
 import * as vscode from 'vscode'
+import { Claims } from './claims.js'
 import { execProgram, Wt } from './cli.js'
 import { registerCommands } from './commands.js'
 import { Controller } from './controller.js'
 import { registerCreateCommand } from './create.js'
 import { registerDestructiveCommands } from './destructive.js'
 import { ContainerEvents } from './events.js'
+import { ExternalOperations } from './external.js'
 import { InfoDocuments } from './info-documents.js'
 import { registerInspectCommands } from './inspect.js'
 import { Operations } from './operations.js'
 import { EnvironmentStatus } from './status.js'
 import { EnvironmentStore } from './store.js'
+import { TerminalRuns } from './terminal-runs.js'
 import { EnvironmentTerminals } from './terminals.js'
 import { EnvironmentTree } from './tree.js'
 
@@ -45,6 +49,7 @@ export function activate(context: vscode.ExtensionContext) {
   const view = vscode.window.createTreeView('wt.environments', { treeDataProvider: tree, showCollapseAll: true })
   const terminals = new EnvironmentTerminals(configuredExecutable, context.asAbsolutePath('dist/terminal.js'))
   const documents = new InfoDocuments(wt)
+  const terminalRuns = new TerminalRuns(configuredExecutable)
   context.subscriptions.push(
     log,
     controller,
@@ -55,6 +60,15 @@ export function activate(context: vscode.ExtensionContext) {
     documents,
     new ContainerEvents(store, view, log),
     new EnvironmentStatus(tree, store),
+    terminalRuns,
+    new ExternalOperations({
+      store,
+      operations,
+      terminals: terminalRuns,
+      claims: new Claims(join(context.globalStorageUri.fsPath, 'claims'), log),
+      workspace: controller,
+      reveal: async node => view.reveal(node, { select: true, focus: true }),
+    }),
     vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
     ...registerCommands({
       operations,

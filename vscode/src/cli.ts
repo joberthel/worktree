@@ -46,6 +46,10 @@ export interface Environment {
   branch: string | null
   path: string | null
   status: string | null
+  /** The step that started last while a create, reset or remove runs, or null. Older versions of wt leave it out. */
+  step?: string | null
+  /** When the running create, reset or remove started, as an ISO time in UTC, or null. Older versions of wt leave it out. */
+  startedAt?: string | null
   dockerStatus: string
   projectName: string | null
   url: string | null

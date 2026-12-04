@@ -12,7 +12,8 @@ function escapeTarget(target: string) {
   return target.replaceAll('(', '%28').replaceAll(')', '%29')
 }
 
-function commandTarget(command: string, args: unknown[]) {
+/** The target of a Markdown link that runs a command with arguments. */
+export function commandTarget(command: string, args: unknown[]) {
   return escapeTarget(`command:${command}?${encodeURIComponent(JSON.stringify(args))}`)
 }
 
