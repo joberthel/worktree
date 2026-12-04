@@ -47,16 +47,16 @@ async function run(command: string, node?: Node) {
 }
 
 /** The environment this window has open, for commands run without a row. */
-let current: EnvironmentNode | undefined
+let chosen: EnvironmentNode | undefined
 
 beforeEach(() => {
   resetFake()
-  current = undefined
+  chosen = undefined
   registerCommands({
     operations: {
       run: vi.fn(),
     },
-    current: () => current,
+    choose: async () => chosen,
     reveal: vi.fn(),
   })
 })
@@ -84,9 +84,9 @@ describe('item commands', () => {
     expect(fake.opened).toEqual(['https://feature--login.orb.local', 'http://admin.feature--login.orb.local', 'HTTPS://FEATURE--LOGIN.ORB.LOCAL'])
   })
 
-  it('opens the URL of an environment, or of the environment of this window from the Command Palette', async () => {
+  it('opens the URL of an environment, or of the environment it asks for from the Command Palette', async () => {
     await run('wt.openUrl', environment)
-    current = {
+    chosen = {
       ...environment,
       environment: { name: 'fix/cart', url: 'https://fix--cart.orb.local' } as Environment,
     }

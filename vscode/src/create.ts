@@ -436,7 +436,8 @@ async function create(context: CreateContext, node?: Node) {
       void vscode.window.showInformationMessage(`${name} is ready.`)
       return
     }
-    await context.reveal(created)
+    // The notification matters more than the row, so a row that cannot be revealed does not keep it back.
+    await Promise.resolve(context.reveal(created)).catch(() => undefined)
     await announceReady(created)
   }
 }

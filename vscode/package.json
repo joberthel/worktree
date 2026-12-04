@@ -51,6 +51,23 @@
         "icon": "$(refresh)"
       },
       {
+        "command": "wt.quickPick",
+        "title": "Pick Action or Environment...",
+        "category": "wt"
+      },
+      {
+        "command": "wt.filterByState",
+        "title": "Filter by State...",
+        "category": "wt",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "wt.clearFilter",
+        "title": "Clear Filter",
+        "category": "wt",
+        "icon": "$(filter-filled)"
+      },
+      {
         "command": "wt.start",
         "title": "Start",
         "category": "wt",
@@ -199,28 +216,40 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "wt.quickPick",
+          "when": "wt.cli == ready && !(wt.repositories == 0)"
+        },
+        {
+          "command": "wt.filterByState",
+          "when": "wt.cli == ready && !(wt.repositories == 0)"
+        },
+        {
+          "command": "wt.clearFilter",
+          "when": "wt.filtered"
+        },
+        {
           "command": "wt.start",
-          "when": "wt.currentEnvironment =~ /^environment\\.(stopped|finished|missing)\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.start\\b/"
         },
         {
           "command": "wt.stop",
-          "when": "wt.currentEnvironment =~ /^environment\\.running\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.stop\\b/"
         },
         {
           "command": "wt.restart",
-          "when": "wt.currentEnvironment =~ /^environment\\.running\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.restart\\b/"
         },
         {
           "command": "wt.openInNewWindow",
-          "when": "false"
+          "when": "wt.applicableCommands =~ /\\bwt\\.openInNewWindow\\b/"
         },
         {
           "command": "wt.openInCurrentWindow",
-          "when": "false"
+          "when": "wt.applicableCommands =~ /\\bwt\\.openInCurrentWindow\\b/"
         },
         {
           "command": "wt.openTerminal",
-          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.openTerminal\\b/"
         },
         {
           "command": "wt.openInIntegratedTerminal",
@@ -228,27 +257,27 @@
         },
         {
           "command": "wt.revealInFinder",
-          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isMac"
+          "when": "wt.applicableCommands =~ /\\bwt\\.revealInFinder\\b/ && remoteName == '' && isMac"
         },
         {
           "command": "wt.revealInFileExplorer",
-          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isWindows"
+          "when": "wt.applicableCommands =~ /\\bwt\\.revealInFileExplorer\\b/ && remoteName == '' && isWindows"
         },
         {
           "command": "wt.openContainingFolder",
-          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isLinux"
+          "when": "wt.applicableCommands =~ /\\bwt\\.openContainingFolder\\b/ && remoteName == '' && isLinux"
         },
         {
           "command": "wt.copyPath",
-          "when": "wt.currentEnvironment =~ /^environment\\.\\w+\\.path\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.copyPath\\b/"
         },
         {
           "command": "wt.reveal",
-          "when": "false"
+          "when": "wt.applicableCommands =~ /\\bwt\\.reveal\\b/"
         },
         {
           "command": "wt.openUrl",
-          "when": "wt.currentEnvironment =~ /^environment\\.running\\b.*\\.url\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.openUrl\\b/"
         },
         {
           "command": "wt.openInBrowser",
@@ -264,7 +293,7 @@
         },
         {
           "command": "wt.showLogs",
-          "when": "wt.currentEnvironment =~ /^environment\\.(running|stopped|finished|failed)\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.showLogs\\b/"
         },
         {
           "command": "wt.showServiceLogs",
@@ -272,7 +301,7 @@
         },
         {
           "command": "wt.openShell",
-          "when": "wt.currentEnvironment =~ /^environment\\.running\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.openShell\\b/"
         },
         {
           "command": "wt.openServiceShell",
@@ -280,23 +309,23 @@
         },
         {
           "command": "wt.runComposeCommand",
-          "when": "wt.currentEnvironment =~ /^environment\\.(running|stopped|finished|missing|failed)\\b/"
+          "when": "wt.applicableCommands =~ /\\bwt\\.runComposeCommand\\b/"
         },
         {
           "command": "wt.showDetails",
-          "when": "wt.currentEnvironment =~ /^environment\\./"
+          "when": "wt.applicableCommands =~ /\\bwt\\.showDetails\\b/"
         },
         {
           "command": "wt.reset",
-          "when": "wt.currentEnvironment =~ /^environment\\./ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
+          "when": "wt.applicableCommands =~ /\\bwt\\.reset\\b/"
         },
         {
           "command": "wt.remove",
-          "when": "wt.currentEnvironment =~ /^environment\\./ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
+          "when": "wt.applicableCommands =~ /\\bwt\\.remove\\b/"
         },
         {
           "command": "wt.unlock",
-          "when": "wt.currentEnvironment =~ /^environment\\.busy\\b/ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
+          "when": "wt.applicableCommands =~ /\\bwt\\.unlock\\b/"
         },
         {
           "command": "wt.createEnvironment",
@@ -310,9 +339,24 @@
           "group": "navigation@1"
         },
         {
+          "command": "wt.filterByState",
+          "when": "view == wt.environments && wt.cli == ready && !(wt.repositories == 0) && !wt.filtered",
+          "group": "navigation@2"
+        },
+        {
+          "command": "wt.clearFilter",
+          "when": "view == wt.environments && wt.cli == ready && !(wt.repositories == 0) && wt.filtered",
+          "group": "navigation@2"
+        },
+        {
+          "command": "wt.filterByState",
+          "when": "view == wt.environments && wt.cli == ready && !(wt.repositories == 0) && wt.filtered",
+          "group": "1_filter@1"
+        },
+        {
           "command": "wt.refresh",
           "when": "view == wt.environments",
-          "group": "navigation@2"
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
@@ -542,6 +586,11 @@
         "view": "wt.environments",
         "contents": "wt manages no worktrees in this repository yet.\n[Create Environment](command:wt.createEnvironment)",
         "when": "wt.cli == ready && wt.repositories > 0 && wt.empty"
+      },
+      {
+        "view": "wt.environments",
+        "contents": "No worktree is in a state that the filter shows.\n[Clear Filter](command:wt.clearFilter)",
+        "when": "wt.allFiltered"
       }
     ],
     "configuration": {

@@ -26,6 +26,7 @@ export interface FakeQuickPickItem {
   kind?: QuickPickItemKind
   description?: string
   detail?: string
+  buttons?: readonly FakeQuickInputButton[]
 }
 
 /**
@@ -56,10 +57,12 @@ export class FakeQuickInput {
   private readonly hidden = new EventEmitter<void>()
   private readonly changedValue = new EventEmitter<string>()
   private readonly triggered = new EventEmitter<FakeQuickInputButton>()
+  private readonly triggeredItem = new EventEmitter<{ item: FakeQuickPickItem, button: FakeQuickInputButton }>()
   readonly onDidAccept = this.accepted.event
   readonly onDidHide = this.hidden.event
   readonly onDidChangeValue = this.changedValue.event
   readonly onDidTriggerButton = this.triggered.event
+  readonly onDidTriggerItemButton = this.triggeredItem.event
 
   private shownItems: readonly FakeQuickPickItem[] = []
 
@@ -143,5 +146,13 @@ export class FakeQuickInput {
   /** Clicks a button, such as Back. */
   trigger(button: FakeQuickInputButton) {
     this.triggered.fire(button)
+  }
+
+  /** Clicks the first button of the item with this label. */
+  triggerItem(label: string) {
+    const item = this.items.find(candidate => candidate.label === label)
+    if (item?.buttons?.[0] === undefined)
+      throw new Error(`No item ${label} with a button`)
+    this.triggeredItem.fire({ item, button: item.buttons[0] })
   }
 }

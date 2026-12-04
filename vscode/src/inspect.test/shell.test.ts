@@ -119,9 +119,9 @@ describe('open shell in service', () => {
     expect(context.info).toHaveBeenCalledTimes(2)
   })
 
-  it('acts on the environment of this window when it runs from the Command Palette', async () => {
+  it('acts on the environment it asks for when it runs from the Command Palette', async () => {
     const context = inspect(details)
-    context.current.mockReturnValue(login)
+    context.choose.mockResolvedValue(login)
     fake.pick = ({ items }: FakeQuickPick) => items[0]
     await run('wt.openShell')
     expect(context.terminals.run).toHaveBeenCalledWith(expect.objectContaining({

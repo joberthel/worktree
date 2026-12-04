@@ -1,137 +1,16 @@
+import type { Context } from '../../test/manifest.js'
 import type { Environment } from '../cli.js'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { byPosition, commands, environment, here, holds, macOS, manifest, menus, palette, rowMenu, titleOf } from '../../test/manifest.js'
 import { container } from '../../test/tree.js'
 import { presentContainer } from '../details.js'
 import { presentEnvironment } from '../environments.js'
 
-/*
- * The menus of package.json, checked against the context values that the
- * rows get from presentEnvironment.
- */
-
-interface MenuItem {
-  command: string
-  when?: string
-  group?: string
-}
-
-interface Manifest {
-  activationEvents: string[]
-  contributes: {
-    commands: Array<{ command: string, title: string }>
-    menus: Record<string, MenuItem[]>
-    viewsWelcome: Array<{ contents: string, when: string }>
-  }
-}
-
-const manifest = JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')) as Manifest
-const { commands, menus } = manifest.contributes
-
-type Context = Record<string, string | boolean | undefined>
-
-/**
- * Evaluates one term of a when clause: `false`, a key, `key == value`,
- * `key =~ /regex/`, or `!(…)` of one of them. These are all the forms
- * package.json uses; the test fails on any other.
- */
-function holdsTerm(term: string, context: Context): boolean {
-  const negated = /^!\((.+)\)$/.exec(term)
-  if (negated !== null)
-    return !holdsTerm(negated[1], context)
-  const matches = /^([\w.]+) =~ \/(.+)\/$/.exec(term)
-  if (matches !== null) {
-    const value = context[matches[1]]
-    return typeof value === 'string' && new RegExp(matches[2]).test(value)
-  }
-  const equals = /^([\w.]+) == (.+)$/.exec(term)
-  if (equals !== null) {
-    return context[equals[1]] === (equals[2] === '\'\''
-      ? ''
-      : equals[2])
-  }
-  if (term === 'false')
-    return false
-  if (/^[\w.]+$/.test(term))
-    return context[term] === true
-  throw new Error(`Unsupported when clause: ${term}`)
-}
-
-/** Evaluates a when clause whose terms are joined by `&&`. */
-function holds(when: string | undefined, context: Context) {
-  return when === undefined || when.split(' && ').every(term => holdsTerm(term, context))
-}
-
-function titleOf(command: string) {
-  return commands.find(candidate => candidate.command === command)?.title
-}
-
-function environment(overrides: Partial<Environment> = {}): Environment {
-  return {
-    name: 'feature/login',
-    branch: 'feature/login',
-    path: '/code/worktrees/feature--login',
-    status: 'ready',
-    dockerStatus: 'running',
-    projectName: 'wt-1a2b3c-feature--login',
-    url: 'https://feature--login.orb.local',
-    ...overrides,
-  }
-}
-
-const macOS: Context = {
-  remoteName: '',
-  isMac: true,
-  isWindows: false,
-  isLinux: false,
-}
-
-/** The `[group, order]` of a menu item, such as `['1_open', 2]` for `1_open@2`. */
-function position({ group = '' }: MenuItem): [string, number] {
-  const [name, order = '0'] = group.split('@')
-  return [
-    name,
-    Number(order),
-  ]
-}
-
-function byPosition(a: MenuItem, b: MenuItem) {
-  const [groupA, orderA] = position(a)
-  const [groupB, orderB] = position(b)
-  return groupA.localeCompare(groupB) || orderA - orderB
-}
-
-/** The titles of the menu items of a row with this context value, by group. */
-function rowMenu(contextValue: string, platform: Context = macOS) {
-  const context: Context = { view: 'wt.environments', viewItem: contextValue, ...platform }
-  const groups: Record<string, Array<string | undefined>> = {}
-  for (const item of menus['view/item/context'].filter(candidate => holds(candidate.when, context)).sort(byPosition)) {
-    const [group] = position(item)
-    groups[group] = [
-      ...(groups[group] ?? []),
-      titleOf(item.command),
-    ]
-  }
-  return groups
-}
+/* The menus of package.json, checked against the context values that the rows get from presentEnvironment. */
 
 /** The inline actions of an environment row, in their order. */
 function inlineActions(overrides: Partial<Environment>, current = false, activity?: string) {
   return rowMenu(presentEnvironment(environment(overrides), current, activity).contextValue).inline ?? []
-}
-
-/** The titles of the commands the Command Palette offers while this window has the given environment, or none. */
-function palette(current: Environment | undefined, platform: Context = macOS, activity?: string) {
-  const context: Context = {
-    ...platform,
-    'wt.currentEnvironment': current === undefined
-      ? undefined
-      : presentEnvironment(current, true, activity).contextValue,
-  }
-  return commands
-    .filter(({ command }) => menus.commandPalette.filter(item => item.command === command).every(item => holds(item.when, context)))
-    .map(({ title }) => title)
 }
 
 describe('inline actions of an environment', () => {
@@ -366,56 +245,6 @@ describe('actions of a service', () => {
   })
 })
 
-describe('command palette', () => {
-  it('offers only Refresh Worktrees while the window has no environment', () => {
-    expect(palette(undefined)).toEqual(['Refresh Worktrees'])
-  })
-
-  it('offers the commands that can act on the running environment of this window', () => {
-    expect(palette(environment())).toEqual([
-      'Refresh Worktrees',
-      'Stop',
-      'Restart',
-      'Open Terminal in Worktree',
-      'Reveal in Finder',
-      'Copy Path',
-      'Open URL',
-      'Show Logs...',
-      'Open Shell in Service...',
-      'Run Compose Command...',
-      'Show Details',
-      'Reset',
-      'Remove',
-    ])
-  })
-
-  it('offers Start for a stopped environment, and nothing that changes a busy one', () => {
-    expect(palette(environment({ dockerStatus: 'stopped' }), { ...macOS, isMac: false, isLinux: true })).toEqual([
-      'Refresh Worktrees',
-      'Start',
-      'Open Terminal in Worktree',
-      'Open Containing Folder',
-      'Copy Path',
-      'Show Logs...',
-      'Run Compose Command...',
-      'Show Details',
-      'Reset',
-      'Remove',
-    ])
-    expect(palette(environment(), { ...macOS, remoteName: 'wsl' }, 'stopping')).toEqual([
-      'Refresh Worktrees',
-      'Open Terminal in Worktree',
-      'Copy Path',
-      'Show Details',
-    ])
-  })
-
-  it('offers the inspect commands that fit a failed environment, or one without containers', () => {
-    expect(palette(environment({ status: 'failed' })).filter(title => title?.startsWith('Show') || title?.startsWith('Run'))).toEqual(['Show Logs...', 'Run Compose Command...', 'Show Details'])
-    expect(palette(environment({ dockerStatus: 'missing' })).filter(title => title?.startsWith('Show') || title?.startsWith('Run'))).toEqual(['Run Compose Command...', 'Show Details'])
-  })
-})
-
 describe('destructive commands of an environment', () => {
   it('offer Reset and Remove last, in their own group, as in the mockup', () => {
     const menu = rowMenu(presentEnvironment(environment(), false).contextValue)
@@ -426,7 +255,7 @@ describe('destructive commands of an environment', () => {
 
   it('offer Unlock too for an environment that wt shows as busy, such as one whose wt create was killed', () => {
     expect(rowMenu(presentEnvironment(environment({ status: 'creating', dockerStatus: 'missing' }), false).contextValue)['4_destructive']).toEqual(['Reset', 'Remove', 'Unlock'])
-    expect(palette(environment({ status: 'removing' })).slice(-3)).toEqual(['Reset', 'Remove', 'Unlock'])
+    expect(palette(here({ status: 'removing' })).slice(-3)).toEqual(['Reset', 'Remove', 'Unlock'])
   })
 
   it('are left out while this window runs an operation on the environment', () => {
@@ -445,14 +274,14 @@ describe('create environment', () => {
   }
 
   function inPalette(context: Context) {
-    return palette(undefined, {
+    return palette([], {
       ...macOS,
       ...context,
     }).includes('Create Environment...')
   }
 
   it('comes first in the title bar of the view and in the Command Palette while the workspace has a repository', () => {
-    expect(viewTitle({ 'wt.cli': 'ready', 'wt.repositories': '1' })).toEqual(['Create Environment...', 'Refresh Worktrees'])
+    expect(viewTitle({ 'wt.cli': 'ready', 'wt.repositories': '1' })).toEqual(['Create Environment...', 'Filter by State...', 'Refresh Worktrees'])
     expect(viewTitle({ 'wt.cli': 'ready', 'wt.repositories': '0' })).toEqual(['Refresh Worktrees'])
     expect(viewTitle({ 'wt.cli': 'missing', 'wt.repositories': '1' })).toEqual(['Refresh Worktrees'])
     expect(inPalette({ 'wt.cli': 'ready', 'wt.repositories': '2' })).toBe(true)
@@ -486,6 +315,8 @@ describe('manifest', () => {
 
   it('ends a title with three dots exactly when a picker or an input box follows', () => {
     const asks = new Set([
+      'wt.quickPick',
+      'wt.filterByState',
       'wt.showLogs',
       'wt.openShell',
       'wt.runComposeCommand',

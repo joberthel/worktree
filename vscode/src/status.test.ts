@@ -2,8 +2,8 @@ import type { Environment, EnvironmentInfo, Wt } from './cli.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeOperations } from '../test/operations.js'
 import { copyButton, folderLink } from '../test/tooltips.js'
-import { commands, fake, MarkdownString, resetFake, StatusBarAlignment } from '../test/vscode.js'
-import { currentEnvironmentKey, EnvironmentStatus, statusPriority } from './status.js'
+import { fake, MarkdownString, resetFake, StatusBarAlignment } from '../test/vscode.js'
+import { EnvironmentStatus, statusPriority } from './status.js'
 import { EnvironmentStore } from './store.js'
 import { EnvironmentTree } from './tree.js'
 
@@ -89,10 +89,9 @@ describe('environmentStatus', () => {
       name: 'wt Environment',
       text: '$(circle-filled) feature/login · feature--login.orb.local',
       accessibilityInformation: { label: 'feature/login, running, feature--login.orb.local' },
-      command: { command: 'wt.reveal', title: 'Reveal in Worktrees View' },
+      command: { command: 'wt.quickPick', title: 'Pick Action or Environment...' },
       visible: true,
     })
-    expect(fake.contexts.get(currentEnvironmentKey)).toBe('environment.running.path.url.current')
   })
 
   it('has a tooltip with the details and links of the environment', async () => {
@@ -152,8 +151,6 @@ describe('environmentStatus', () => {
   it('is hidden while the window has no environment', async () => {
     const { item, store } = await setup(['/code/shop'])
     expect(item.visible).toBe(false)
-    expect(fake.contexts.has(currentEnvironmentKey)).toBe(true)
-    expect(fake.contexts.get(currentEnvironmentKey)).toBeUndefined()
     environments = []
     await store.refresh()
     expect(item.visible).toBe(false)
@@ -163,7 +160,6 @@ describe('environmentStatus', () => {
     const { item, store, operations } = await setup()
     operations.set('feature/login', 'stopping')
     expect(item.text).toBe('$(loading~spin) feature/login · feature--login.orb.local')
-    expect(fake.contexts.get(currentEnvironmentKey)).toBe('environment.busy.path.url.current.operating')
     expect((item.tooltip as MarkdownString).value).toContain('State:&nbsp;stopping')
     environments = [
       environment({ dockerStatus: 'stopped' }),
@@ -171,22 +167,9 @@ describe('environmentStatus', () => {
     operations.set('feature/login')
     await store.refresh()
     expect(item.text).toBe('$(circle-outline) feature/login · feature--login.orb.local')
-    expect(fake.contexts.get(currentEnvironmentKey)).toBe('environment.stopped.path.url.current')
     environments = []
     await store.refresh()
     expect(item.visible).toBe(false)
-    expect(fake.contexts.get(currentEnvironmentKey)).toBeUndefined()
-  })
-
-  it('sets the context key only when it changes', async () => {
-    const setContext = vi.spyOn(commands, 'executeCommand')
-    const { store } = await setup()
-    await store.refresh()
-    await store.refresh()
-    expect(setContext.mock.calls.filter(([command]) => command === 'setContext')).toEqual([
-      ['setContext', currentEnvironmentKey, 'environment.running.path.url.current'],
-    ])
-    setContext.mockRestore()
   })
 
   it('removes the item when it is disposed and stops following the view', async () => {

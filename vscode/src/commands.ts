@@ -8,8 +8,8 @@ export const copiedMessageTimeout = 3000
 
 /**
  * Commands of the items in the Worktrees view. VS Code passes them the item's
- * node. The commands of an environment act on the environment this window
- * has open when they run without a node, from the Command Palette.
+ * node. The commands of an environment ask for the environment when they run
+ * without a node, from the Command Palette.
  */
 export const itemCommands = {
   /** The globe of a service row: opens its first URL. On an environment, opens its URL. */
@@ -34,7 +34,7 @@ export const itemCommands = {
   /** The same, with the title of Linux. */
   openContainingFolder: 'wt.openContainingFolder',
   copyPath: 'wt.copyPath',
-  /** Shows an environment in the Worktrees view. The status bar item runs it. */
+  /** Shows an environment in the Worktrees view. */
   reveal: 'wt.reveal',
   /** Asks for a service of an environment and follows its logs, or those of all services, in a terminal. */
   showLogs: 'wt.showLogs',
@@ -70,8 +70,8 @@ export const internalCommands = {
 export interface CommandContext {
   /** Runs the operations of wt, such as `wt stop`. */
   operations: { run: (request: OperationRequest) => Promise<unknown> }
-  /** The environment this window has open, for commands run from the Command Palette. */
-  current: () => EnvironmentNode | undefined
+  /** Asks for the environment that a command run without a row, such as from the Command Palette, acts on. */
+  choose: ChooseEnvironment
   /** Shows an environment in the Worktrees view. */
   reveal: (node: EnvironmentNode) => Thenable<void>
 }
@@ -109,10 +109,13 @@ export function urlOf(node: Node | undefined): string | undefined {
     : undefined
 }
 
-/** The environment of a row, or the one this window has open for a command run without a row. */
-export function environmentOf(node: Node | undefined, current: () => EnvironmentNode | undefined) {
+/** Asks for the environment that a command acts on, or resolves with undefined when the user closed the picker. */
+export type ChooseEnvironment = (command: string) => Promise<EnvironmentNode | undefined>
+
+/** The environment of a row, or for a command run without a row, the one the user picks. */
+export async function environmentOf(node: Node | undefined, choose: ChooseEnvironment, command: string) {
   if (node === undefined)
-    return current()
+    return choose(command)
   return node.kind === 'environment'
     ? node
     : undefined
@@ -166,17 +169,17 @@ async function revealInOS(path: string | undefined) {
 /** Registers the copy button of the tooltips and the commands of the items. */
 export function registerCommands(context: CommandContext): vscode.Disposable[] {
   const register = (command: string, run: (node?: Node) => unknown) => vscode.commands.registerCommand(command, run)
-  const pathOf = (node?: Node) => environmentOf(node, context.current)?.environment.path ?? undefined
+  const pathOf = async (command: string, node?: Node) => (await environmentOf(node, context.choose, command))?.environment.path ?? undefined
   return [
     vscode.commands.registerCommand(copyToClipboard, async (value?: string, name?: string) => copy(value, name ?? 'value')),
-    register(itemCommands.openUrl, async node => openInBrowser(urlOf(node ?? context.current()))),
+    register(itemCommands.openUrl, async node => openInBrowser(urlOf(node ?? await context.choose(itemCommands.openUrl)))),
     register(itemCommands.openInBrowser, async node => openInBrowser(urlOf(node))),
     register(itemCommands.copyUrl, async node => copy(urlOf(node), 'URL')),
     register(itemCommands.copyVolumeName, async node => copy(node?.kind === 'volume'
       ? node.volume
       : undefined, 'Docker volume')),
     ...lifecycle.map(({ command, action, title, activity }) => register(command, async (node) => {
-      const target = environmentOf(node, context.current)
+      const target = await environmentOf(node, context.choose, command)
       if (target === undefined)
         return
       const { name } = target.environment
@@ -190,16 +193,16 @@ export function registerCommands(context: CommandContext): vscode.Disposable[] {
         retry: async () => vscode.commands.executeCommand(command, target),
       })
     })),
-    register(itemCommands.openInNewWindow, async node => openFolder(pathOf(node), true)),
-    register(itemCommands.openInCurrentWindow, async node => openFolder(pathOf(node), false)),
-    register(itemCommands.openTerminal, node => openTerminal(pathOf(node))),
-    register(itemCommands.openInIntegratedTerminal, node => openTerminal(pathOf(node))),
-    register(itemCommands.revealInFinder, async node => revealInOS(pathOf(node))),
-    register(itemCommands.revealInFileExplorer, async node => revealInOS(pathOf(node))),
-    register(itemCommands.openContainingFolder, async node => revealInOS(pathOf(node))),
-    register(itemCommands.copyPath, async node => copy(pathOf(node), 'Path')),
+    register(itemCommands.openInNewWindow, async node => openFolder(await pathOf(itemCommands.openInNewWindow, node), true)),
+    register(itemCommands.openInCurrentWindow, async node => openFolder(await pathOf(itemCommands.openInCurrentWindow, node), false)),
+    register(itemCommands.openTerminal, async node => openTerminal(await pathOf(itemCommands.openTerminal, node))),
+    register(itemCommands.openInIntegratedTerminal, async node => openTerminal(await pathOf(itemCommands.openInIntegratedTerminal, node))),
+    register(itemCommands.revealInFinder, async node => revealInOS(await pathOf(itemCommands.revealInFinder, node))),
+    register(itemCommands.revealInFileExplorer, async node => revealInOS(await pathOf(itemCommands.revealInFileExplorer, node))),
+    register(itemCommands.openContainingFolder, async node => revealInOS(await pathOf(itemCommands.openContainingFolder, node))),
+    register(itemCommands.copyPath, async node => copy(await pathOf(itemCommands.copyPath, node), 'Path')),
     register(itemCommands.reveal, async (node) => {
-      const target = environmentOf(node, context.current)
+      const target = await environmentOf(node, context.choose, itemCommands.reveal)
       if (target !== undefined)
         await context.reveal(target)
     }),

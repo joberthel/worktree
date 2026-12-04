@@ -77,7 +77,7 @@ const repositoryLockPlan: Plan = { ...lockPlan, title: 'Remove the repository lo
 
 /** What `wt … --dry-run --format json` prints, or the error it fails with, by its arguments. */
 let answers: Record<string, Plan | Error | object>
-let current: EnvironmentNode | undefined
+let chosen: EnvironmentNode | undefined
 let mainWorktree: string | Error
 /** What `git rev-parse --show-toplevel` prints, or the error it fails with. */
 let toplevel: string | Error
@@ -106,7 +106,7 @@ function confirmDialogs() {
 beforeEach(() => {
   resetFake()
   answers = {}
-  current = undefined
+  chosen = undefined
   mainWorktree = 'worktree /code/shop\0HEAD 1a2b3c\0branch refs/heads/main\0\0'
   toplevel = '/code/shop\n'
   activities = new Map()
@@ -141,7 +141,7 @@ beforeEach(() => {
     operations,
     wt: { json: json as never },
     exec,
-    current: () => current,
+    choose: async () => chosen,
     terminals,
   })
 })
@@ -225,12 +225,12 @@ describe('reset', () => {
     expect(operations.reportError).toHaveBeenCalledWith('Reset feature/login', new WtError('error', 'wt reset feature/login --dry-run printed no plan. Update wt.'), expect.anything())
   })
 
-  it('acts on the environment of this window from the Command Palette, and ignores rows that are not environments', async () => {
+  it('acts on the environment it asks for from the Command Palette, and ignores rows that are not environments', async () => {
     confirmDialogs()
     await run('wt.reset')
     await run('wt.reset', { kind: 'failure', id: 'failure', message: 'failed' })
     expect(json).not.toHaveBeenCalled()
-    current = login
+    chosen = login
     await run('wt.reset')
     expect(operations.run).toHaveBeenCalledTimes(1)
   })

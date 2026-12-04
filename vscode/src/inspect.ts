@@ -1,4 +1,5 @@
 import type { Container, EnvironmentInfo } from './cli.js'
+import type { ChooseEnvironment } from './commands.js'
 import type { ComposeTarget, ListedContainer } from './details.js'
 import type { InfoDocuments } from './info-documents.js'
 import type { ErrorContext } from './operations.js'
@@ -29,8 +30,8 @@ export const shellScript = 'if command -v bash >/dev/null 2>&1; then exec bash; 
 
 /** What the inspect commands need from the rest of the extension. */
 export interface InspectContext {
-  /** The environment this window has open, for commands run from the Command Palette. */
-  current: () => EnvironmentNode | undefined
+  /** Asks for the environment that a command run without a row, such as from the Command Palette, acts on. */
+  choose: ChooseEnvironment
   /** What `wt info` reports about an environment, as the store keeps it. */
   info: (repository: Repository, name: string) => Promise<InfoResult>
   terminals: Pick<EnvironmentTerminals, 'run'>
@@ -285,12 +286,12 @@ async function showDetails(context: InspectContext, node: EnvironmentNode) {
 /**
  * Registers the commands that show the logs of an environment or of a
  * service, open a shell in a service, run a Compose command, and show the
- * details of an environment. The commands of an environment act on the
- * environment this window has open when they run from the Command Palette.
+ * details of an environment. The commands of an environment ask for the
+ * environment when they run from the Command Palette.
  */
 export function registerInspectCommands(context: InspectContext): vscode.Disposable[] {
   const forEnvironment = (command: string, run: (node: EnvironmentNode) => Promise<void>) => vscode.commands.registerCommand(command, async (node?: Node) => {
-    const target = environmentOf(node, context.current)
+    const target = await environmentOf(node, context.choose, command)
     if (target !== undefined)
       await run(target)
   })

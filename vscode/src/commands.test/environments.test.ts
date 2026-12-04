@@ -30,9 +30,10 @@ function environment(name: string, overrides: Partial<Environment> = {}): Enviro
 
 const login = environment('feature/login')
 
-let current: EnvironmentNode | undefined
+let chosen: EnvironmentNode | undefined
 let operations: { run: Mock<(request: OperationRequest) => Promise<unknown>> }
 let reveal: Mock<(node: EnvironmentNode) => Promise<void>>
+let choose: Mock<(command: string) => Promise<EnvironmentNode | undefined>>
 
 async function run(command: string, node?: Node) {
   await fake.commands.get(command)?.(node)
@@ -40,14 +41,15 @@ async function run(command: string, node?: Node) {
 
 beforeEach(() => {
   resetFake()
-  current = undefined
+  chosen = undefined
   operations = {
     run: vi.fn(async () => ({ status: 'completed', result: {} })),
   }
   reveal = vi.fn(async () => {})
+  choose = vi.fn(async () => chosen)
   registerCommands({
     operations,
-    current: () => current,
+    choose,
     reveal,
   })
 })
@@ -90,19 +92,20 @@ describe('lifecycle commands', () => {
     })
   })
 
-  it('acts on the environment of this window when it runs from the Command Palette', async () => {
+  it('acts on the environment it asks for when it runs from the Command Palette', async () => {
     await run('wt.stop')
     expect(operations.run).not.toHaveBeenCalled()
-    current = environment('fix/cart')
+    chosen = environment('fix/cart')
     await run('wt.stop')
     expect(operations.run).toHaveBeenCalledWith(expect.objectContaining({
       name: 'fix/cart',
       args: ['stop', 'fix/cart'],
     }))
+    expect(choose).toHaveBeenCalledWith('wt.stop')
   })
 
   it('ignores rows that are not environments', async () => {
-    current = login
+    chosen = login
     await run('wt.start', {
       kind: 'volume',
       id: 'volume',
@@ -137,7 +140,7 @@ describe('open commands', () => {
 
   it('opens an integrated terminal in the worktree, from the row and from the Command Palette', async () => {
     await run('wt.openInIntegratedTerminal', login)
-    current = environment('fix/cart')
+    chosen = environment('fix/cart')
     await run('wt.openTerminal')
     expect(fake.terminals.map(terminal => [terminal.options, terminal.shown])).toEqual([
       [
@@ -190,15 +193,15 @@ describe('open commands', () => {
 })
 
 describe('reveal', () => {
-  it('shows an environment in the Worktrees view, or the one of this window', async () => {
+  it('shows an environment in the Worktrees view, or the one it asks for', async () => {
     await run('wt.reveal')
     expect(reveal).not.toHaveBeenCalled()
     await run('wt.reveal', login)
-    current = environment('fix/cart')
+    chosen = environment('fix/cart')
     await run('wt.reveal')
     expect(reveal.mock.calls).toEqual([
       [login],
-      [current],
+      [chosen],
     ])
   })
 })

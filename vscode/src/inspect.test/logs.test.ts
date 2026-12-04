@@ -143,11 +143,11 @@ describe('show logs', () => {
     expect(context.info).toHaveBeenCalledTimes(2)
   })
 
-  it('acts on the environment of this window when it runs from the Command Palette', async () => {
+  it('acts on the environment it asks for when it runs from the Command Palette', async () => {
     const context = inspect(details)
     await run('wt.showLogs')
     expect(context.info).not.toHaveBeenCalled()
-    context.current.mockReturnValue(login)
+    context.choose.mockResolvedValue(login)
     fake.pick = ({ items }: FakeQuickPick) => items[2]
     await run('wt.showLogs')
     expect(context.terminals.run).toHaveBeenCalledWith(expect.objectContaining({

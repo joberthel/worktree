@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fake, folder, resetFake } from '../test/vscode.js'
+import { info } from '../test/tree.js'
+import { fake, FakeMemento, folder, resetFake } from '../test/vscode.js'
 import { copiedMessageTimeout } from './commands.js'
 import { eventDelay, eventsArguments } from './events.js'
 import { activate, deactivate } from './extension.js'
@@ -93,6 +94,7 @@ function start() {
   const context = {
     subscriptions: [] as Array<{ dispose: () => unknown }>,
     asAbsolutePath: (path: string) => join('/extension', path),
+    workspaceState: new FakeMemento(),
     globalStorageUri: {
       scheme: 'file',
       fsPath: join(directory, 'storage'),
@@ -265,12 +267,12 @@ describe('activate', () => {
     ].sort())
   })
 
-  it('stops an environment with wt stop in its repository, logs the progress, and refreshes it', async () => {
+  it('stops the environment it asks for with wt stop in its repository, logs the progress, and refreshes it', async () => {
     fake.configuration.set('wt.path', await fakeWt([environment]))
     const { tree } = start()
     await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(1))
-    const [node] = await tree.getChildren()
-    await fake.commands.get('wt.stop')?.(node)
+    fake.pick = ({ items }) => items[0]
+    await fake.commands.get('wt.stop')?.()
     expect(fake.progress.map(progress => progress.options.title)).toEqual(['Stopping feature/login'])
     expect(fake.progress[0].messages).toEqual([`Running stop in ${await realpath(repository)}`])
     expect(fake.logs[0].lines).toContain(`info Running stop in ${await realpath(repository)}`)
@@ -304,15 +306,16 @@ describe('activate', () => {
     expect((await commandLines()).filter(line => line.startsWith('create'))).toEqual(['create fix-cart --format json'])
   })
 
-  it('resets the environment of this window from the Command Palette after asking with the plan of wt', async () => {
+  it('resets the environment it asks for from the Command Palette after asking with the plan of wt', async () => {
     fake.configuration.set('wt.path', await fakeWt([
       { ...environment, path: repository },
     ]))
     start()
-    await vi.waitFor(() => expect(fake.contexts.get('wt.currentEnvironment')).toBe('environment.running.path.current'))
+    await vi.waitFor(() => expect(fake.statusBarItems[0].visible).toBe(true))
     fake.answer = message => message.options?.modal === true
       ? 'Reset'
       : undefined
+    fake.pick = ({ items }) => items[0]
     await fake.commands.get('wt.reset')?.()
     expect(fake.messages).toEqual([
       {
@@ -329,17 +332,18 @@ describe('activate', () => {
     ])
   })
 
-  it('shows the environment of this window in the status bar and reveals it in the view on a click', async () => {
+  it('shows the environment of this window in the status bar, and on a click its quick pick, which reveals it in the view', async () => {
     fake.configuration.set('wt.path', await fakeWt([
       { ...environment, path: repository },
-    ]))
+    ], info({ path: repository, containers: [], volumes: {} })))
     const { view, tree } = start()
     await vi.waitFor(() => expect(fake.statusBarItems[0].visible).toBe(true))
     const [item] = fake.statusBarItems
     expect(item.text).toBe('$(circle-filled) feature/login')
-    expect(fake.contexts.get('wt.currentEnvironment')).toBe('environment.running.path.current')
     const command = item.command as { command: string }
+    fake.quickInput = input => input.choose('$(list-tree) Reveal in Worktrees View')
     await fake.commands.get(command.command)?.()
+    await vi.waitFor(() => expect(view?.revealed).toHaveLength(1))
     expect(view?.revealed).toEqual([
       {
         element: tree.current(),
@@ -433,22 +437,13 @@ describe('activate', () => {
     expect(await commandLines()).toContain('info feature/login --format text')
   })
 
-  it('follows the logs of the environment of this window from the Command Palette, with the services that wt info reports', async () => {
+  it('follows the logs of the environment it asks for from the Command Palette, with the services that wt info reports', async () => {
     fake.configuration.set('wt.path', await fakeWt([
       { ...environment, path: repository },
-    ], {
-      name: 'feature/login',
-      branch: 'feature/login',
-      path: repository,
-      status: 'ready',
-      projectName: 'wt-1a2b3c-feature--login',
-      error: null,
-      host: null,
-      containers: [],
-      volumes: {},
-    }))
+    ], info({ path: repository, containers: [], volumes: {} })))
     const { context } = start()
-    await vi.waitFor(() => expect(fake.contexts.get('wt.currentEnvironment')).toBe('environment.running.path.current'))
+    await vi.waitFor(() => expect(fake.statusBarItems[0].visible).toBe(true))
+    fake.pick = ({ items }) => items[0]
     await fake.commands.get('wt.showLogs')?.()
     expect(fake.messages).toEqual([
       { severity: 'information', message: 'feature/login has no containers.', items: [] },

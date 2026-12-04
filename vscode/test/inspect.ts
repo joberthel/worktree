@@ -35,10 +35,10 @@ export function serviceRow(container: Container, label: string, target: ComposeT
   }
 }
 
-/** Registers the inspect commands. `wt info` answers with `details`, and the commands of a row act on the environment `current` returns without one. */
+/** Registers the inspect commands. `wt info` answers with `details`, and the commands of a row act on the environment `choose` picks without one. */
 export function inspect(details: EnvironmentInfo | Error) {
   const context = {
-    current: vi.fn((): EnvironmentNode | undefined => undefined),
+    choose: vi.fn(async (_command: string): Promise<EnvironmentNode | undefined> => undefined),
     info: vi.fn(async (): Promise<InfoResult> => details),
     terminals: {
       run: vi.fn((_command: TerminalCommand) => {}),
