@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "rootDir": ".", "noEmit": true },
+  "compilerOptions": { "rootDir": ".", "allowImportingTsExtensions": true, "noEmit": true },
   "include": ["**/*.ts", "**/*.mts", "**/*.tsx", "**/*.d.ts"],
   "exclude": ["node_modules", "dist", "coverage"]
 }

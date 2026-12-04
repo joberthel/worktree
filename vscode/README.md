@@ -2,7 +2,63 @@
 
 Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project and its branch, and below it the services, URLs, and volumes of the environment. Create environments, start, stop, and restart them, and open their worktrees, from the view, the status bar and its quick pick, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, show their details, and reset or remove them.
 
+![The Worktrees view in the Source Control side bar. The environment of this window is expanded with its services, the URL of the web service, and its volumes. Below it are a stopped environment, a running one on another branch, and a failed one with the reason and Retry with wt reset.](images/overview.png)
+
+## Highlights
+
+### Every environment at a glance
+
+The **Worktrees** view lists each environment that wt manages, with an icon for its state. Below an environment you see its Docker Compose services with their health and ports, their OrbStack URLs, and the volumes that wt cloned. A failed environment shows why its setup failed and offers a reset. Hover over an environment for its details, with links and copy buttons. See [The Worktrees view](#the-worktrees-view).
+
+<img src="images/hover.png" alt="The hover of an environment with its branch, state, path, Compose project, URL, and volumes, each with a copy button, and the status and ports of each service." width="530">
+
+### Everything you do with an environment
+
+Each row has buttons for what you do most, and its context menu has the rest: open the worktree in a new window, a terminal, or Finder; start, stop, or restart it; follow logs, open a shell in a service, or run a Docker Compose command; show its details; reset or remove it. See [Buttons and context menu](#buttons-and-context-menu).
+
+<img src="images/context-menu.png" alt="The context menu of a running environment with the open actions, Stop and Restart, Show Logs, Open Shell in Service, Run Compose Command, Show Details, Reset, and Remove." width="504">
+
+### Create an environment without a terminal
+
+**Create Environment...** asks for a name and where to start: a new branch from HEAD or from another ref, or an existing branch. See [Create](#create).
+
+<img src="images/create.png" alt="The second step of Create Environment with the choices New branch from HEAD, New branch from another ref, and Check out an existing branch, each with the wt command it runs." width="626">
+
+While wt sets up the environment, a notification shows each step and the output of the hooks of `.wt.yml`, and the row of the new environment spins. Environments created from a terminal or another window get the same notifications. See [Operations started outside this window](#operations-started-outside-this-window).
+
+![The notification "Creating feature/newsletter: Running migrations" with a Cancel button, and the spinning row of the new environment in the Worktrees view.](images/create-progress.png)
+
+### Switch from the status bar
+
+The status bar shows the environment of this window. Click it for its actions and for the other environments to switch to. See [Status bar and quick pick](#status-bar-and-quick-pick).
+
+<img src="images/quick-pick.png" alt="The quick pick of the status bar with the actions of this window's environment, the other environments with their state, and Create Environment." width="626">
+
+### Reset and remove with a preview
+
+**Reset** and **Remove** first show what wt will do, from `wt reset --dry-run` and `wt rm --dry-run`, and ask before they change anything. See [Reset, remove, and unlock](#reset-remove-and-unlock).
+
+![The dialog of Remove with the directory, Compose project, and volumes that are removed, and the warning that uncommitted changes and the data in the volumes are lost while the branch is kept.](images/remove.png)
+
+## Install
+
+The extension is not on the Marketplace yet. Download the `.vsix` file of the latest `vscode-v…` release from [GitHub](https://github.com/joberthel/worktree/releases) and install it:
+
+```sh
+code --install-extension wt-<version>.vsix
+```
+
+## Requirements
+
+- wt 1.6.0 or newer. See [Install](https://github.com/joberthel/worktree#install).
+- A trusted workspace. wt runs Git, Docker, and the hooks of the repository's `.wt.yml`, so the extension stays off in Restricted Mode.
+- The `docker` command on the `PATH`, as wt needs it too. The extension runs `docker events` to notice container changes.
+
+In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on the remote machine. Install wt there.
+
 ## Features
+
+### The Worktrees view
 
 - A **Worktrees** view in the Source Control side bar. It lists the worktrees that wt manages; worktrees made with plain `git worktree add` do not appear. You can drag the view to another side bar or the panel.
 - One entry per environment. Its icon shows the state: running, stopped, finished, being set up, or failed. Next to the name you see the branch when it differs from the worktree name. The environment of the worktree this window has open is marked "this window".
@@ -10,10 +66,21 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
 - Expand a service to see its OrbStack URLs. Click one, or use **Open in Browser** (the globe next to it), to open it in the browser, and use **Copy URL** to copy it. **Open URL**, the globe next to a service, opens its first URL.
 - **Volumes** lists the volumes wt cloned for the environment, by their name in the Compose file, with the Docker volume next to it. **Copy Volume Name** copies the name of the Docker volume.
 - A failed environment shows why its last create or reset failed, and below it **Retry with wt reset**, which resets the environment.
-- Hover over an environment to see its branch, state, path, Compose project, URL, and volumes, and the status and ports of each service. Hover over a service to see its container, status, ports, OrbStack hostname, and URLs. Paths and URLs are links, and values have a copy button.
 - **Collapse All** in the title bar of the view collapses every entry.
+- The view refreshes when wt changes an environment, when the window gets the focus, and when you run **wt: Refresh Worktrees**. While the view is visible, it also refreshes an environment when one of its containers starts, stops, or changes its health.
+- A workspace with several repositories shows the environments grouped by repository.
+
+### Hovers
+
+- Hover over an environment to see its branch, state, path, Compose project, URL, and volumes, and the status and ports of each service. Hover over a service to see its container, status, ports, OrbStack hostname, and URLs. Paths and URLs are links, and values have a copy button.
+
+### Buttons and context menu
+
 - An environment has buttons for what you do most. A running one has **Open URL** when it has a URL, **Open in New Window**, and **Stop**. A stopped or finished one, or one without containers, has **Open in New Window**, **Start**, and **Remove**. For the environment of this window, **Open Terminal in Worktree** takes the place of **Open in New Window**. A failed environment has **Reset** and **Remove**. One that is being set up has none.
 - The context menu of an environment opens its worktree in a new window or in this one, in an integrated terminal, or in Finder (File Explorer on Windows, the file manager on Linux), and copies its path. **Open URL** opens the URL of a running environment. **Start**, or **Stop** and **Restart**, follow in the next group, and then **Show Logs...**, **Open Shell in Service...**, **Run Compose Command...**, and **Show Details**. The last group has **Reset** and **Remove**, and **Unlock** for an environment that wt shows as being set up.
+
+### Start, stop, and restart
+
 - **Start**, **Stop**, and **Restart** run `wt start`, `wt stop`, and `wt restart`. A notification shows what wt is doing, that is the last line it printed, and **Cancel** ends wt. When the line draws a progress bar, such as one of `docker pull`, the notification leaves the drawing out, because VS Code shows its own bar, and keeps the text with its numbers, such as the percentage, sizes, and speeds. Meanwhile, the icon of the environment spins, and its actions wait until wt has finished. When wt fails, a notification shows its message with the next step that fits:
 
   | Error | Buttons |
@@ -25,6 +92,9 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
   | Any other error | **Show Output** |
 
   **Show Output** opens the **wt** output with everything wt printed. The other commands that run wt, such as **Show Logs...** and **Show Details**, offer the same buttons.
+
+### Create
+
 - **Create Environment...**, the plus in the title bar of the view, creates an environment with `wt create`. It asks for the worktree name, which is also the name of the new branch, and checks it against wt's rules and the existing environments. Then it asks where to start:
   - **New branch from HEAD** branches off the commit that the workspace folder has checked out.
   - **New branch from another ref...** asks for a branch, remote branch, or tag, or takes a ref that you type, and runs `wt create <name> --from <ref>`.
@@ -33,6 +103,9 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
   **Back** returns to the previous step and keeps what you entered. In a workspace with several repositories, it first asks for the repository, starting with the one of the active editor. **Create Environment...** on a repository in the view creates the environment there without asking. When the view has no environments yet, it offers **Create Environment** too.
 
   A notification shows each step of wt and the last line of its hooks, without the drawing of a progress bar, as for **Start**, and **Cancel** ends wt. wt then stops at the next step. When it has made the worktree already, the environment stays as a failed one, and the notification offers **Reset** to set it up again and **Remove** to discard it. Every line wt prints, including the output of the hooks of `.wt.yml`, goes to the **wt** output in the **Output** panel, with the time of each line. Once the environment is ready, its entry is selected in the view, and a notification offers **Open in New Window** and **Open URL**. When wt fails, the notification offers the next step that fits, as for **Start**, and **Show Output** in any case, because the output has what the hooks printed.
+
+### Operations started outside this window
+
 - An environment that is created, reset, or removed outside this window, such as with `wt create` in a terminal or from another window, gets notifications too, as if this window had started it:
   - The focused window shows a notification such as "Creating feature/checkout, started outside this window." with the current step of wt and a **Show in Sidebar** link that selects the environment in the view. When no window has the focus, the first window that gets it shows the notification.
   - Once the environment is ready, the window that has the focus then, or else the first one that gets it, says so with **Open in New Window** and **Open URL**. When the setup failed, it shows why, with **Reset** and **Remove**. A removal ends with a short notice.
@@ -40,31 +113,36 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
   - When wt runs in a terminal of this window, the terminal shows the progress, so this window only shows the result. It recognizes the command through shell integration. Without shell integration, the command counts as one started outside this window.
   - The window that has the worktree of a reset or removal open shows its own notice of it, focused or not. Once the worktree is removed, the notice offers **Close Window**.
   - A notification that no window has shown yet is dropped 30 minutes after the window last saw progress, that is the start or a new step, or the result. So an environment that a killed wt command left marked as busy is not announced long afterwards.
+
+### Logs, shells, and Compose commands
+
 - **Show Logs...** in the context menu of an environment asks for one of its services, or all of them, and follows their logs in a terminal, starting with the last 200 lines of each container. **Show Logs**, next to a service, follows the logs of that container without asking.
 - **Open Shell in Service...** in the context menu of a running environment asks for one of its running services and opens a shell in it: bash when the container has it, otherwise sh. **Open Shell**, next to a running service, opens one in that container. Each shell gets a new terminal, which closes when the shell exits with 0, such as after `exit`.
 - Containers that `docker compose run` started, such as `app-run-3f2a1c9d8e7b`, have neither, because Docker Compose cannot reach their logs or open a shell in them.
 - **Run Compose Command...** asks for the arguments of a Docker Compose command, such as `ps`, `logs -f app`, or `exec app bin/console cache:clear`, and runs `wt docker <name> -- <arguments>` in a terminal. Quote an argument that contains spaces with single or double quotes, or put a backslash before a space or another character to take it as it is. Nothing else is interpreted, so `$`, `*`, `|`, and `>` go to Docker Compose as they are. A leading `docker compose` is left out, because wt adds it. The next time, the box offers the same arguments again.
 - Logs, shells, and Compose commands run wt in a terminal of their own, without a shell in between. When wt has ended, the terminal says how and stays open until you press a key, so that you can read what wt printed. Only a shell that exits with 0 closes its terminal at once. While wt still runs logs or a Compose command, running the same command again shows its terminal. Once wt has ended, the command runs again in a new terminal that takes the place of the old one.
+
+### Reset, remove, and unlock
+
 - **Reset** shows what `wt reset --dry-run` prints in a dialog: the paths that are copied again and the volumes that are recreated. **Reset** in the dialog runs `wt reset --force`.
 - **Remove** shows what `wt rm --dry-run` prints in a dialog: the directory, the Compose project, and the volumes that are removed. Uncommitted changes in the worktree and all data in its volumes are lost, and the branch is kept. **Remove** in the dialog runs `wt rm --force`. When this window has the worktree open, the dialog says so. Once the worktree is gone, the window closes its folders when it has others, or else opens the main worktree of the repository.
 - **Unlock** removes a lock that a killed wt command left behind and that wt cannot check itself. It shows what `wt unlock --dry-run` prints in a dialog: the lock file, its owner, and whether that still runs. When the environment has no lock, it offers the repository lock instead. When the lock that an error named belongs to another worktree, such as the source of a reset, **Unlock** shows that error again: it names the `wt unlock` command that removes the lock. **Unlock** in the dialog runs `wt unlock --force`. wt refuses while the command that holds the lock still runs.
+
+### Details
+
 - **Show Details** shows what `wt info` prints about the environment in a read-only editor named after the command, such as `wt info feature/login`. Run it again to update the editor.
+
+### Status bar and quick pick
+
 - The status bar shows the environment of this window: the icon of its state, its name, and the host of its URL when both together are at most 50 characters long. Its tooltip has the branch, state, path, Compose project, and URL, with links and copy buttons, and for a failed environment also why its setup failed. Without an environment, the status bar shows nothing.
 - Click the status bar item, or run **wt: Pick Action or Environment...**, for a quick pick:
   - the actions of this window's environment that fit its state: **Open** its URL, **Show Logs...** with its services, **Open Shell in Service...**, **Restart**, **Stop** or **Start**, **Reset**, and **Reveal in Worktrees View**;
   - the other environments to switch to, with their state and their branch when it differs from the name. Choosing one opens it in this window, as **Open Recent** does, and its button opens it in a new window;
   - **Create Environment...**.
+
+### Filter
+
 - **Filter by State...** in the title bar of the view shows only the environments in the states you pick: running, stopped, finished, busy, failed, or missing. The view's title says which, such as `Filter: running, failed`, and **Clear Filter** takes the filter's place in the title bar. To change the filter, choose **Filter by State...** from the view's **...** menu. Each workspace keeps its own filter. Repositories without a matching environment are hidden. When the extension reveals an environment that the filter hides, such as a new one or one from a notification, it clears the filter first.
-- The view refreshes when wt changes an environment, when the window gets the focus, and when you run **wt: Refresh Worktrees**. While the view is visible, it also refreshes an environment when one of its containers starts, stops, or changes its health.
-- A workspace with several repositories shows the environments grouped by repository.
-
-## Requirements
-
-- wt 1.6.0 or newer. See [Install](https://github.com/joberthel/worktree#install).
-- A trusted workspace. wt runs Git, Docker, and the hooks of the repository's `.wt.yml`, so the extension stays off in Restricted Mode.
-- The `docker` command on the `PATH`, as wt needs it too. The extension runs `docker events` to notice container changes.
-
-In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on the remote machine. Install wt there.
 
 ## Commands
 
@@ -102,14 +180,6 @@ The commands of the other rows, such as **Copy URL** and the **Show Logs** and *
 | Setting | Default | Description |
 | --- | --- | --- |
 | `wt.path` | `wt` | Path of the `wt` executable. Leave it as `wt` to find it on the `PATH`. Only your user settings can change it, not a workspace. |
-
-## Install
-
-The extension is not on the Marketplace yet. Download the `.vsix` file of the latest `vscode-v…` release from [GitHub](https://github.com/joberthel/worktree/releases) and install it:
-
-```sh
-code --install-extension wt-0.1.0.vsix
-```
 
 ## Troubleshooting
 

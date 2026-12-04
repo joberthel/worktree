@@ -44,6 +44,8 @@ The extension lives in [`vscode/`](vscode) as a second package of the pnpm works
 
 `pnpm -C vscode run package` builds `vscode/wt-<version>.vsix`. To try a change, install it with `code --install-extension vscode/wt-<version>.vsix`. The unit tests replace the `vscode` module with [`vscode/test/vscode.ts`](vscode/test/vscode.ts).
 
+`pnpm -C vscode screenshots` takes the screenshots of the [extension's README](vscode/README.md) again and writes them to `vscode/images/`. Run it when a change shows in them. It needs macOS with VS Code in `/Applications` (or `WT_SCREENSHOTS_VSCODE` set to the path of the app), `wt` on the `PATH`, and a running Docker daemon. It creates a demo repository with a few environments in `/tmp/wt-demo`, packs the extension of this checkout, and drives VS Code with Playwright in a profile of its own. Afterwards it removes the environments, their Docker resources, and the directory. The script is in [`vscode/scripts/screenshots/`](vscode/scripts/screenshots).
+
 ## Commits and releases
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org) without scopes; see the [Coding Guidelines](CODING_GUIDELINES.md#commits-and-git-hygiene) for the allowed types. Check a message with:
