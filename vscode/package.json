@@ -106,7 +106,8 @@
       {
         "command": "wt.openInIntegratedTerminal",
         "title": "Open in Integrated Terminal",
-        "category": "wt"
+        "category": "wt",
+        "icon": "$(terminal)"
       },
       {
         "command": "wt.revealInFinder",
@@ -377,9 +378,9 @@
           "group": "inline@1"
         },
         {
-          "command": "wt.openTerminal",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing)\\.path\\b/ && viewItem =~ /\\.current\\b/",
-          "group": "inline@2"
+          "command": "wt.openInIntegratedTerminal",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing)\\.path\\b/",
+          "group": "inline@3"
         },
         {
           "command": "wt.openInNewWindow",
@@ -389,12 +390,12 @@
         {
           "command": "wt.stop",
           "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
-          "group": "inline@3"
+          "group": "inline@4"
         },
         {
           "command": "wt.start",
           "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing)\\b/",
-          "group": "inline@3"
+          "group": "inline@4"
         },
         {
           "command": "wt.openInNewWindow",
@@ -474,12 +475,12 @@
         {
           "command": "wt.reset",
           "when": "view == wt.environments && viewItem =~ /^environment\\.failed\\b/ && !(viewItem =~ /\\.operating\\b/)",
-          "group": "inline@3"
+          "group": "inline@4"
         },
         {
           "command": "wt.remove",
           "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing|failed)\\b/ && !(viewItem =~ /\\.operating\\b/)",
-          "group": "inline@4"
+          "group": "inline@5"
         },
         {
           "command": "wt.reset",

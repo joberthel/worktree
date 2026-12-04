@@ -76,7 +76,7 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 
 ### Buttons and context menu
 
-- An environment has buttons for what you do most. A running one has **Open URL** when it has a URL, **Open in New Window**, and **Stop**. A stopped or finished one, or one without containers, has **Open in New Window**, **Start**, and **Remove**. For the environment of this window, **Open Terminal in Worktree** takes the place of **Open in New Window**. A failed environment has **Reset** and **Remove**. One that is being set up has none.
+- An environment has buttons for what you do most. A running one has **Open URL** when it has a URL, **Open in New Window**, **Open in Integrated Terminal**, and **Stop**. A stopped or finished one, or one without containers, has **Open in New Window**, **Open in Integrated Terminal**, **Start**, and **Remove**. The environment of this window has no **Open in New Window**. **Open in Integrated Terminal** opens a terminal of this window in the worktree. A failed environment has **Reset** and **Remove**. One that is being set up has none.
 - The context menu of an environment opens its worktree in a new window or in this one, in an integrated terminal, or in Finder (File Explorer on Windows, the file manager on Linux), and copies its path. **Open URL** opens the URL of a running environment. **Start**, or **Stop** and **Restart**, follow in the next group, and then **Show Logs...**, **Open Shell in Service...**, **Run Compose Command...**, and **Show Details**. The last group has **Reset** and **Remove**, and **Unlock** for an environment that wt shows as being set up.
 
 ### Start, stop, and restart
