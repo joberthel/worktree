@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/joberthel/worktree/compare/vscode-v1.1.0...vscode-v1.2.0) (2026-12-04)
+
+
+### Features
+
+* keep repositories without matching environments in the filtered view of VS Code ([#67](https://github.com/joberthel/worktree/issues/67)) ([3a686c3](https://github.com/joberthel/worktree/commit/3a686c3140357c25deb8bf778449a29fe9ab94bf))
+* show Open in Integrated Terminal next to every environment in VS Code ([#65](https://github.com/joberthel/worktree/issues/65)) ([e977aee](https://github.com/joberthel/worktree/commit/e977aee94fd7efe394348ca406ea84023a0f9147))
+
 ## [1.1.0](https://github.com/joberthel/worktree/compare/vscode-v1.0.0...vscode-v1.1.0) (2026-12-04)
 
 
