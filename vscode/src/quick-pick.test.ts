@@ -165,7 +165,7 @@ describe('the quick pick of the status bar item', () => {
     const input = await open(context)
     expect(shown(input)).toEqual([
       '--- switch to · shop',
-      '$(circle-filled) feature/login | running · feature--login.orb.local',
+      '$(circle-filled) feature/login | running',
       '--- switch to · blog',
       '$(circle-outline) fix/cart | stopped',
       '--- ',
