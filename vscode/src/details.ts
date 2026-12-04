@@ -108,9 +108,8 @@ export interface ComposeTarget {
  * The Compose target of each container, from the `number` and `oneOff` that
  * wt reports. A one-off container of `docker compose run` gets none, because
  * `docker compose logs` and `exec` cannot reach it. The container of a
- * service with several gets its number. An older wt reports neither field,
- * so then only a container that is the only one of its service gets a
- * target, which needs no number.
+ * service with several gets its number. A container without a number gets
+ * a target only when it is the only one of its service, which needs none.
  */
 export function composeTargets(containers: readonly Container[]): Array<ComposeTarget | undefined> {
   const counts = new Map<string, number>()

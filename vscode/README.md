@@ -42,7 +42,7 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
   - A notification that no window has shown yet is dropped 30 minutes after the window last saw progress, that is the start or a new step, or the result. So an environment that a killed wt command left marked as busy is not announced long afterwards.
 - **Show Logs...** in the context menu of an environment asks for one of its services, or all of them, and follows their logs in a terminal, starting with the last 200 lines of each container. **Show Logs**, next to a service, follows the logs of that container without asking.
 - **Open Shell in Service...** in the context menu of a running environment asks for one of its running services and opens a shell in it: bash when the container has it, otherwise sh. **Open Shell**, next to a running service, opens one in that container. Each shell gets a new terminal, which closes when the shell exits with 0, such as after `exit`.
-- Containers that `docker compose run` started, such as `app-run-3f2a1c9d8e7b`, have neither, because Docker Compose cannot reach their logs or open a shell in them. With a wt that does not report the number of a container yet, only a container that is the only one of its service has them.
+- Containers that `docker compose run` started, such as `app-run-3f2a1c9d8e7b`, have neither, because Docker Compose cannot reach their logs or open a shell in them.
 - **Run Compose Command...** asks for the arguments of a Docker Compose command, such as `ps`, `logs -f app`, or `exec app bin/console cache:clear`, and runs `wt docker <name> -- <arguments>` in a terminal. Quote an argument that contains spaces with single or double quotes, or put a backslash before a space or another character to take it as it is. Nothing else is interpreted, so `$`, `*`, `|`, and `>` go to Docker Compose as they are. A leading `docker compose` is left out, because wt adds it. The next time, the box offers the same arguments again.
 - Logs, shells, and Compose commands run wt in a terminal of their own, without a shell in between. When wt has ended, the terminal says how and stays open until you press a key, so that you can read what wt printed. Only a shell that exits with 0 closes its terminal at once. While wt still runs logs or a Compose command, running the same command again shows its terminal. Once wt has ended, the command runs again in a new terminal that takes the place of the old one.
 - **Reset** shows what `wt reset --dry-run` prints in a dialog: the paths that are copied again and the volumes that are recreated. **Reset** in the dialog runs `wt reset --force`.
@@ -60,7 +60,7 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
 
 ## Requirements
 
-- wt 1.4.0 or newer. See [Install](https://github.com/joberthel/worktree#install). Notifications for operations started outside the window need a wt that reports `step` and `startedAt` in `wt ls --format json`.
+- wt 1.6.0 or newer. See [Install](https://github.com/joberthel/worktree#install).
 - A trusted workspace. wt runs Git, Docker, and the hooks of the repository's `.wt.yml`, so the extension stays off in Restricted Mode.
 - The `docker` command on the `PATH`, as wt needs it too. The extension runs `docker events` to notice container changes.
 

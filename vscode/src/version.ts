@@ -1,5 +1,5 @@
 /** The oldest wt release whose JSON output has everything this extension reads. */
-export const minimumWtVersion = '1.4.0'
+export const minimumWtVersion = '1.6.0'
 
 function numbers(version: string) {
   return version.split('-')[0].split('.').map(part => Number.parseInt(part, 10) || 0)
