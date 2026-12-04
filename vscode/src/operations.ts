@@ -1,0 +1,266 @@
+import type { Readable } from 'node:stream'
+import type { Repository } from './repositories.js'
+import type { EnvironmentStore } from './store.js'
+import { spawn } from 'node:child_process'
+import process from 'node:process'
+import * as vscode from 'vscode'
+import { parseJson, reportedError, WtError, WtNotFoundError } from './cli.js'
+
+/** The parts of a child process the runner uses. */
+export interface OperationProcess {
+  readonly stdout: Readable
+  readonly stderr: Readable
+  on: ((event: 'error', listener: (error: NodeJS.ErrnoException) => void) => unknown)
+    & ((event: 'close', listener: (code: number | null, signal: NodeJS.Signals | null) => void) => unknown)
+  kill: () => unknown
+}
+
+/** Starts a program with its arguments in `cwd`. */
+export type SpawnOperation = (file: string, args: readonly string[], cwd: string) => OperationProcess
+
+/** Runs a program without a shell, so no argument is ever interpreted by one. */
+function spawnProgram(file: string, args: readonly string[], cwd: string): OperationProcess {
+  return spawn(file, [...args], {
+    cwd,
+    env: { ...process.env, NO_COLOR: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  })
+}
+
+/** An operation of wt that changes an environment, such as `wt stop`. */
+export interface OperationRequest {
+  /** The repository of the environment. wt runs in its folder. */
+  repository: Repository
+  /** The environment. This window runs one operation per environment at a time. */
+  name: string
+  /** The arguments of wt without `--format json`, such as `['stop', 'feature/login']`. */
+  args: readonly string[]
+  /** The title of the progress notification, such as "Stopping feature/login". */
+  title: string
+  /** The state the environment is shown in meanwhile, such as "stopping". */
+  activity: string
+}
+
+/** How an operation ended. */
+export type OperationOutcome<T>
+  = | { status: 'completed', result: T }
+    | { status: 'failed', error: Error }
+    /** The user cancelled it, and wt ended without finishing. */
+    | { status: 'cancelled' }
+    /** Another operation on the same environment was still running, so this one did not start. */
+    | { status: 'busy' }
+
+/** The label of the button that shows the wt output after an error. */
+export const showOutput = 'Show Output'
+
+/** How much of the end of wt's stderr is kept, to tell whether wt printed its error there. */
+export const stderrTail = 65_536
+
+interface RunningOperation {
+  request: OperationRequest
+  process?: OperationProcess
+  /** The end of what wt printed on stderr. */
+  stderr: string
+}
+
+function keyOf(repository: Repository, name: string) {
+  return `${repository.commonDir}::${name}`
+}
+
+/** Splits a stream's text into lines. `end` passes on a last line without a line break. */
+function lineSplitter(onLine: (line: string) => void) {
+  let buffer = ''
+  return {
+    push: (chunk: string) => {
+      const lines = (buffer + chunk).split('\n')
+      buffer = lines.pop() as string
+      for (const line of lines)
+        onLine(line)
+    },
+    end: () => {
+      onLine(buffer)
+      buffer = ''
+    },
+  }
+}
+
+/** How a run of wt that has ended went, from its exit code and output. */
+function outcomeOf<T>(code: number | null, stdout: string, lastLine: string, command: string): OperationOutcome<T> {
+  if (code === 0) {
+    const result = parseJson(stdout)
+    return result === undefined
+      ? {
+          status: 'failed',
+          error: new WtError('error', `${command} printed no JSON. Update wt.`),
+        }
+      : { status: 'completed', result: result as T }
+  }
+  const error = reportedError(stdout) ?? new WtError('error', lastLine === ''
+    ? `${command} failed.`
+    : lastLine)
+  return { status: 'failed', error }
+}
+
+/**
+ * Runs the wt commands that change an environment, such as `wt start`. Each
+ * one gets a cancellable progress notification that shows the last line wt
+ * printed on stderr, and every such line goes to the wt output. The result or
+ * the error comes from what wt prints on stdout. An error is shown with a
+ * button that opens the output, and the environment is refreshed afterwards.
+ * Cancelling ends wt, which stops cleanly. While an operation runs on an
+ * environment, the views show it as busy, and no other operation on it starts.
+ */
+export class Operations implements vscode.Disposable {
+  private readonly running = new Map<string, RunningOperation>()
+  private readonly changed = new vscode.EventEmitter<undefined>()
+  private disposed = false
+  /** Fires when an operation starts or ends. */
+  readonly onDidChange = this.changed.event
+
+  constructor(
+    /** The wt executable, read for each operation. */
+    private readonly executable: () => string,
+    private readonly store: Pick<EnvironmentStore, 'refreshEnvironments'>,
+    private readonly log: vscode.LogOutputChannel,
+    private readonly spawnProcess: SpawnOperation = spawnProgram,
+  ) {}
+
+  /** What this window is doing to an environment, such as "stopping", or undefined. */
+  activity(repository: Repository, name: string): string | undefined {
+    return this.running.get(keyOf(repository, name))?.request.activity
+  }
+
+  /**
+   * Runs `wt <args> --format json` for the environment and resolves with how
+   * it ended, once the environment has been refreshed. It shows errors
+   * itself, so callers only handle what they need from the outcome.
+   */
+  async run<T>(request: OperationRequest): Promise<OperationOutcome<T>> {
+    const key = keyOf(request.repository, request.name)
+    const running = this.running.get(key)
+    if (running !== undefined) {
+      void vscode.window.showInformationMessage(`${running.request.title} is still in progress.`)
+      return { status: 'busy' }
+    }
+    const operation: RunningOperation = { request, stderr: '' }
+    this.running.set(key, operation)
+    this.changed.fire(undefined)
+    try {
+      const outcome = await vscode.window.withProgress({
+        location: vscode.ProgressLocation.Notification,
+        title: request.title,
+        cancellable: true,
+      }, async (progress, token) => this.execute<T>(operation, progress, token))
+      if (!this.disposed) {
+        this.report(operation, outcome)
+        await this.store.refreshEnvironments(request.repository.commonDir, [request.name])
+      }
+      return outcome
+    }
+    finally {
+      this.running.delete(key)
+      this.changed.fire(undefined)
+    }
+  }
+
+  /**
+   * Ends the running operations, so that wt stops them cleanly instead of
+   * failing when the window has closed its output.
+   */
+  dispose() {
+    this.disposed = true
+    for (const { process } of this.running.values())
+      process?.kill()
+    this.changed.dispose()
+  }
+
+  private async execute<T>(operation: RunningOperation, progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken) {
+    const { args, repository } = operation.request
+    const executable = this.executable()
+    const command = [executable, ...args].join(' ')
+    const fullArgs = [...args, '--format', 'json']
+    this.log.info(`${[executable, ...fullArgs].join(' ')} (in ${repository.cwd})`)
+    return new Promise<OperationOutcome<T>>((resolve) => {
+      let child: OperationProcess
+      try {
+        child = this.spawnProcess(executable, fullArgs, repository.cwd)
+      }
+      catch (error) {
+        resolve({ status: 'failed', error: error as Error })
+        return
+      }
+      operation.process = child
+      let stdout = ''
+      let lastLine = ''
+      const lines = lineSplitter((line) => {
+        const text = line.trimEnd()
+        if (this.disposed || text.trim() === '')
+          return
+        lastLine = text.trim()
+        this.log.info(text)
+        progress.report({ message: lastLine })
+      })
+      const cancellation = token.onCancellationRequested(() => child.kill())
+      let settled = false
+      const settle = (outcome: OperationOutcome<T>) => {
+        if (settled)
+          return
+        settled = true
+        cancellation.dispose()
+        resolve(outcome)
+      }
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk
+      })
+      child.stderr.setEncoding('utf8')
+      child.stderr.on('data', (chunk: string) => {
+        operation.stderr = (operation.stderr + chunk).slice(-stderrTail)
+        lines.push(chunk)
+      })
+      child.on('error', error => settle({
+        status: 'failed',
+        error: error.code === 'ENOENT' || error.code === 'EACCES'
+          ? new WtNotFoundError(executable)
+          : error,
+      }))
+      child.on('close', (code) => {
+        lines.end()
+        settle(token.isCancellationRequested && code !== 0
+          ? { status: 'cancelled' }
+          : outcomeOf<T>(code, stdout, lastLine, command))
+      })
+    })
+  }
+
+  /**
+   * Writes how the operation ended to the output, and shows an error with a
+   * button that opens the output. wt prints its error on stderr too, which is
+   * in the output already, so the error line names what failed and its code,
+   * and adds the message only when wt did not print it, such as when wt
+   * could not be started.
+   */
+  private report({ request, stderr }: RunningOperation, outcome: OperationOutcome<unknown>) {
+    if (outcome.status === 'cancelled') {
+      this.log.info(`${request.title} was cancelled.`)
+    }
+    else if (outcome.status === 'failed') {
+      const { error } = outcome
+      const failed = error instanceof WtError
+        ? `${request.title} failed (${error.code})`
+        : `${request.title} failed`
+      this.log.error(stderr.includes(error.message)
+        ? `${failed}.`
+        : `${failed}: ${error.message}`)
+      void this.showError(error)
+    }
+  }
+
+  /** Shows the error of an operation. Later actions that depend on the error code belong here too. */
+  private async showError(error: Error) {
+    const choice = await vscode.window.showErrorMessage(error.message, showOutput)
+    if (choice === showOutput)
+      this.log.show()
+  }
+}

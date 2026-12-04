@@ -94,7 +94,8 @@ export interface EnvironmentInfo {
   volumes: Record<string, string>
 }
 
-function parseJson(text: string): unknown {
+/** The value of a JSON text, or undefined when it is not JSON. */
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text)
   }
@@ -104,7 +105,7 @@ function parseJson(text: string): unknown {
 }
 
 /** The error object `wt` prints on stdout with `--format json`, if there is one. */
-function reportedError(stdout = '') {
+export function reportedError(stdout = '') {
   const { error } = (parseJson(stdout) ?? {}) as { error?: { code?: unknown, message?: unknown } }
   return typeof error?.code === 'string' && typeof error.message === 'string'
     ? new WtError(error.code, error.message)

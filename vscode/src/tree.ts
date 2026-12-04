@@ -1,5 +1,6 @@
 import type { Container, Environment, EnvironmentInfo } from './cli.js'
 import type { Icon } from './environments.js'
+import type { Operations } from './operations.js'
 import type { Repository } from './repositories.js'
 import type { EnvironmentStore, RepositoryState } from './store.js'
 import * as vscode from 'vscode'
@@ -138,19 +139,70 @@ function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[
  * there are several. Below each environment are its services with their URLs,
  * and its volumes. They come from `wt info`, which runs when the environment
  * is expanded or hovered, and the store keeps its result until the next
- * refresh.
+ * refresh. While this window runs an operation on an environment, its row
+ * shows it as busy.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<undefined>()
-  private readonly subscription: { dispose: () => void }
+  private readonly subscriptions: Array<{ dispose: () => unknown }>
+  /** Fires when the environments or the operations of this window change. */
   readonly onDidChangeTreeData = this.changed.event
 
   constructor(
     private readonly store: EnvironmentStore,
     /** Paths of the workspace folders, to recognize the environment this window has open. */
     private readonly folders: () => readonly string[],
+    private readonly operations: Pick<Operations, 'activity' | 'onDidChange'>,
   ) {
-    this.subscription = store.onDidChange(() => this.changed.fire(undefined))
+    this.subscriptions = [
+      store.onDidChange(() => this.changed.fire(undefined)),
+      operations.onDidChange(() => this.changed.fire(undefined)),
+    ]
+  }
+
+  /**
+   * The environment this window has open: the first one, in the order of the
+   * view, whose worktree contains a workspace folder.
+   */
+  current(): EnvironmentNode | undefined {
+    for (const { repository, environments = [] } of this.store.list()) {
+      const environment = environments.find(candidate => this.isCurrent(candidate))
+      if (environment !== undefined)
+        return { kind: 'environment', repository, environment }
+    }
+    return undefined
+  }
+
+  /** What this window is doing to an environment, such as "stopping". */
+  activity({ repository, environment }: EnvironmentNode) {
+    return this.operations.activity(repository, environment.name)
+  }
+
+  /**
+   * The parent of a row, so that `TreeView.reveal` can show environments and
+   * their services and URLs. The other rows below an environment do not know
+   * their parent, so they cannot be revealed.
+   */
+  getParent(node: Node): Node | undefined {
+    switch (node.kind) {
+      case 'environment': {
+        const states = this.store.list()
+        const state = states.find(candidate => candidate.repository.commonDir === node.repository.commonDir)
+        return states.length > 1 && state !== undefined
+          ? { kind: 'repository', state }
+          : undefined
+      }
+      case 'service':
+        return node.environment
+      case 'url':
+        return node.service
+      case 'repository':
+      case 'error':
+      case 'failure':
+      case 'volumes':
+      case 'volume':
+        return undefined
+    }
   }
 
   async getChildren(node?: Node): Promise<Node[]> {
@@ -218,14 +270,20 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       const info = showsDetails(node.environment)
         ? await this.store.info(node.repository, node.environment.name)
         : undefined
-      item.tooltip = renderTooltip(environmentTooltip(node.environment, info))
+      item.tooltip = renderTooltip(environmentTooltip(node.environment, info, this.activity(node)))
     }
     return item
   }
 
   dispose() {
-    this.subscription.dispose()
+    for (const subscription of this.subscriptions)
+      subscription.dispose()
     this.changed.dispose()
+  }
+
+  /** Whether this window has the environment's worktree open. */
+  private isCurrent({ path }: Environment) {
+    return path !== null && this.folders().some(folder => contains(path, folder))
   }
 
   private childrenOf({ repository, environments = [], error }: RepositoryState): Node[] {
@@ -264,9 +322,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
    * being set up cannot be expanded. Its tooltip comes from `resolveTreeItem`.
    */
   private environmentItem(node: EnvironmentNode) {
-    const { path } = node.environment
-    const current = path !== null && this.folders().some(folder => contains(path, folder))
-    const presentation = presentEnvironment(node.environment, current)
+    const current = this.isCurrent(node.environment)
+    const presentation = presentEnvironment(node.environment, current, this.activity(node))
     const collapsibleState = !showsDetails(node.environment)
       ? vscode.TreeItemCollapsibleState.None
       : current

@@ -4,6 +4,8 @@ import { execProgram, Wt } from './cli.js'
 import { registerCommands } from './commands.js'
 import { Controller } from './controller.js'
 import { ContainerEvents } from './events.js'
+import { Operations } from './operations.js'
+import { EnvironmentStatus } from './status.js'
 import { EnvironmentStore } from './store.js'
 import { EnvironmentTree } from './tree.js'
 
@@ -33,16 +35,23 @@ export function activate(context: vscode.ExtensionContext) {
   const wt = new Wt(configuredExecutable, exec)
   const store = new EnvironmentStore(wt)
   const controller = new Controller(wt, store, exec, log)
-  const tree = new EnvironmentTree(store, () => controller.folders)
+  const operations = new Operations(configuredExecutable, store, log)
+  const tree = new EnvironmentTree(store, () => controller.folders, operations)
   const view = vscode.window.createTreeView('wt.environments', { treeDataProvider: tree, showCollapseAll: true })
   context.subscriptions.push(
     log,
     controller,
+    operations,
     tree,
     view,
     new ContainerEvents(store, view, log),
+    new EnvironmentStatus(tree, store),
     vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
-    ...registerCommands(),
+    ...registerCommands({
+      operations,
+      current: () => tree.current(),
+      reveal: async node => view.reveal(node, { select: true, focus: true }),
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('wt.path'))

@@ -1,7 +1,7 @@
 import type { Container, Environment, EnvironmentInfo } from './cli.js'
 import { describe, expect, it } from 'vitest'
 import { WtError } from './cli.js'
-import { contains, environmentTooltip, presentEnvironment, showsDetails } from './environments.js'
+import { contains, environmentTooltip, presentEnvironment, presentStatus, shownState, showsDetails, statusTextLimit } from './environments.js'
 
 function environment(overrides: Partial<Environment> = {}): Environment {
   return {
@@ -71,7 +71,35 @@ describe('presentEnvironment', () => {
       description: 'this window',
       accessibilityLabel: 'feature/login, running, this window',
       icon: { id: 'circle-filled', color: 'testing.iconPassed' },
-      contextValue: 'environment.running',
+      contextValue: 'environment.running.path.url.current',
+    })
+  })
+
+  it.each([
+    [
+      { url: null },
+      false,
+      'environment.running.path',
+    ],
+    [
+      { path: null, dockerStatus: 'stopped' },
+      true,
+      'environment.stopped.url.current',
+    ],
+    [
+      { status: 'failed', path: null, url: null },
+      false,
+      'environment.failed',
+    ],
+  ])('flags what the menus need to know in the context value of %o', (overrides, current, contextValue) => {
+    expect(presentEnvironment(environment(overrides), current).contextValue).toBe(contextValue)
+  })
+
+  it('shows an environment as busy while this window runs an operation on it', () => {
+    expect(presentEnvironment(environment({ branch: 'main' }), false, 'stopping')).toMatchObject({
+      accessibilityLabel: 'feature/login, stopping, main, feature--login.orb.local',
+      icon: { id: 'loading~spin', color: 'charts.blue' },
+      contextValue: 'environment.busy.path.url',
     })
   })
 
@@ -133,6 +161,58 @@ describe('presentEnvironment', () => {
     ],
   ])('draws status %s with Docker status %s', (status, dockerStatus, icon) => {
     expect(presentEnvironment(environment({ status, dockerStatus }), false).icon).toEqual(icon)
+  })
+})
+
+describe('shownState', () => {
+  it('is the state from wt, or what this window is doing to the environment', () => {
+    expect(shownState(environment({ dockerStatus: 'running (1 exited)' }))).toEqual({ label: 'running (1 exited)', kind: 'running' })
+    expect(shownState(environment(), 'restarting')).toEqual({ label: 'restarting', kind: 'busy' })
+  })
+})
+
+describe('presentStatus', () => {
+  it('shows the icon of the state, the name, and the host of the URL', () => {
+    expect(presentStatus(environment())).toEqual({
+      text: '$(circle-filled) feature/login · feature--login.orb.local',
+      accessibilityLabel: 'feature/login, running, feature--login.orb.local',
+    })
+  })
+
+  it('leaves out the host when it does not fit', () => {
+    const name = 'feature/NEXT-12345-checkout'
+    const fits = `${name} · ${'x'.repeat(statusTextLimit - name.length - 3)}`
+    expect(presentStatus(environment({ name, url: `https://${fits.slice(name.length + 3)}` })).text).toBe(`$(circle-filled) ${fits}`)
+    const presentation = presentStatus(environment({ name, url: 'https://feature--next-12345-checkout.orb.local' }))
+    expect(presentation.text).toBe(`$(circle-filled) ${name}`)
+    expect(presentation.accessibilityLabel).toBe(`${name}, running, feature--next-12345-checkout.orb.local`)
+  })
+
+  it.each([
+    [
+      { dockerStatus: 'stopped', url: null },
+      undefined,
+      '$(circle-outline) feature/login',
+      'feature/login, stopped',
+    ],
+    [
+      { status: 'failed' },
+      undefined,
+      '$(error) feature/login · feature--login.orb.local',
+      'feature/login, failed, feature--login.orb.local',
+    ],
+    [
+      {},
+      'stopping',
+      '$(loading~spin) feature/login · feature--login.orb.local',
+      'feature/login, stopping, feature--login.orb.local',
+    ],
+  ])('draws %o with activity %s by the shape of its icon', (overrides, activity, text, accessibilityLabel) => {
+    expect(presentStatus(environment(overrides), activity)).toEqual({ text, accessibilityLabel })
+  })
+
+  it('shows icons in a host as text', () => {
+    expect(presentStatus(environment({ url: 'https://$(trash).orb.local' })).text).toBe('$(circle-filled) feature/login · \\$(trash).orb.local')
   })
 })
 

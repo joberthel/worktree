@@ -1,8 +1,8 @@
-import type { Container, Environment } from './cli.js'
-import type { EnvironmentNode, Node, ServiceNode, UrlNode, VolumeNode } from './tree.js'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { fake, resetFake } from '../test/vscode.js'
-import { copiedMessageTimeout, registerCommands, urlOf } from './commands.js'
+import type { Container, Environment } from '../cli.js'
+import type { EnvironmentNode, Node, ServiceNode, UrlNode, VolumeNode } from '../tree.js'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fake, resetFake } from '../../test/vscode.js'
+import { copiedMessageTimeout, registerCommands, urlOf } from '../commands.js'
 
 const environment: EnvironmentNode = {
   kind: 'environment',
@@ -12,7 +12,7 @@ const environment: EnvironmentNode = {
     cwd: '/code/shop',
     folders: ['/code/shop'],
   },
-  environment: { name: 'feature/login' } as Environment,
+  environment: { name: 'feature/login', url: 'https://feature--login.orb.local' } as Environment,
 }
 
 function service(urls: string[]): ServiceNode {
@@ -45,16 +45,31 @@ async function run(command: string, node?: Node) {
   await fake.commands.get(command)?.(node)
 }
 
+/** The environment this window has open, for commands run without a row. */
+let current: EnvironmentNode | undefined
+
 beforeEach(() => {
   resetFake()
-  registerCommands()
+  current = undefined
+  registerCommands({
+    operations: {
+      run: vi.fn(),
+    },
+    current: () => current,
+    reveal: vi.fn(),
+  })
 })
 
 describe('urlOf', () => {
-  it('finds the URL of a URL row and the first URL of a service row', () => {
+  it('finds the URL of a URL row, the first URL of a service row, and the URL of an environment', () => {
     expect(urlOf(url('https://feature--login.orb.local'))).toBe('https://feature--login.orb.local')
     expect(urlOf(service(['https://feature--login.orb.local', 'https://admin.feature--login.orb.local']))).toBe('https://feature--login.orb.local')
     expect(urlOf(service([]))).toBeUndefined()
+    expect(urlOf(environment)).toBe('https://feature--login.orb.local')
+    expect(urlOf({
+      ...environment,
+      environment: { name: 'fix/cart', url: null } as Environment,
+    })).toBeUndefined()
     expect(urlOf(volume)).toBeUndefined()
     expect(urlOf(undefined)).toBeUndefined()
   })
@@ -66,6 +81,16 @@ describe('item commands', () => {
     await run('wt.openInBrowser', url('http://admin.feature--login.orb.local'))
     await run('wt.openInBrowser', url('HTTPS://FEATURE--LOGIN.ORB.LOCAL'))
     expect(fake.opened).toEqual(['https://feature--login.orb.local', 'http://admin.feature--login.orb.local', 'HTTPS://FEATURE--LOGIN.ORB.LOCAL'])
+  })
+
+  it('opens the URL of an environment, or of the environment of this window from the Command Palette', async () => {
+    await run('wt.openUrl', environment)
+    current = {
+      ...environment,
+      environment: { name: 'fix/cart', url: 'https://fix--cart.orb.local' } as Environment,
+    }
+    await run('wt.openUrl')
+    expect(fake.opened).toEqual(['https://feature--login.orb.local', 'https://fix--cart.orb.local'])
   })
 
   it('opens only web URLs', async () => {

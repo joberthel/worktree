@@ -19,13 +19,14 @@ type Listener = () => void
  * The environments of each repository, as `wt ls` last reported them, and the
  * details `wt info` reported for some of them. A refresh that is asked for
  * while one runs is run once more afterwards, so the last change is never
- * missed.
+ * missed, and it resolves once that run has answered.
  */
 export class EnvironmentStore {
   private repositories: Repository[] = []
   private readonly states = new Map<string, RepositoryState>()
   private readonly running = new Map<string, Promise<void>>()
-  private readonly queued = new Set<string>()
+  /** The run of `wt ls` that follows the running one, by repository. */
+  private readonly queued = new Map<string, Promise<void>>()
   private readonly listeners = new Set<Listener>()
   /** `wt info` by repository and environment name, kept until a refresh forgets it. */
   private readonly details = new Map<string, Map<string, Promise<InfoResult>>>()
@@ -107,18 +108,32 @@ export class EnvironmentStore {
       await this.refreshRepository(repository)
   }
 
+  /**
+   * Runs `wt ls` for a repository. While it runs, every further refresh waits
+   * for one more run, which starts when the running one has ended, even if it
+   * failed. So when a refresh resolves, the list shows the state from after it
+   * was asked for. The next run takes the repository as the workspace has it
+   * then, because reloading the workspace replaces the repository objects, and
+   * it is left out when the repository has left the workspace.
+   */
   private async refreshRepository(repository: Repository): Promise<void> {
-    const running = this.running.get(repository.commonDir)
+    const { commonDir } = repository
+    const queued = this.queued.get(commonDir)
+    if (queued !== undefined)
+      return queued
+    const running = this.running.get(commonDir)
     if (running !== undefined) {
-      this.queued.add(repository.commonDir)
-      return running
+      const next = running.catch(() => {}).then(async () => {
+        this.queued.delete(commonDir)
+        const current = this.repositories.find(candidate => candidate.commonDir === commonDir)
+        if (current !== undefined)
+          await this.refreshRepository(current)
+      })
+      this.queued.set(commonDir, next)
+      return next
     }
-    const task = this.load(repository).finally(() => {
-      this.running.delete(repository.commonDir)
-      if (this.queued.delete(repository.commonDir))
-        void this.refreshRepository(repository)
-    })
-    this.running.set(repository.commonDir, task)
+    const task = this.load(repository).finally(() => this.running.delete(commonDir))
+    this.running.set(commonDir, task)
     return task
   }
 
