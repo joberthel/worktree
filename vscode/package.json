@@ -2,7 +2,7 @@
   "publisher": "joberthel",
   "name": "wt",
   "displayName": "wt",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes. Create, start, stop and open them, follow their logs, open shells in their services, run Compose commands, and reset or remove them.",
   "license": "MIT",
