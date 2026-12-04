@@ -1,6 +1,6 @@
 import type { Container } from './cli.js'
 import { describe, expect, it } from 'vitest'
-import { containerLabels, containerSummary, firstLine, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
+import { composeTargets, containerLabels, containerSummary, firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
 
 function container(overrides: Partial<Container> = {}): Container {
   return {
@@ -53,6 +53,121 @@ describe('containerLabels', () => {
       container({ name: 'shop-' }),
       container({ name: 'shop-app-1' }),
     ], 'shop')).toEqual(['shop-', 'app-1'])
+  })
+})
+
+describe('composeTargets', () => {
+  it('finds a container by its service, and by its number when the service has several', () => {
+    expect(composeTargets([
+      container({ number: 1, oneOff: false }),
+      container({
+        name: 'wt-1a2b3c-feature--login-worker-1',
+        service: 'worker',
+        number: 1,
+        oneOff: false,
+      }),
+      container({
+        name: 'wt-1a2b3c-feature--login-worker-12',
+        service: 'worker',
+        number: 12,
+        oneOff: false,
+      }),
+      container({
+        name: 'shop_db',
+        service: 'database',
+        number: 1,
+        oneOff: false,
+      }),
+    ])).toEqual([
+      { service: 'app' },
+      { service: 'worker', index: 1 },
+      { service: 'worker', index: 12 },
+      { service: 'database' },
+    ])
+  })
+
+  it('leaves out one-off containers, which Compose cannot reach, whatever their name, and does not count them', () => {
+    expect(composeTargets([
+      container({ number: 1, oneOff: false }),
+      container({ name: 'wt-1a2b3c-feature--login-migration', number: null, oneOff: true }),
+      container({
+        name: 'wt-1a2b3c-feature--login-migrate-run-77b1d04e5a2c',
+        service: 'migrate',
+        number: null,
+        oneOff: true,
+      }),
+    ])).toEqual([
+      { service: 'app' },
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('leaves out a container of a service with several when it has no number', () => {
+    expect(composeTargets([
+      container({
+        name: 'wt-1a2b3c-feature--login-worker-1',
+        service: 'worker',
+        number: 1,
+        oneOff: false,
+      }),
+      container({
+        name: 'custom-worker',
+        service: 'worker',
+        number: null,
+        oneOff: false,
+      }),
+    ])).toEqual([
+      { service: 'worker', index: 1 },
+      undefined,
+    ])
+  })
+
+  it('finds only the container that is the only one of its service when wt reports no numbers', () => {
+    const old = (overrides: Parameters<typeof container>[0]) => {
+      const { number: _number, oneOff: _oneOff, ...rest } = container(overrides)
+      return rest
+    }
+    expect(composeTargets([
+      old({}),
+      old({ name: 'wt-1a2b3c-feature--login-worker-1', service: 'worker' }),
+      old({ name: 'wt-1a2b3c-feature--login-worker-2', service: 'worker' }),
+      old({ name: 'wt-1a2b3c-feature--login-migrate-run-77b1d04e5a2c', service: 'migrate' }),
+    ])).toEqual([
+      { service: 'app' },
+      undefined,
+      undefined,
+      { service: 'migrate' },
+    ])
+  })
+})
+
+describe('listContainers', () => {
+  it('lists the containers in the order of wt info, with their labels and targets', () => {
+    const app = container({ number: 1, oneOff: false })
+    const run = container({ name: 'wt-1a2b3c-feature--login-app-run-3f2a1c9d8e7b', number: null, oneOff: true })
+    const database = container({
+      name: 'wt-1a2b3c-feature--login-database-1',
+      service: 'database',
+      number: 1,
+      oneOff: false,
+    })
+    expect(listContainers({
+      containers: [app, run, database],
+      projectName: 'wt-1a2b3c-feature--login',
+    })).toEqual([
+      {
+        container: app,
+        label: 'app-1',
+        target: { service: 'app' },
+      },
+      { container: run, label: 'app-run-3f2a1c9d8e7b', target: undefined },
+      {
+        container: database,
+        label: 'database',
+        target: { service: 'database' },
+      },
+    ])
   })
 })
 
@@ -184,6 +299,11 @@ describe('presentContainer', () => {
       contextValue: 'service.exited',
     })
     expect(presentation.tooltip.sections[0].map(line => line.label)).toEqual(['Container', 'Status'])
+  })
+
+  it('marks a container without a Compose target in the context value', () => {
+    expect(presentContainer(container(), 'app-run-3f2a1c9d8e7b', true).contextValue).toBe('service.running.url.untargeted')
+    expect(presentContainer(container({ state: 'exited', urls: [] }), 'app-run-3f2a1c9d8e7b', true).contextValue).toBe('service.exited.untargeted')
   })
 
   it.each([

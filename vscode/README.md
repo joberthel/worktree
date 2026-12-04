@@ -1,6 +1,6 @@
 # wt for VS Code
 
-Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Start, stop, and restart environments, and open their worktrees, from the view, the status bar, and the Command Palette.
+Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Start, stop, and restart environments, and open their worktrees, from the view, the status bar, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, and show their details.
 
 ## Features
 
@@ -13,8 +13,14 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
 - Hover over an environment to see its branch, state, path, Compose project, URL, and volumes, and the status and ports of each service. Hover over a service to see its container, status, ports, OrbStack hostname, and URLs. Paths and URLs are links, and values have a copy button.
 - **Collapse All** in the title bar of the view collapses every entry.
 - An environment has buttons for what you do most. A running one has **Open URL** when it has a URL, **Open in New Window**, and **Stop**. A stopped or finished one, or one without containers, has **Open in New Window** and **Start**. For the environment of this window, **Open Terminal in Worktree** takes the place of **Open in New Window**. A failed environment and one that is being set up have none.
-- The context menu of an environment opens its worktree in a new window or in this one, in an integrated terminal, or in Finder (File Explorer on Windows, the file manager on Linux), and copies its path. **Open URL** opens the URL of a running environment. **Start**, or **Stop** and **Restart**, follow in the next group.
+- The context menu of an environment opens its worktree in a new window or in this one, in an integrated terminal, or in Finder (File Explorer on Windows, the file manager on Linux), and copies its path. **Open URL** opens the URL of a running environment. **Start**, or **Stop** and **Restart**, follow in the next group, and then **Show Logs...**, **Open Shell in Service...**, **Run Compose Command...**, and **Show Details**.
 - **Start**, **Stop**, and **Restart** run `wt start`, `wt stop`, and `wt restart`. A notification shows what wt is doing, and **Cancel** ends wt. Meanwhile, the icon of the environment spins, and its actions wait until wt has finished. When wt fails, a notification shows its message, and **Show Output** opens the **wt** output with everything wt printed.
+- **Show Logs...** in the context menu of an environment asks for one of its services, or all of them, and follows their logs in a terminal, starting with the last 200 lines of each container. **Show Logs**, next to a service, follows the logs of that container without asking.
+- **Open Shell in Service...** in the context menu of a running environment asks for one of its running services and opens a shell in it: bash when the container has it, otherwise sh. **Open Shell**, next to a running service, opens one in that container. Each shell gets a new terminal, which closes when the shell exits with 0, such as after `exit`.
+- Containers that `docker compose run` started, such as `app-run-3f2a1c9d8e7b`, have neither, because Docker Compose cannot reach their logs or open a shell in them. With a wt that does not report the number of a container yet, only a container that is the only one of its service has them.
+- **Run Compose Command...** asks for the arguments of a Docker Compose command, such as `ps`, `logs -f app`, or `exec app bin/console cache:clear`, and runs `wt docker <name> -- <arguments>` in a terminal. Quote an argument that contains spaces with single or double quotes, or put a backslash before a space or another character to take it as it is. Nothing else is interpreted, so `$`, `*`, `|`, and `>` go to Docker Compose as they are. A leading `docker compose` is left out, because wt adds it. The next time, the box offers the same arguments again.
+- Logs, shells, and Compose commands run wt in a terminal of their own, without a shell in between. When wt has ended, the terminal says how and stays open until you press a key, so that you can read what wt printed. Only a shell that exits with 0 closes its terminal at once. While wt still runs logs or a Compose command, running the same command again shows its terminal. Once wt has ended, the command runs again in a new terminal that takes the place of the old one.
+- **Show Details** shows what `wt info` prints about the environment in a read-only editor named after the command, such as `wt info feature/login`. Run it again to update the editor.
 - The status bar shows the environment of this window: the icon of its state, its name, and the host of its URL when both together are at most 50 characters long. Its tooltip has the branch, state, path, Compose project, and URL, with links and copy buttons, and for a failed environment also why its setup failed. Click it to reveal the environment in the Worktrees view. Without an environment, the status bar shows nothing.
 - The view refreshes when wt changes an environment, when the window gets the focus, and when you run **wt: Refresh Worktrees**. While the view is visible, it also refreshes an environment when one of its containers starts, stops, or changes its health.
 - A workspace with several repositories shows the environments grouped by repository.
@@ -41,8 +47,12 @@ The Command Palette offers these commands for the environment of this window, an
 | **wt: Open Terminal in Worktree** | Opens an integrated terminal in the worktree. |
 | **wt: Reveal in Finder** | Shows the worktree in Finder. It is **Reveal in File Explorer** on Windows and **Open Containing Folder** on Linux, and remote windows do not have it. |
 | **wt: Copy Path** | Copies the path of the worktree. |
+| **wt: Show Logs...** | Asks for a service and follows its logs, or those of all services, in a terminal. Not while the environment has no containers or is being set up. |
+| **wt: Open Shell in Service...** | Asks for a running service and opens a shell in it. Only while the environment runs. |
+| **wt: Run Compose Command...** | Asks for the arguments of a Docker Compose command and runs it with `wt docker`. Not while the environment is being set up. |
+| **wt: Show Details** | Shows what `wt info` prints in a read-only editor. |
 
-The commands of the rows, such as **Open in New Window**, **Open in Current Window**, and **Copy URL**, are in the Worktrees view.
+The commands of the rows, such as **Open in New Window**, **Open in Current Window**, **Copy URL**, and the **Show Logs** and **Open Shell** of a service, are in the Worktrees view.
 
 ## Settings
 

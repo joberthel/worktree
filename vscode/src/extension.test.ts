@@ -1,4 +1,5 @@
 import type * as vscode from 'vscode'
+import type { FakeComponentsUri } from '../test/vscode.js'
 import type { Environment, EnvironmentInfo } from './cli.js'
 import type { EnvironmentTree } from './tree.js'
 import { execFile } from 'node:child_process'
@@ -12,6 +13,7 @@ import { fake, folder, resetFake } from '../test/vscode.js'
 import { copiedMessageTimeout } from './commands.js'
 import { eventDelay, eventsArguments } from './events.js'
 import { activate, deactivate } from './extension.js'
+import { decodeRequest } from './terminal-request.js'
 
 let directory: string
 let repository: string
@@ -19,8 +21,9 @@ let calls: string
 
 /**
  * Writes an executable that answers like wt and appends each command line to
- * `calls`. `wt info` reports `details`. `wt start`, `stop` and `restart` print
- * a step on stderr, as wt does without a terminal, and complete.
+ * `calls`. `wt info` reports `details`, and prints the name of the environment
+ * in text format. `wt start`, `stop` and `restart` print a step on stderr, as
+ * wt does without a terminal, and complete.
  */
 async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
   const path = join(directory, 'wt')
@@ -29,6 +32,11 @@ async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
     'const args = process.argv.slice(2)',
     `require('node:fs').appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n')`,
     `if (args[0] === '--version') console.log(JSON.stringify({ version: '1.5.0' }))`,
+    `else if (args[0] === 'info' && args[1] === 'feature/gone') {`,
+    `  process.stderr.write('✗ Worktree feature/gone is not managed by wt.\\n')`,
+    '  process.exitCode = 1',
+    '}',
+    `else if (args[0] === 'info' && args.at(-1) === 'text') console.log('Worktree  ' + args[1])`,
     `else if (args[0] === 'info') console.log(${JSON.stringify(JSON.stringify(details ?? null))})`,
     `else if (['start', 'stop', 'restart'].includes(args[0])) {`,
     `  process.stderr.write('Running ' + args[0] + ' in ' + process.cwd() + '\\n')`,
@@ -69,7 +77,10 @@ async function commandLines() {
 }
 
 function start() {
-  const context = { subscriptions: [] as Array<{ dispose: () => unknown }> }
+  const context = {
+    subscriptions: [] as Array<{ dispose: () => unknown }>,
+    asAbsolutePath: (path: string) => join('/extension', path),
+  }
   activate(context as unknown as vscode.ExtensionContext)
   const view = fake.treeViews.get('wt.environments')
   const tree = view?.options.treeDataProvider as EnvironmentTree
@@ -265,6 +276,115 @@ describe('activate', () => {
     ])
   })
 
+  it('follows the logs of a service in a terminal that runs the configured wt through the terminal process of the extension', async () => {
+    const path = await fakeWt([environment], {
+      name: 'feature/login',
+      branch: 'feature/login',
+      path: repository,
+      status: 'ready',
+      projectName: 'wt-1a2b3c-feature--login',
+      error: null,
+      host: null,
+      containers: [
+        {
+          name: 'wt-1a2b3c-feature--login-app-1',
+          service: 'app',
+          state: 'running',
+          status: 'Up 2 hours',
+          hostname: null,
+          urls: [],
+          ports: [],
+        },
+      ],
+      volumes: {},
+    })
+    fake.configuration.set('wt.path', path)
+    const { context, tree } = start()
+    await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(1))
+    const [node] = await tree.getChildren()
+    const [app] = await tree.getChildren(node)
+    await fake.commands.get('wt.showServiceLogs')?.(app)
+    expect(fake.terminals.map(({ options }) => options)).toEqual([
+      expect.objectContaining({
+        name: 'Logs: app (feature/login)',
+        shellPath: process.execPath,
+        shellArgs: [
+          join('/extension', 'dist/terminal.js'),
+          expect.any(String),
+        ],
+        cwd: repository,
+      }),
+    ])
+    expect(decodeRequest(fake.terminals[0].options.shellArgs?.[1])?.command).toEqual([
+      path,
+      'docker',
+      'feature/login',
+      '--',
+      'logs',
+      '--follow',
+      '--tail',
+      '200',
+      'app',
+    ])
+    for (const subscription of context.subscriptions)
+      subscription.dispose()
+  })
+
+  it('shows what wt info prints about an environment in a read-only editor', async () => {
+    fake.configuration.set('wt.path', await fakeWt([environment]))
+    const { tree } = start()
+    await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(1))
+    const [node] = await tree.getChildren()
+    await fake.commands.get('wt.showDetails')?.(node)
+    const [{ args }] = fake.executed.filter(({ command }) => command === 'vscode.open')
+    expect(args[2]).toBe('wt info feature/login')
+    expect(fake.contentProviders.get('wt-info')?.provideTextDocumentContent(args[0] as FakeComponentsUri)).toBe('Worktree  feature/login\n')
+    expect(await commandLines()).toContain('info feature/login --format text')
+  })
+
+  it('follows the logs of the environment of this window from the Command Palette, with the services that wt info reports', async () => {
+    fake.configuration.set('wt.path', await fakeWt([
+      { ...environment, path: repository },
+    ], {
+      name: 'feature/login',
+      branch: 'feature/login',
+      path: repository,
+      status: 'ready',
+      projectName: 'wt-1a2b3c-feature--login',
+      error: null,
+      host: null,
+      containers: [],
+      volumes: {},
+    }))
+    const { context } = start()
+    await vi.waitFor(() => expect(fake.contexts.get('wt.currentEnvironment')).toBe('environment.running.path.current'))
+    await fake.commands.get('wt.showLogs')?.()
+    expect(fake.messages).toEqual([
+      { severity: 'information', message: 'feature/login has no containers.', items: [] },
+    ])
+    expect(await commandLines()).toContain('info feature/login --format json')
+    for (const subscription of context.subscriptions)
+      subscription.dispose()
+  })
+
+  it('writes why wt info failed to the output, and shows it', async () => {
+    fake.configuration.set('wt.path', await fakeWt([
+      { ...environment, name: 'feature/gone' },
+    ]))
+    const { tree } = start()
+    await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(1))
+    const [node] = await tree.getChildren()
+    await fake.commands.get('wt.showDetails')?.(node)
+    expect(fake.messages).toEqual([
+      {
+        severity: 'error',
+        message: 'Worktree feature/gone is not managed by wt.',
+        items: ['Show Output'],
+      },
+    ])
+    expect(fake.logs[0].lines).toContain('error Show Details of feature/gone failed (error): Worktree feature/gone is not managed by wt.')
+  })
+
   it('gives back everything it registered', async () => {
     fake.configuration.set('wt.path', await fakeWt([]))
     const { context } = start()
@@ -272,6 +392,7 @@ describe('activate', () => {
       subscription.dispose()
     expect(fake.commands.size).toBe(0)
     expect(fake.treeViews.size).toBe(0)
+    expect(fake.contentProviders.size).toBe(0)
     expect(fake.statusBarItems[0].disposed).toBe(true)
     expect(fake.logs[0].disposed).toBe(true)
     expect(deactivate()).toBeUndefined()

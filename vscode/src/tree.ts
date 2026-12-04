@@ -1,11 +1,12 @@
 import type { Container, Environment, EnvironmentInfo } from './cli.js'
+import type { ComposeTarget } from './details.js'
 import type { Icon } from './environments.js'
 import type { Operations } from './operations.js'
 import type { Repository } from './repositories.js'
 import type { EnvironmentStore, RepositoryState } from './store.js'
 import * as vscode from 'vscode'
 import { itemCommands } from './commands.js'
-import { containerLabels, firstLine, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
+import { firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
 import { contains, environmentTooltip, presentEnvironment, showsDetails } from './environments.js'
 import { renderTooltip } from './markdown.js'
 
@@ -15,8 +16,11 @@ export interface EnvironmentNode { kind: 'environment', repository: Repository, 
 export interface ErrorNode { kind: 'error', id: string, title: string, error: Error }
 /** Why the last create or reset of an environment failed. */
 export interface FailureNode { kind: 'failure', id: string, message: string }
-/** A container of an environment. */
-export interface ServiceNode { kind: 'service', id: string, environment: EnvironmentNode, container: Container, label: string }
+/**
+ * A container of an environment. `target` is where `docker compose logs` and
+ * `exec` find it, and undefined for a one-off container of `docker compose run`.
+ */
+export interface ServiceNode { kind: 'service', id: string, environment: EnvironmentNode, container: Container, label: string, target: ComposeTarget | undefined }
 export interface UrlNode { kind: 'url', id: string, service: ServiceNode, url: string }
 /** The volumes of an environment, as pairs of the name in the Compose file and the Docker volume. */
 export interface VolumesNode { kind: 'volumes', id: string, volumes: Array<[name: string, volume: string]> }
@@ -65,8 +69,8 @@ function messageItem(id: string, title: string, message: string, contextValue: s
 }
 
 /** A service row. One with URLs starts expanded, so they can be clicked right away. */
-function serviceItem({ id, container, label }: ServiceNode) {
-  const presentation = presentContainer(container, label)
+function serviceItem({ id, container, label, target }: ServiceNode) {
+  const presentation = presentContainer(container, label, target === undefined)
   const item = new vscode.TreeItem(presentation.label, container.urls.length > 0
     ? vscode.TreeItemCollapsibleState.Expanded
     : vscode.TreeItemCollapsibleState.None)
@@ -118,14 +122,14 @@ function volumeItem({ id, name, volume }: VolumeNode) {
 /** The rows below an environment: why its setup failed, its services, and its volumes. */
 function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[] {
   const id = environmentId(environment)
-  const labels = containerLabels(info.containers, info.projectName)
   const volumes = Object.entries(info.volumes)
-  const nodes: Node[] = info.containers.map((container, index) => ({
+  const nodes: Node[] = listContainers(info).map(({ container, label, target }) => ({
     kind: 'service',
     id: `${id}::service::${container.name}`,
     environment,
     container,
-    label: labels[index],
+    label,
+    target,
   }))
   if (info.error !== null)
     nodes.unshift({ kind: 'failure', id: `${id}::failure`, message: info.error })

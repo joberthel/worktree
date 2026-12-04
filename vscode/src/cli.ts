@@ -67,6 +67,14 @@ export interface Container {
   name: string
   /** The Compose service. */
   service: string
+  /**
+   * The number of the container within its service, which
+   * `docker compose exec --index` and `logs --index` take, or null for a
+   * one-off container. Older versions of wt leave it out.
+   */
+  number?: number | null
+  /** Whether `docker compose run` created the container. Older versions of wt leave it out. */
+  oneOff?: boolean
   /** The Docker state, such as `running`, `exited` or `restarting`. */
   state: string
   /** Docker's status text, such as `Up 2 hours (healthy)` or `Exited (0) 2 days ago`. */
@@ -112,6 +120,16 @@ export function reportedError(stdout = '') {
     : undefined
 }
 
+/** wt prints its error on stderr after this mark. */
+const errorMark = '✗ '
+
+/** What wt printed on stderr, without the mark that it puts before an error. */
+function stderrMessage(stderr: string) {
+  return stderr.startsWith(errorMark)
+    ? stderr.slice(errorMark.length)
+    : stderr
+}
+
 function toWtError(error: ExecFailure, executable: string) {
   if (error.code === 'ENOENT' || error.code === 'EACCES')
     return new WtNotFoundError(executable)
@@ -119,7 +137,7 @@ function toWtError(error: ExecFailure, executable: string) {
   return reportedError(error.stdout)
     ?? new WtError('error', stderr === ''
       ? error.message
-      : stderr)
+      : stderrMessage(stderr))
 }
 
 /** Runs the `wt` command line tool with JSON output. */
@@ -132,14 +150,20 @@ export class Wt {
   /** Runs `wt <args> --format json` in `cwd` and parses what it prints. */
   async json<T>(args: readonly string[], cwd: string): Promise<T> {
     const executable = this.executable()
-    const { stdout } = await this.exec(executable, [...args, '--format', 'json'], cwd)
-      .catch((error: unknown) => {
-        throw toWtError(error as ExecFailure, executable)
-      })
+    const stdout = await this.run(executable, [...args, '--format', 'json'], cwd)
     const result = parseJson(stdout)
     if (result === undefined)
       throw new WtError('error', `${executable} ${args.join(' ')} printed no JSON. Update wt.`)
     return result as T
+  }
+
+  /**
+   * Runs `wt <args> --format text` in `cwd` and returns what it prints for
+   * people, without colors. The format is explicit, so that `WT_FORMAT=json`
+   * in the environment does not change it.
+   */
+  async text(args: readonly string[], cwd: string): Promise<string> {
+    return this.run(this.executable(), [...args, '--format', 'text'], cwd)
   }
 
   async version(cwd: string) {
@@ -154,5 +178,14 @@ export class Wt {
   /** Runs `wt info` for an environment. wt only accepts names that do not start with `-`. */
   async info(name: string, cwd: string) {
     return this.json<EnvironmentInfo>(['info', name], cwd)
+  }
+
+  /** Runs wt and resolves with its stdout, or rejects with the error it reported. */
+  private async run(executable: string, args: readonly string[], cwd: string) {
+    const { stdout } = await this.exec(executable, args, cwd)
+      .catch((error: unknown) => {
+        throw toWtError(error as ExecFailure, executable)
+      })
+    return stdout
   }
 }

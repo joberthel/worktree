@@ -22,6 +22,7 @@ function service(urls: string[]): ServiceNode {
     environment,
     container: { name: 'wt-1a2b3c-feature--login-app-1', service: 'app', urls } as Container,
     label: 'app',
+    target: { service: 'app' },
   }
 }
 

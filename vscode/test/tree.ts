@@ -38,6 +38,8 @@ export function container(overrides: Partial<Container> = {}): Container {
   return {
     name: 'wt-1a2b3c-feature--login-app-1',
     service: 'app',
+    number: 1,
+    oneOff: false,
     state: 'running',
     status: 'Up 2 hours (healthy)',
     hostname: 'app.wt-1a2b3c-feature--login.orb.local',

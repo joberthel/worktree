@@ -4,9 +4,12 @@ import { execProgram, Wt } from './cli.js'
 import { registerCommands } from './commands.js'
 import { Controller } from './controller.js'
 import { ContainerEvents } from './events.js'
+import { InfoDocuments } from './info-documents.js'
+import { registerInspectCommands } from './inspect.js'
 import { Operations } from './operations.js'
 import { EnvironmentStatus } from './status.js'
 import { EnvironmentStore } from './store.js'
+import { EnvironmentTerminals } from './terminals.js'
 import { EnvironmentTree } from './tree.js'
 
 /** Runs a program and writes the command and any failure to the log. */
@@ -38,12 +41,16 @@ export function activate(context: vscode.ExtensionContext) {
   const operations = new Operations(configuredExecutable, store, log)
   const tree = new EnvironmentTree(store, () => controller.folders, operations)
   const view = vscode.window.createTreeView('wt.environments', { treeDataProvider: tree, showCollapseAll: true })
+  const terminals = new EnvironmentTerminals(configuredExecutable, context.asAbsolutePath('dist/terminal.js'))
+  const documents = new InfoDocuments(wt)
   context.subscriptions.push(
     log,
     controller,
     operations,
     tree,
     view,
+    terminals,
+    documents,
     new ContainerEvents(store, view, log),
     new EnvironmentStatus(tree, store),
     vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
@@ -51,6 +58,13 @@ export function activate(context: vscode.ExtensionContext) {
       operations,
       current: () => tree.current(),
       reveal: async node => view.reveal(node, { select: true, focus: true }),
+    }),
+    ...registerInspectCommands({
+      current: () => tree.current(),
+      info: async (repository, name) => store.info(repository, name),
+      terminals,
+      documents,
+      reportError: (title, error) => operations.reportError(title, error),
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
     vscode.workspace.onDidChangeConfiguration((event) => {

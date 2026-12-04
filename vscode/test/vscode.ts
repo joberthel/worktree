@@ -96,9 +96,30 @@ export class FakeUri {
   }
 }
 
+/** A URI made of its parts, such as the ones of a virtual document. Like VS Code's, it encodes the query in `toString`. */
+export class FakeComponentsUri {
+  readonly scheme: string
+  readonly path: string
+  readonly query: string
+
+  constructor({ scheme, path = '', query = '' }: { scheme: string, path?: string, query?: string }) {
+    this.scheme = scheme
+    this.path = path
+    this.query = query
+  }
+
+  toString() {
+    const query = this.query === ''
+      ? ''
+      : `?${encodeURIComponent(this.query)}`
+    return `${this.scheme}:${encodeURI(this.path)}${query}`
+  }
+}
+
 export const Uri = {
   file: (path: string) => ({ scheme: 'file', fsPath: path, path }),
   parse: (value: string) => new FakeUri(/^([a-z][\w+.-]*):/i.exec(value)?.[1] ?? 'file', value),
+  from: (components: { scheme: string, path?: string, query?: string }) => new FakeComponentsUri(components),
 }
 
 export class RelativePattern {
@@ -206,14 +227,62 @@ export class FakeStatusBarItem {
   }
 }
 
+/** What the extension passes to `window.createTerminal`. */
+export interface FakeTerminalOptions {
+  name?: string
+  shellPath?: string
+  shellArgs?: string[]
+  cwd?: string | { fsPath: string }
+  env?: Record<string, string>
+  iconPath?: ThemeIcon
+  isTransient?: boolean
+}
+
 export class FakeTerminal {
   shown = 0
+  /** The `preserveFocus` argument of each `show`. */
+  readonly preservedFocus: Array<boolean | undefined> = []
+  disposed = false
+  /** Like VS Code's, it is undefined while the process of the terminal runs. */
+  exitStatus?: { code: number | undefined }
 
-  constructor(readonly options: { name?: string, cwd?: string | { fsPath: string } }) {}
+  /** `closed` fires `window.onDidCloseTerminal`. */
+  constructor(readonly options: FakeTerminalOptions, private readonly closed: (terminal: FakeTerminal) => void = () => {}) {}
 
-  show() {
+  show(preserveFocus?: boolean) {
     this.shown++
+    this.preservedFocus.push(preserveFocus)
   }
+
+  /** Closes the terminal like VS Code: the process ends, and `onDidCloseTerminal` fires a moment later. */
+  dispose() {
+    if (this.disposed)
+      return
+    this.disposed = true
+    this.exitStatus ??= { code: undefined }
+    queueMicrotask(() => this.closed(this))
+  }
+
+  /** The process of the terminal exits with `code`, as when the user presses a key after wt ended. */
+  exit(code: number) {
+    this.exitStatus = { code }
+    this.dispose()
+  }
+}
+
+/** A picker of `window.showQuickPick`, with its items once they have arrived. */
+export interface FakeQuickPick {
+  items: Array<{ label: string, description?: string }>
+  options?: { title?: string, placeHolder?: string }
+}
+
+/** An input box of `window.showInputBox`. */
+export interface FakeInputBox {
+  title?: string
+  prompt?: string
+  placeHolder?: string
+  value?: string
+  validateInput?: (value: string) => string | undefined | null | Thenable<string | undefined | null>
 }
 
 function createFake() {
@@ -240,6 +309,14 @@ function createFake() {
     answer: (_message: FakeMessage): string | undefined => undefined,
     statusBarItems: [] as FakeStatusBarItem[],
     terminals: [] as FakeTerminal[],
+    terminalClosed: new EventEmitter<FakeTerminal>(),
+    quickPicks: [] as FakeQuickPick[],
+    /** The item a test picks in a quick pick, or undefined to close it. */
+    pick: (_quickPick: FakeQuickPick): unknown => undefined,
+    inputBoxes: [] as FakeInputBox[],
+    /** What a test types into an input box, or undefined to close it. */
+    input: (_box: FakeInputBox): string | undefined => undefined,
+    contentProviders: new Map<string, { provideTextDocumentContent: (uri: FakeComponentsUri) => string }>(),
   }
 }
 
@@ -371,10 +448,25 @@ export const window = {
     fake.statusBarItems.push(item)
     return item
   },
-  createTerminal: (options: { name?: string, cwd?: string }) => {
-    const terminal = new FakeTerminal(options)
+  createTerminal: (options: FakeTerminalOptions) => {
+    const terminal = new FakeTerminal(options, closed => fake.terminalClosed.fire(closed))
     fake.terminals.push(terminal)
     return terminal
+  },
+  onDidCloseTerminal: (listener: Listener<FakeTerminal>) => fake.terminalClosed.event(listener),
+  /**
+   * Like VS Code, it takes the items or a promise of them, and rejects with
+   * the error of a promise that fails. A test sees the picker once the items
+   * have arrived.
+   */
+  showQuickPick: async <T extends { label: string }>(items: T[] | Thenable<T[]>, options?: FakeQuickPick['options']) => {
+    const quickPick: FakeQuickPick = { items: await items, options }
+    fake.quickPicks.push(quickPick)
+    return fake.pick(quickPick) as T | undefined
+  },
+  showInputBox: async (options: FakeInputBox) => {
+    fake.inputBoxes.push(options)
+    return fake.input(options)
   },
   createOutputChannel: () => {
     const log = new FakeLog()
@@ -404,6 +496,12 @@ export const workspace = {
     return watcher
   },
   onDidChangeWorkspaceFolders: (listener: Listener<unknown>) => fake.folderChanges.event(listener),
+  registerTextDocumentContentProvider: (scheme: string, provider: { provideTextDocumentContent: (uri: FakeComponentsUri) => string }) => {
+    fake.contentProviders.set(scheme, provider)
+    return {
+      dispose: () => fake.contentProviders.delete(scheme),
+    }
+  },
   onDidChangeConfiguration: (listener: Listener<{ affectsConfiguration: (section: string) => boolean }>) => fake.configurationChanges.event(listener),
 }
 

@@ -4,7 +4,7 @@
   "displayName": "wt",
   "version": "0.0.0",
   "private": true,
-  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes, and start, stop and open them.",
+  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes. Start, stop and open them, follow their logs, open shells in their services, and run Compose commands.",
   "license": "MIT",
   "homepage": "https://github.com/joberthel/worktree/tree/main/vscode#readme",
   "repository": {
@@ -39,7 +39,8 @@
     "virtualWorkspaces": false
   },
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onFileSystem:wt-info"
   ],
   "contributes": {
     "commands": [
@@ -137,6 +138,38 @@
         "title": "Copy Volume Name",
         "category": "wt",
         "icon": "$(copy)"
+      },
+      {
+        "command": "wt.showLogs",
+        "title": "Show Logs...",
+        "category": "wt"
+      },
+      {
+        "command": "wt.showServiceLogs",
+        "title": "Show Logs",
+        "category": "wt",
+        "icon": "$(output)"
+      },
+      {
+        "command": "wt.openShell",
+        "title": "Open Shell in Service...",
+        "category": "wt"
+      },
+      {
+        "command": "wt.openServiceShell",
+        "title": "Open Shell",
+        "category": "wt",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "wt.runComposeCommand",
+        "title": "Run Compose Command...",
+        "category": "wt"
+      },
+      {
+        "command": "wt.showDetails",
+        "title": "Show Details",
+        "category": "wt"
       }
     ],
     "menus": {
@@ -204,6 +237,30 @@
         {
           "command": "wt.copyVolumeName",
           "when": "false"
+        },
+        {
+          "command": "wt.showLogs",
+          "when": "wt.currentEnvironment =~ /^environment\\.(running|stopped|finished|failed)\\b/"
+        },
+        {
+          "command": "wt.showServiceLogs",
+          "when": "false"
+        },
+        {
+          "command": "wt.openShell",
+          "when": "wt.currentEnvironment =~ /^environment\\.running\\b/"
+        },
+        {
+          "command": "wt.openServiceShell",
+          "when": "false"
+        },
+        {
+          "command": "wt.runComposeCommand",
+          "when": "wt.currentEnvironment =~ /^environment\\.(running|stopped|finished|missing|failed)\\b/"
+        },
+        {
+          "command": "wt.showDetails",
+          "when": "wt.currentEnvironment =~ /^environment\\./"
         }
       ],
       "view/title": [
@@ -295,6 +352,26 @@
           "group": "2_lifecycle@2"
         },
         {
+          "command": "wt.showLogs",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|failed)\\b/",
+          "group": "3_inspect@1"
+        },
+        {
+          "command": "wt.openShell",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "group": "3_inspect@2"
+        },
+        {
+          "command": "wt.runComposeCommand",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing|failed)\\b/",
+          "group": "3_inspect@3"
+        },
+        {
+          "command": "wt.showDetails",
+          "when": "view == wt.environments && viewItem =~ /^environment\\./",
+          "group": "3_inspect@4"
+        },
+        {
           "command": "wt.openUrl",
           "when": "view == wt.environments && viewItem =~ /^service\\b.*\\.url\\b/",
           "group": "inline@1"
@@ -303,6 +380,26 @@
           "command": "wt.openUrl",
           "when": "view == wt.environments && viewItem =~ /^service\\b.*\\.url\\b/",
           "group": "1_open@1"
+        },
+        {
+          "command": "wt.showServiceLogs",
+          "when": "view == wt.environments && viewItem =~ /^service\\b/ && !(viewItem =~ /\\.untargeted\\b/)",
+          "group": "inline@2"
+        },
+        {
+          "command": "wt.openServiceShell",
+          "when": "view == wt.environments && viewItem =~ /^service\\.running\\b/ && !(viewItem =~ /\\.untargeted\\b/)",
+          "group": "inline@3"
+        },
+        {
+          "command": "wt.showServiceLogs",
+          "when": "view == wt.environments && viewItem =~ /^service\\b/ && !(viewItem =~ /\\.untargeted\\b/)",
+          "group": "3_inspect@1"
+        },
+        {
+          "command": "wt.openServiceShell",
+          "when": "view == wt.environments && viewItem =~ /^service\\.running\\b/ && !(viewItem =~ /\\.untargeted\\b/)",
+          "group": "3_inspect@2"
         },
         {
           "command": "wt.openInBrowser",
@@ -380,7 +477,7 @@
     }
   },
   "scripts": {
-    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --sourcemap --outfile=dist/extension.js",
+    "build": "esbuild extension=src/extension.ts terminal=src/terminal-main.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --sourcemap --outdir=dist",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "package": "pnpm build && vsce package --no-dependencies"

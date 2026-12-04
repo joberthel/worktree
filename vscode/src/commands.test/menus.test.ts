@@ -2,6 +2,8 @@ import type { Environment } from '../cli.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { container } from '../../test/tree.js'
+import { presentContainer } from '../details.js'
 import { presentEnvironment } from '../environments.js'
 
 /*
@@ -270,6 +272,99 @@ describe('context menu of an environment', () => {
   })
 })
 
+describe('inspect commands of an environment', () => {
+  it.each([
+    [
+      'a running environment',
+      {},
+      [
+        'Show Logs...',
+        'Open Shell in Service...',
+        'Run Compose Command...',
+        'Show Details',
+      ],
+    ],
+    [
+      'a stopped environment, as in the mockup',
+      { dockerStatus: 'stopped' },
+      ['Show Logs...', 'Run Compose Command...', 'Show Details'],
+    ],
+    [
+      'a finished environment',
+      { dockerStatus: 'finished' },
+      ['Show Logs...', 'Run Compose Command...', 'Show Details'],
+    ],
+    [
+      'a failed environment, whose containers can tell why',
+      { status: 'failed' },
+      ['Show Logs...', 'Run Compose Command...', 'Show Details'],
+    ],
+    [
+      'an environment without containers',
+      { dockerStatus: 'missing' },
+      ['Run Compose Command...', 'Show Details'],
+    ],
+    [
+      'an environment that is being created',
+      { status: 'creating', dockerStatus: 'missing' },
+      ['Show Details'],
+    ],
+    [
+      'an environment in an unknown state',
+      { dockerStatus: 'paused' },
+      ['Show Details'],
+    ],
+  ])('fit %s', (_case, overrides, inspect) => {
+    expect(rowMenu(presentEnvironment(environment(overrides), false).contextValue)['3_inspect']).toEqual(inspect)
+  })
+
+  it('leave only Show Details while this window runs an operation on the environment', () => {
+    expect(rowMenu(presentEnvironment(environment(), true, 'restarting').contextValue)['3_inspect']).toEqual(['Show Details'])
+  })
+})
+
+describe('actions of a service', () => {
+  /** The menu of a service row, from the context value that presentContainer gives it. */
+  function serviceMenu(overrides: Parameters<typeof container>[0], untargeted = false) {
+    return rowMenu(presentContainer(container(overrides), 'app', untargeted).contextValue)
+  }
+
+  it('shows the logs of any service and opens a shell in a running one, after Open URL as in the mockup', () => {
+    expect(serviceMenu({})).toEqual({
+      'inline': ['Open URL', 'Show Logs', 'Open Shell'],
+      '1_open': ['Open URL'],
+      '3_inspect': ['Show Logs', 'Open Shell'],
+    })
+    expect(serviceMenu({ urls: [] })).toEqual({
+      'inline': ['Show Logs', 'Open Shell'],
+      '3_inspect': ['Show Logs', 'Open Shell'],
+    })
+  })
+
+  it('opens no shell in a container that does not run', () => {
+    for (const state of [
+      'exited',
+      'created',
+      'paused',
+      'restarting',
+      'dead',
+    ]) {
+      expect(serviceMenu({ state, urls: [] })).toEqual({
+        'inline': ['Show Logs'],
+        '3_inspect': ['Show Logs'],
+      })
+    }
+  })
+
+  it('offers neither for a container that Compose cannot reach, such as a one-off container', () => {
+    expect(serviceMenu({}, true)).toEqual({
+      'inline': ['Open URL'],
+      '1_open': ['Open URL'],
+    })
+    expect(serviceMenu({ urls: [] }, true)).toEqual({})
+  })
+})
+
 describe('command palette', () => {
   it('offers only Refresh Worktrees while the window has no environment', () => {
     expect(palette(undefined)).toEqual(['Refresh Worktrees'])
@@ -284,6 +379,10 @@ describe('command palette', () => {
       'Reveal in Finder',
       'Copy Path',
       'Open URL',
+      'Show Logs...',
+      'Open Shell in Service...',
+      'Run Compose Command...',
+      'Show Details',
     ])
   })
 
@@ -294,8 +393,21 @@ describe('command palette', () => {
       'Open Terminal in Worktree',
       'Open Containing Folder',
       'Copy Path',
+      'Show Logs...',
+      'Run Compose Command...',
+      'Show Details',
     ])
-    expect(palette(environment(), { ...macOS, remoteName: 'wsl' }, 'stopping')).toEqual(['Refresh Worktrees', 'Open Terminal in Worktree', 'Copy Path'])
+    expect(palette(environment(), { ...macOS, remoteName: 'wsl' }, 'stopping')).toEqual([
+      'Refresh Worktrees',
+      'Open Terminal in Worktree',
+      'Copy Path',
+      'Show Details',
+    ])
+  })
+
+  it('offers the inspect commands that fit a failed environment, or one without containers', () => {
+    expect(palette(environment({ status: 'failed' })).filter(title => title?.startsWith('Show') || title?.startsWith('Run'))).toEqual(['Show Logs...', 'Run Compose Command...', 'Show Details'])
+    expect(palette(environment({ dockerStatus: 'missing' })).filter(title => title?.startsWith('Show') || title?.startsWith('Run'))).toEqual(['Run Compose Command...', 'Show Details'])
   })
 })
 
@@ -306,7 +418,21 @@ describe('manifest', () => {
       expect(declared).toContain(item.command)
   })
 
-  it('activates when VS Code has started, so the status bar shows the environment of the window', () => {
-    expect(manifest.activationEvents).toEqual(['onStartupFinished'])
+  it('activates when VS Code has started, so the status bar shows the environment of the window, or earlier for a details editor that VS Code restores', () => {
+    expect(manifest.activationEvents).toEqual(['onStartupFinished', 'onFileSystem:wt-info'])
+  })
+
+  it('ends a title with three dots exactly when a picker or an input box follows', () => {
+    const asks = new Set(['wt.showLogs', 'wt.openShell', 'wt.runComposeCommand'])
+    for (const { command, title } of commands) {
+      expect([
+        command,
+        title.endsWith('...'),
+      ]).toEqual([
+        command,
+        asks.has(command),
+      ])
+    }
+    expect(commands.filter(({ title }) => title.includes('…'))).toEqual([])
   })
 })

@@ -1,4 +1,4 @@
-import type { Container, PublishedPort } from './cli.js'
+import type { Container, EnvironmentInfo, PublishedPort } from './cli.js'
 import type { Icon } from './environments.js'
 import type { Tooltip, TooltipLine, TooltipValue } from './tooltip.js'
 import { field } from './tooltip.js'
@@ -94,6 +94,62 @@ export function containerLabels(containers: readonly Container[], projectName: s
   })
 }
 
+/**
+ * Where `docker compose logs` and `docker compose exec` find a container: its
+ * service, and its number among the containers of that service when the
+ * service has several, such as 2 for `worker-2`.
+ */
+export interface ComposeTarget {
+  service: string
+  index?: number
+}
+
+/**
+ * The Compose target of each container, from the `number` and `oneOff` that
+ * wt reports. A one-off container of `docker compose run` gets none, because
+ * `docker compose logs` and `exec` cannot reach it. The container of a
+ * service with several gets its number. An older wt reports neither field,
+ * so then only a container that is the only one of its service gets a
+ * target, which needs no number.
+ */
+export function composeTargets(containers: readonly Container[]): Array<ComposeTarget | undefined> {
+  const counts = new Map<string, number>()
+  for (const { service, oneOff } of containers) {
+    if (oneOff !== true)
+      counts.set(service, (counts.get(service) ?? 0) + 1)
+  }
+  return containers.map(({ service, number, oneOff }): ComposeTarget | undefined => {
+    if (oneOff === true)
+      return undefined
+    if (counts.get(service) === 1)
+      return { service }
+    return typeof number === 'number'
+      ? {
+          service,
+          index: number,
+        }
+      : undefined
+  })
+}
+
+/** A container with the label of its row and its Compose target, as the tree lists it. */
+export interface ListedContainer {
+  container: Container
+  label: string
+  target: ComposeTarget | undefined
+}
+
+/** The containers that `wt info` reports, in its order, with the labels of their rows and their Compose targets. */
+export function listContainers({ containers, projectName }: Pick<EnvironmentInfo, 'containers' | 'projectName'>): ListedContainer[] {
+  const labels = containerLabels(containers, projectName)
+  const targets = composeTargets(containers)
+  return containers.map((container, index) => ({
+    container,
+    label: labels[index],
+    target: targets[index],
+  }))
+}
+
 /** How the tree shows a container. */
 export interface ServicePresentation {
   label: string
@@ -102,18 +158,29 @@ export interface ServicePresentation {
   /** What a screen reader says: the label, Docker's status text, and the ports. */
   accessibilityLabel: string
   icon: Icon
-  /** `service.<Docker state>`, followed by `.url` when the container has URLs. */
+  /**
+   * `service.<Docker state>`, followed by `.url` when the container has URLs,
+   * and by `.untargeted` when Compose cannot reach its logs and shell: a
+   * one-off container of `docker compose run`, or, with a wt that does not
+   * report container numbers, one of several containers of a service.
+   */
   contextValue: string
   tooltip: Tooltip
 }
 
-export function presentContainer(container: Container, label: string): ServicePresentation {
+/** `untargeted` is whether the container has no Compose target, see composeTargets. */
+export function presentContainer(container: Container, label: string, untargeted = false): ServicePresentation {
   const description = [
     ...new Set(container.ports.map(port => port.address)),
   ].join(', ')
-  const flags = container.urls.length > 0
-    ? '.url'
-    : ''
+  const flags = [
+    container.urls.length > 0
+      ? '.url'
+      : '',
+    untargeted
+      ? '.untargeted'
+      : '',
+  ].join('')
   const lines: TooltipLine[] = [
     field('Container', container.name, { copy: true }),
     field('Status', container.status),
