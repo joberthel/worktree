@@ -36,6 +36,18 @@ export const itemCommands = {
   copyPath: 'wt.copyPath',
   /** Shows an environment in the Worktrees view. The status bar item runs it. */
   reveal: 'wt.reveal',
+  /** Asks for a service of an environment and follows its logs, or those of all services, in a terminal. */
+  showLogs: 'wt.showLogs',
+  /** Follows the logs of the container of a service row in a terminal. */
+  showServiceLogs: 'wt.showServiceLogs',
+  /** Asks for a running service of an environment and opens a shell in it in a terminal. */
+  openShell: 'wt.openShell',
+  /** Opens a shell in the container of a service row in a terminal. */
+  openServiceShell: 'wt.openServiceShell',
+  /** Asks for the arguments of a Docker Compose command and runs it for an environment in a terminal. */
+  runComposeCommand: 'wt.runComposeCommand',
+  /** Shows what `wt info` prints about an environment in a read-only editor. */
+  showDetails: 'wt.showDetails',
 } as const
 
 /** What the commands of an environment need from the rest of the extension. */
@@ -82,9 +94,9 @@ export function urlOf(node: Node | undefined): string | undefined {
 }
 
 /** The environment of a row, or the one this window has open for a command run without a row. */
-function environmentOf(node: Node | undefined, context: CommandContext) {
+export function environmentOf(node: Node | undefined, current: () => EnvironmentNode | undefined) {
   if (node === undefined)
-    return context.current()
+    return current()
   return node.kind === 'environment'
     ? node
     : undefined
@@ -138,7 +150,7 @@ async function revealInOS(path: string | undefined) {
 /** Registers the copy button of the tooltips and the commands of the items. */
 export function registerCommands(context: CommandContext): vscode.Disposable[] {
   const register = (command: string, run: (node?: Node) => unknown) => vscode.commands.registerCommand(command, run)
-  const pathOf = (node?: Node) => environmentOf(node, context)?.environment.path ?? undefined
+  const pathOf = (node?: Node) => environmentOf(node, context.current)?.environment.path ?? undefined
   return [
     vscode.commands.registerCommand(copyToClipboard, async (value?: string, name?: string) => copy(value, name ?? 'value')),
     register(itemCommands.openUrl, async node => openInBrowser(urlOf(node ?? context.current()))),
@@ -148,7 +160,7 @@ export function registerCommands(context: CommandContext): vscode.Disposable[] {
       ? node.volume
       : undefined, 'Docker volume')),
     ...lifecycle.map(({ command, action, title, activity }) => register(command, async (node) => {
-      const target = environmentOf(node, context)
+      const target = environmentOf(node, context.current)
       if (target === undefined)
         return
       const { name } = target.environment
@@ -169,7 +181,7 @@ export function registerCommands(context: CommandContext): vscode.Disposable[] {
     register(itemCommands.openContainingFolder, async node => revealInOS(pathOf(node))),
     register(itemCommands.copyPath, async node => copy(pathOf(node), 'Path')),
     register(itemCommands.reveal, async (node) => {
-      const target = environmentOf(node, context)
+      const target = environmentOf(node, context.current)
       if (target !== undefined)
         await context.reveal(target)
     }),

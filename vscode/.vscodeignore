@@ -1,6 +1,8 @@
 **
 !dist/extension.js
 !dist/extension.js.map
+!dist/terminal.js
+!dist/terminal.js.map
 !package.json
 !README.md
 !CHANGELOG.md

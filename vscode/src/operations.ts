@@ -165,6 +165,20 @@ export class Operations implements vscode.Disposable {
   }
 
   /**
+   * Writes an error that a command ran into outside an operation to the
+   * output, and shows it like the error of an operation. An example is
+   * `wt info` for a picker. `title` names what failed, such as
+   * "Show Details of feature/login".
+   */
+  reportError(title: string, error: Error) {
+    const failed = error instanceof WtError
+      ? `${title} failed (${error.code})`
+      : `${title} failed`
+    this.log.error(`${failed}: ${error.message}`)
+    void this.showError(error)
+  }
+
+  /**
    * Ends the running operations, so that wt stops them cleanly instead of
    * failing when the window has closed its output.
    */
@@ -257,7 +271,10 @@ export class Operations implements vscode.Disposable {
     }
   }
 
-  /** Shows the error of an operation. Later actions that depend on the error code belong here too. */
+  /**
+   * Shows the error of an operation, or of another command that runs wt.
+   * Later actions that depend on the error code belong here too.
+   */
   private async showError(error: Error) {
     const choice = await vscode.window.showErrorMessage(error.message, showOutput)
     if (choice === showOutput)

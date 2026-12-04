@@ -44,6 +44,28 @@ describe('wt', () => {
     ], '/code/shop')
   })
 
+  it('runs wt with text output, so that WT_FORMAT=json does not change it, and returns what it prints', async () => {
+    const exec = vi.fn<Exec>(async () => ({ stdout: 'Worktree  feature/login\n', stderr: '' }))
+    await expect(wtWith(exec).text(['info', 'feature/login'], '/code/shop')).resolves.toBe('Worktree  feature/login\n')
+    expect(exec).toHaveBeenCalledWith('/usr/local/bin/wt', [
+      'info',
+      'feature/login',
+      '--format',
+      'text',
+    ], '/code/shop')
+  })
+
+  it('reports the error that wt prints as text, without its mark', async () => {
+    const error = await wtWith(async () => Promise.reject(failure({ code: 1, stderr: '✗ Worktree feature/gone is not managed by wt.\n' })))
+      .text(['info', 'feature/gone'], '/code/shop')
+      .catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(WtError)
+    expect(error).toMatchObject({ code: 'error', message: 'Worktree feature/gone is not managed by wt.' })
+    await expect(wtWith(async () => Promise.reject(failure({ code: 'ENOENT' })), 'wt').text(['info', 'feature/login'], '/code/shop'))
+      .rejects
+      .toBeInstanceOf(WtNotFoundError)
+  })
+
   it('reads the version', async () => {
     const exec = vi.fn<Exec>(async () => ({ stdout: '{"version":"1.5.0"}\n', stderr: '' }))
     await expect(wtWith(exec).version('/code/shop')).resolves.toBe('1.5.0')

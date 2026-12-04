@@ -282,6 +282,30 @@ describe('operations', () => {
     expect(store.refreshEnvironments).toHaveBeenCalledTimes(1)
   })
 
+  it('reports an error of another command in the output and shows it with the button that opens the output', async () => {
+    const { operations, log } = setup()
+    fake.answer = () => showOutput
+    operations.reportError('Show Details of feature/gone', new WtError('error', 'Worktree feature/gone is not managed by wt.'))
+    operations.reportError('Show Logs: feature/login', new Error('spawn EMFILE'))
+    expect(log.lines).toEqual([
+      'error Show Details of feature/gone failed (error): Worktree feature/gone is not managed by wt.',
+      'error Show Logs: feature/login failed: spawn EMFILE',
+    ])
+    expect(fake.messages).toEqual([
+      {
+        severity: 'error',
+        message: 'Worktree feature/gone is not managed by wt.',
+        items: [showOutput],
+      },
+      {
+        severity: 'error',
+        message: 'spawn EMFILE',
+        items: [showOutput],
+      },
+    ])
+    await vi.waitFor(() => expect(log.shown).toBe(2))
+  })
+
   it('ends wt when the user cancels, and reports no error for it', async () => {
     const { operations, processes, store, log } = setup()
     const running = operations.run(stop())

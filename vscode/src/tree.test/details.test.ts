@@ -43,6 +43,39 @@ describe('environmentTree details', () => {
     expect((children[1] as ServiceNode).environment).toBe(node)
   })
 
+  it('knows where Compose finds each container from its number, and marks one-off containers, which it cannot reach', async () => {
+    const { tree, node } = await environmentTree(info({
+      containers: [
+        container({
+          name: 'wt-1a2b3c-feature--login-worker-1',
+          service: 'worker',
+          number: 1,
+          urls: [],
+        }),
+        container({
+          name: 'wt-1a2b3c-feature--login-worker-2',
+          service: 'worker',
+          number: 2,
+          urls: [],
+        }),
+        container({
+          name: 'wt-1a2b3c-feature--login-migration',
+          number: null,
+          oneOff: true,
+          urls: [],
+        }),
+      ],
+      volumes: {},
+    }))
+    const children = await tree.getChildren(node) as ServiceNode[]
+    expect(children.map(child => child.target)).toEqual([
+      { service: 'worker', index: 1 },
+      { service: 'worker', index: 2 },
+      undefined,
+    ])
+    expect(children.map(child => tree.getTreeItem(child).contextValue)).toEqual(['service.running', 'service.running', 'service.running.untargeted'])
+  })
+
   it('lists the URLs of a service, and clicking one opens it', async () => {
     const { tree, node } = await environmentTree()
     const [app] = await tree.getChildren(node)
