@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.0](https://github.com/joberthel/worktree/compare/vscode-v1.0.0...vscode-v1.1.0) (2026-12-04)
+
+
+### Features
+
+* add an icon to the VS Code extension ([#58](https://github.com/joberthel/worktree/issues/58)) ([c08872d](https://github.com/joberthel/worktree/commit/c08872ddf4f1059f29b62895a577412d32450785))
+* show Remove next to stopped environments in VS Code ([#62](https://github.com/joberthel/worktree/issues/62)) ([37f0007](https://github.com/joberthel/worktree/commit/37f00070d8eac06bc644fbb5ca4f5ef5dcde2ad3))
+
+
+### Bug Fixes
+
+* leave the URL out of environment rows in VS Code ([#61](https://github.com/joberthel/worktree/issues/61)) ([b5653d5](https://github.com/joberthel/worktree/commit/b5653d50692538ba70528556d5514263645e952f))
+
 ## 1.0.0 (2026-12-04)
 
 
