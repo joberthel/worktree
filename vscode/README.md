@@ -1,4 +1,4 @@
-# wt for VS Code
+# <img src="images/icon.png" alt="" width="40" height="40" align="top"> wt for VS Code
 
 Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Create environments, start, stop, and restart them, and open their worktrees, from the view, the status bar and its quick pick, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, show their details, and reset or remove them.
 

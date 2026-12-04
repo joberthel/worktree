@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8fd0ff"/>
+      <stop offset="1" stop-color="#5fb4f5"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b95ee"/>
+      <stop offset="1" stop-color="#1a77d2"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a6dbd"/>
+      <stop offset="1" stop-color="#11518f"/>
+    </linearGradient>
+  </defs>
+  <path d="M128 28 L220 81 L128 134 L36 81 Z" fill="url(#top)"/>
+  <path d="M36 81 L128 134 L128 240 L36 187 Z" fill="url(#left)"/>
+  <path d="M128 134 L220 81 L220 187 L128 240 Z" fill="url(#right)"/>
+  <path d="M36 81 L128 134 L220 81" fill="none" stroke="#c5e6ff" stroke-width="3" stroke-linejoin="round" opacity=".8"/>
+  <g transform="matrix(1 0.5761 0 1 36 81)" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round">
+    <circle cx="30" cy="25" r="10"/>
+    <circle cx="30" cy="83" r="10"/>
+    <circle cx="64" cy="37" r="10"/>
+    <path d="M30 35 V73"/>
+    <path d="M64 47 C64 66 30 56 30 70"/>
+  </g>
+  <g transform="matrix(1 -0.5761 0 1 128 134)" stroke="#3d9be9" stroke-width="7" stroke-linecap="round">
+    <path d="M22 22 V84 M46 22 V84 M70 22 V84"/>
+  </g>
+</svg>
