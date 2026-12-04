@@ -324,6 +324,7 @@ describe('environmentTooltip', () => {
     expect(tooltip.sections[1]).toEqual([
       {
         icon: 'circle-filled',
+        iconColor: 'testing.iconPassed',
         label: 'app',
         values: [
           { text: 'Up 2 hours (healthy)' },
@@ -335,6 +336,7 @@ describe('environmentTooltip', () => {
       },
       {
         icon: 'circle-filled',
+        iconColor: 'testing.iconPassed',
         label: 'worker-1',
         values: [
           { text: 'Up 2 hours' },
@@ -342,6 +344,7 @@ describe('environmentTooltip', () => {
       },
       {
         icon: 'circle-outline',
+        iconColor: 'list.errorForeground',
         label: 'worker-2',
         values: [
           { text: 'Exited (143) 2 days ago' },

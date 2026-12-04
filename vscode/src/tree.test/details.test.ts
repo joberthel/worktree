@@ -16,7 +16,7 @@ describe('environmentTree details', () => {
       id: '/code/shop/.git::feature/login::service::wt-1a2b3c-feature--login-app-1',
       description: 'localhost:55001',
       accessibilityInformation: { label: 'app, Up 2 hours (healthy), localhost:55001' },
-      collapsibleState: TreeItemCollapsibleState.Expanded,
+      collapsibleState: TreeItemCollapsibleState.Collapsed,
       contextValue: 'service.running.url',
       iconPath: new ThemeIcon('circle-filled', new ThemeColor('testing.iconPassed')),
     })
@@ -85,7 +85,7 @@ describe('environmentTree details', () => {
     expect(items[1]).toMatchObject({
       id: '/code/shop/.git::feature/login::service::wt-1a2b3c-feature--login-app-1::url::1',
       contextValue: 'url',
-      iconPath: new ThemeIcon('globe'),
+      iconPath: undefined,
       command: {
         command: 'wt.openInBrowser',
         title: 'Open in Browser',

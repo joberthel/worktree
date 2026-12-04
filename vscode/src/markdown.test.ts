@@ -115,6 +115,29 @@ describe('renderTooltip', () => {
     ].join(''))
   })
 
+  it('colors an icon with its theme color, and keeps HTML in text from wt as text', () => {
+    const markdown = renderTooltip({
+      title: '<b>app</b>',
+      sections: [
+        [
+          {
+            icon: 'circle-filled',
+            iconColor: 'testing.iconPassed',
+            label: 'app',
+            values: [
+              { text: 'Up <img src=x> & more' },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(markdown.supportHtml).toBe(true)
+    expect(markdown.value).toBe([
+      '**&lt;b\\>app&lt;/b\\>**\n\n',
+      '<span style="color:var(--vscode-testing-iconPassed);">$(circle-filled)</span> app:&nbsp;Up&nbsp;&lt;img&nbsp;src=x\\>&nbsp;&amp;&nbsp;more  \n',
+    ].join(''))
+  })
+
   it('escapes parentheses that would end a link target', () => {
     const { value } = renderTooltip({
       title: 'login',
