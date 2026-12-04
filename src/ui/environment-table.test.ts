@@ -78,6 +78,28 @@ describe('environment table', () => {
     })
   })
 
+  it('marks running environments with exited containers as running and finished ones without a color', () => {
+    vi.stubEnv('NO_COLOR', undefined)
+    withTTY(true, () => {
+      const lines = formatEnvironmentTable([
+        {
+          name: 'a',
+          branch: 'a',
+          dockerStatus: 'running (1 exited)',
+          projectName: 'p',
+        },
+        {
+          name: 'b',
+          branch: 'b',
+          dockerStatus: 'finished',
+          projectName: 'p',
+        },
+      ]).split('\n')
+      expect(lines[1]).toBe('a     a       \u001B[32m● running (1 exited)\u001B[39m  p')
+      expect(lines[2]).toBe(`b     b       ○ finished${' '.repeat(12)}p`)
+    })
+  })
+
   it('shows a pending worktree state instead of the Docker state and marks a detached HEAD', () => {
     withTTY(false, () => {
       expect(formatEnvironmentTable([
