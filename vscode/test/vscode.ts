@@ -400,6 +400,24 @@ export class FakeTreeView {
   }
 }
 
+/** The workspace state of an extension, as `ExtensionContext.workspaceState` keeps it. */
+export class FakeMemento {
+  readonly values = new Map<string, unknown>()
+
+  get<T>(key: string, defaultValue?: T) {
+    return (this.values.has(key)
+      ? this.values.get(key)
+      : defaultValue) as T | undefined
+  }
+
+  async update(key: string, value: unknown) {
+    if (value === undefined)
+      this.values.delete(key)
+    else
+      this.values.set(key, value)
+  }
+}
+
 /** A workspace folder with a `file:` URI, as `workspace.workspaceFolders` lists it. */
 export function folder(path: string, scheme = 'file') {
   return {

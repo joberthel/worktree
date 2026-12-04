@@ -42,11 +42,11 @@ describe('show details', () => {
     expect(context.reportError).toHaveBeenCalledTimes(1)
   })
 
-  it('acts on the environment of this window when it runs from the Command Palette', async () => {
+  it('acts on the environment it asks for when it runs from the Command Palette', async () => {
     const context = inspect(info())
     await run('wt.showDetails')
     expect(context.documents.show).not.toHaveBeenCalled()
-    context.current.mockReturnValue(login)
+    context.choose.mockResolvedValue(login)
     await run('wt.showDetails')
     expect(context.documents.show).toHaveBeenCalledWith(login.repository, 'feature/login')
   })

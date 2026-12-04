@@ -1,4 +1,5 @@
 import type { Exec, Wt } from './cli.js'
+import type { ChooseEnvironment } from './commands.js'
 import type { ErrorContext, OperationOutcome, OperationRequest, Operations } from './operations.js'
 import type { MainWorktree, Repository } from './repositories.js'
 import type { EnvironmentTerminals } from './terminals.js'
@@ -29,8 +30,8 @@ export interface DestructiveContext {
   wt: Pick<Wt, 'json'>
   /** Runs Git, to find the main worktree of a repository. */
   exec: Exec
-  /** The environment this window has open, for commands run from the Command Palette. */
-  current: () => EnvironmentNode | undefined
+  /** Asks for the environment that a command run without a row, such as from the Command Palette, acts on. */
+  choose: ChooseEnvironment
   terminals: Pick<EnvironmentTerminals, 'run'>
 }
 
@@ -272,12 +273,12 @@ async function startSourceProject(context: DestructiveContext, repository: Repos
 
 /**
  * Registers Reset, Remove and Unlock, and the command behind the button
- * "Run docker compose up -d". They act on the environment this window has
- * open when they run from the Command Palette.
+ * "Run docker compose up -d". They ask for the environment when they
+ * run from the Command Palette.
  */
 export function registerDestructiveCommands(context: DestructiveContext): vscode.Disposable[] {
   const register = (command: string, run: (context: DestructiveContext, node: EnvironmentNode, cause?: unknown) => Promise<void>) => vscode.commands.registerCommand(command, async (node?: Node, cause?: unknown) => {
-    const target = environmentOf(node, context.current)
+    const target = await environmentOf(node, context.choose, command)
     if (target !== undefined)
       await run(context, target, cause)
   })

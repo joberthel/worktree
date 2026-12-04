@@ -9,11 +9,14 @@ import { registerCreateCommand } from './create.js'
 import { registerDestructiveCommands } from './destructive.js'
 import { ContainerEvents } from './events.js'
 import { ExternalOperations } from './external.js'
+import { registerFilterCommands, revealer, StateFilter } from './filter.js'
 import { InfoDocuments } from './info-documents.js'
 import { registerInspectCommands } from './inspect.js'
 import { Operations } from './operations.js'
+import { registerQuickPickCommand } from './quick-pick.js'
 import { EnvironmentStatus } from './status.js'
 import { EnvironmentStore } from './store.js'
+import { ApplicableCommands, chooseEnvironment } from './targets.js'
 import { TerminalRuns } from './terminal-runs.js'
 import { EnvironmentTerminals } from './terminals.js'
 import { EnvironmentTree } from './tree.js'
@@ -45,11 +48,13 @@ export function activate(context: vscode.ExtensionContext) {
   const store = new EnvironmentStore(wt)
   const controller = new Controller(wt, store, exec, log)
   const operations = new Operations(configuredExecutable, store, log)
-  const tree = new EnvironmentTree(store, () => controller.folders, operations)
+  const filter = new StateFilter(context.workspaceState)
+  const tree = new EnvironmentTree(store, () => controller.folders, operations, filter)
   const view = vscode.window.createTreeView('wt.environments', { treeDataProvider: tree, showCollapseAll: true })
   const terminals = new EnvironmentTerminals(configuredExecutable, context.asAbsolutePath('dist/terminal.js'))
   const documents = new InfoDocuments(wt)
   const terminalRuns = new TerminalRuns(configuredExecutable)
+  const reveal = revealer(filter, tree, view)
   context.subscriptions.push(
     log,
     controller,
@@ -60,6 +65,9 @@ export function activate(context: vscode.ExtensionContext) {
     documents,
     new ContainerEvents(store, view, log),
     new EnvironmentStatus(tree, store),
+    new ApplicableCommands(tree),
+    ...registerFilterCommands(filter, view, tree),
+    registerQuickPickCommand({ tree, store }),
     terminalRuns,
     new ExternalOperations({
       store,
@@ -67,16 +75,16 @@ export function activate(context: vscode.ExtensionContext) {
       terminals: terminalRuns,
       claims: new Claims(join(context.globalStorageUri.fsPath, 'claims'), log),
       workspace: controller,
-      reveal: async node => view.reveal(node, { select: true, focus: true }),
+      reveal: async node => reveal(node, { select: true, focus: true }),
     }),
     vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
     ...registerCommands({
       operations,
-      current: () => tree.current(),
-      reveal: async node => view.reveal(node, { select: true, focus: true }),
+      choose: async command => chooseEnvironment(tree, command),
+      reveal: async node => reveal(node, { select: true, focus: true }),
     }),
     ...registerInspectCommands({
-      current: () => tree.current(),
+      choose: async command => chooseEnvironment(tree, command),
       info: async (repository, name) => store.info(repository, name),
       terminals,
       documents,
@@ -86,14 +94,14 @@ export function activate(context: vscode.ExtensionContext) {
       operations,
       wt,
       exec,
-      current: () => tree.current(),
+      choose: async command => chooseEnvironment(tree, command),
       terminals,
     }),
     ...registerCreateCommand({
       operations,
       store,
       exec,
-      reveal: async node => view.reveal(node, { select: true, focus: false }),
+      reveal: async node => reveal(node, { select: true, focus: false }),
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
     vscode.workspace.onDidChangeConfiguration((event) => {

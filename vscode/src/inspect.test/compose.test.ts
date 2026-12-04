@@ -102,12 +102,12 @@ describe('run compose command', () => {
     expect(fake.inputBoxes.map(({ value }) => value)).toEqual(['', '', '', '', ''])
   })
 
-  it('acts on the environment of this window when it runs from the Command Palette', async () => {
+  it('acts on the environment it asks for when it runs from the Command Palette', async () => {
     const context = inspect(info())
     fake.input = () => 'ps'
     await run('wt.runComposeCommand')
     expect(fake.inputBoxes).toEqual([])
-    context.current.mockReturnValue(login)
+    context.choose.mockResolvedValue(login)
     await run('wt.runComposeCommand')
     expect(context.terminals.run).toHaveBeenCalledWith(expect.objectContaining({
       args: ['docker', 'feature/login', '--', 'ps'],

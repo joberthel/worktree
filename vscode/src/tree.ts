@@ -1,13 +1,14 @@
+import type { EnvironmentState, EnvironmentStateKind } from '../../src/environment-state.js'
 import type { Container, Environment, EnvironmentInfo } from './cli.js'
 import type { ComposeTarget } from './details.js'
-import type { Icon } from './environments.js'
+import type { EnvironmentPresentation, Icon } from './environments.js'
 import type { Operations } from './operations.js'
 import type { Repository } from './repositories.js'
 import type { EnvironmentStore, RepositoryState } from './store.js'
 import * as vscode from 'vscode'
 import { itemCommands } from './commands.js'
 import { firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
-import { contains, environmentTooltip, presentEnvironment, showsDetails } from './environments.js'
+import { contains, environmentTooltip, presentEnvironment, shownState, showsDetails } from './environments.js'
 import { renderTooltip } from './markdown.js'
 
 export interface RepositoryNode { kind: 'repository', state: RepositoryState }
@@ -38,6 +39,25 @@ export type Node
     | UrlNode
     | VolumesNode
     | VolumeNode
+
+/** Which environments the view shows, such as only the running ones. */
+export interface EnvironmentFilter {
+  /** Whether the view shows an environment in this state. */
+  matches: (kind: EnvironmentStateKind) => boolean
+  /** Whether the filter hides any state. */
+  readonly active: boolean
+  readonly onDidChange: vscode.Event<unknown>
+}
+
+/** How an environment looks, for the pickers that list it. */
+export interface EnvironmentDescription {
+  node: EnvironmentNode
+  presentation: EnvironmentPresentation
+  /** The state it is shown in, which is busy while this window runs an operation on it. */
+  state: EnvironmentState
+  /** Whether this window has it open. */
+  current: boolean
+}
 
 /** The ID of an environment row. Names never contain `:`, so the IDs of the rows below it stay unique. */
 function environmentId({ repository, environment }: EnvironmentNode) {
@@ -165,7 +185,7 @@ function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[
  * and its volumes. They come from `wt info`, which runs when the environment
  * is expanded or hovered, and the store keeps its result until the next
  * refresh. While this window runs an operation on an environment, its row
- * shows it as busy.
+ * shows it as busy. A filter can hide the environments in some states.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<undefined>()
@@ -178,11 +198,47 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     /** Paths of the workspace folders, to recognize the environment this window has open. */
     private readonly folders: () => readonly string[],
     private readonly operations: Pick<Operations, 'activity' | 'onDidChange'>,
+    private readonly filter?: EnvironmentFilter,
   ) {
     this.subscriptions = [
       store.onDidChange(() => this.changed.fire(undefined)),
       operations.onDidChange(() => this.changed.fire(undefined)),
     ]
+    if (filter !== undefined)
+      this.subscriptions.push(filter.onDidChange(() => this.changed.fire(undefined)))
+  }
+
+  /** Whether the filter lets the view show an environment. */
+  shows(node: EnvironmentNode) {
+    return this.filter?.matches(shownState(node.environment, this.activity(node)).kind) ?? true
+  }
+
+  /**
+   * Whether the filter hides every environment of the workspace: wt has
+   * listed them all without an error, there is at least one, and the filter
+   * shows none.
+   */
+  filtersAll() {
+    const states = this.store.list()
+    return states.some(({ environments = [] }) => environments.length > 0)
+      && states.every(state => this.hidesAll(state))
+  }
+
+  /** Every environment of the workspace's repositories, in the order of the view, whether the filter shows it or not. */
+  environments(): EnvironmentNode[] {
+    return this.store.list().flatMap(({ repository, environments = [] }) => environments.map((environment): EnvironmentNode => ({ kind: 'environment', repository, environment })))
+  }
+
+  /** How an environment looks in the view, with its state and whether this window has it open. */
+  describe(node: EnvironmentNode): EnvironmentDescription {
+    const current = this.isCurrent(node.environment)
+    const activity = this.activity(node)
+    return {
+      node,
+      presentation: presentEnvironment(node.environment, current, activity),
+      state: shownState(node.environment, activity),
+      current,
+    }
   }
 
   /**
@@ -236,7 +292,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       const states = this.store.list()
       return states.length === 1
         ? this.childrenOf(states[0])
-        : states.map(state => ({ kind: 'repository', state }))
+        : states.filter(state => !this.hidesAll(state)).map(state => ({ kind: 'repository', state }))
     }
     switch (node.kind) {
       case 'repository':
@@ -326,7 +382,17 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         },
       ]
     }
-    return environments.map(environment => ({ kind: 'environment', repository, environment }))
+    return environments
+      .map((environment): EnvironmentNode => ({ kind: 'environment', repository, environment }))
+      .filter(node => this.shows(node))
+  }
+
+  /** Whether a filter hides the whole repository: wt has listed its environments without an error, and the filter shows none of them. */
+  private hidesAll({ repository, environments, error }: RepositoryState) {
+    return this.filter?.active === true
+      && error === undefined
+      && environments !== undefined
+      && !environments.some(environment => this.shows({ kind: 'environment', repository, environment }))
   }
 
   /** An environment that is being set up has nothing below it. */
@@ -351,8 +417,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
    * being set up cannot be expanded. Its tooltip comes from `resolveTreeItem`.
    */
   private environmentItem(node: EnvironmentNode) {
-    const current = this.isCurrent(node.environment)
-    const presentation = presentEnvironment(node.environment, current, this.activity(node))
+    const { current, presentation } = this.describe(node)
     const collapsibleState = !showsDetails(node.environment)
       ? vscode.TreeItemCollapsibleState.None
       : current

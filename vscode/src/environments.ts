@@ -23,6 +23,11 @@ const icons: Record<EnvironmentStateKind, Icon> = {
   unknown: { id: 'question' },
 }
 
+/** The icon of a state, as rows and pickers show it. */
+export function stateIcon(kind: EnvironmentStateKind): Icon {
+  return icons[kind]
+}
+
 /** How the tree shows an environment, independent of the VS Code API. */
 export interface EnvironmentPresentation {
   label: string
@@ -35,8 +40,8 @@ export interface EnvironmentPresentation {
    * order: `.path` when the worktree has a path, `.url` when the
    * environment has a URL, `.current` when this window has it open, and
    * `.operating` while this window runs an operation on it.
-   * Menus match it with `viewItem =~ /…/`, and the `wt.currentEnvironment`
-   * context key holds it for the environment of this window.
+   * Menus match it with `viewItem =~ /…/`, and the Command Palette
+   * matches the commands it fits through `wt.applicableCommands`.
    */
   contextValue: string
 }
@@ -121,7 +126,7 @@ export interface StatusPresentation {
 export const statusTextLimit = 50
 
 /** Shows `$(…)` in a label as text, so a name or host cannot add an icon. */
-function escapeIcons(text: string) {
+export function escapeIcons(text: string) {
   return text.replaceAll('$(', '\\$(')
 }
 

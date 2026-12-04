@@ -59,6 +59,21 @@ describe('the end of create environment', () => {
     ])
   })
 
+  it('says that the environment is ready even when its row cannot be revealed', async () => {
+    const { context } = setup()
+    context.reveal = async () => Promise.reject(new Error('Cannot resolve tree item'))
+    world.after = [
+      {
+        repository: shop,
+        environments: [
+          environment('feature/checkout'),
+        ],
+      },
+    ]
+    await createCheckout()
+    expect(fake.messages.map(({ message }) => message)).toEqual(['feature/checkout is ready.'])
+  })
+
   it('opens nothing when the notification is closed, and only says that the environment is ready when the view does not list it', async () => {
     const { context } = setup()
     world.after = [

@@ -1,6 +1,6 @@
 # wt for VS Code
 
-Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Create environments, start, stop, and restart them, and open their worktrees, from the view, the status bar, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, show their details, and reset or remove them.
+Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Create environments, start, stop, and restart them, and open their worktrees, from the view, the status bar and its quick pick, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, show their details, and reset or remove them.
 
 ## Features
 
@@ -49,7 +49,12 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
 - **Remove** shows what `wt rm --dry-run` prints in a dialog: the directory, the Compose project, and the volumes that are removed. Uncommitted changes in the worktree and all data in its volumes are lost, and the branch is kept. **Remove** in the dialog runs `wt rm --force`. When this window has the worktree open, the dialog says so. Once the worktree is gone, the window closes its folders when it has others, or else opens the main worktree of the repository.
 - **Unlock** removes a lock that a killed wt command left behind and that wt cannot check itself. It shows what `wt unlock --dry-run` prints in a dialog: the lock file, its owner, and whether that still runs. When the environment has no lock, it offers the repository lock instead. When the lock that an error named belongs to another worktree, such as the source of a reset, **Unlock** shows that error again: it names the `wt unlock` command that removes the lock. **Unlock** in the dialog runs `wt unlock --force`. wt refuses while the command that holds the lock still runs.
 - **Show Details** shows what `wt info` prints about the environment in a read-only editor named after the command, such as `wt info feature/login`. Run it again to update the editor.
-- The status bar shows the environment of this window: the icon of its state, its name, and the host of its URL when both together are at most 50 characters long. Its tooltip has the branch, state, path, Compose project, and URL, with links and copy buttons, and for a failed environment also why its setup failed. Click it to reveal the environment in the Worktrees view. Without an environment, the status bar shows nothing.
+- The status bar shows the environment of this window: the icon of its state, its name, and the host of its URL when both together are at most 50 characters long. Its tooltip has the branch, state, path, Compose project, and URL, with links and copy buttons, and for a failed environment also why its setup failed. Without an environment, the status bar shows nothing.
+- Click the status bar item, or run **wt: Pick Action or Environment...**, for a quick pick:
+  - the actions of this window's environment that fit its state: **Open** its URL, **Show Logs...** with its services, **Open Shell in Service...**, **Restart**, **Stop** or **Start**, **Reset**, and **Reveal in Worktrees View**;
+  - the other environments to switch to, with their state and the host of their URL. Choosing one opens it in this window, as **Open Recent** does, and its button opens it in a new window;
+  - **Create Environment...**.
+- **Filter by State...** in the title bar of the view shows only the environments in the states you pick: running, stopped, finished, busy, failed, or missing. The view's title says which, such as `Filter: running, failed`, and **Clear Filter** takes the filter's place in the title bar. To change the filter, choose **Filter by State...** from the view's **...** menu. Each workspace keeps its own filter. Repositories without a matching environment are hidden. When the extension reveals an environment that the filter hides, such as a new one or one from a notification, it clears the filter first.
 - The view refreshes when wt changes an environment, when the window gets the focus, and when you run **wt: Refresh Worktrees**. While the view is visible, it also refreshes an environment when one of its containers starts, stops, or changes its health.
 - A workspace with several repositories shows the environments grouped by repository.
 
@@ -63,28 +68,34 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 
 ## Commands
 
-The Command Palette offers these commands for the environment of this window, and only when they can act on it, for example **wt: Start** only while it is stopped.
+The Command Palette offers the commands of an environment only while they can act on at least one environment of the workspace, for example **wt: Start** only while one is stopped. They ask for the environment and offer those they fit, with the one of this window first, so that Enter picks it. When only one fits, they act on it without asking.
 
 | Command | Description |
 | --- | --- |
 | **wt: Refresh Worktrees** | Runs `wt ls` again. Always available. |
+| **wt: Pick Action or Environment...** | Opens the quick pick of the status bar item. Available whenever the workspace has a repository. |
+| **wt: Filter by State...** | Asks for the states whose environments the view shows. |
+| **wt: Clear Filter** | Shows all environments again. Only while a filter is set. |
 | **wt: Create Environment...** | Asks for the name and the start point of a new environment, and for the repository when the workspace has several, then runs `wt create`. Available whenever the workspace has a repository. |
 | **wt: Start** | Runs `wt start`. |
 | **wt: Stop** | Runs `wt stop`. |
 | **wt: Restart** | Runs `wt restart`. |
-| **wt: Open URL** | Opens the URL of the running environment in the browser. |
+| **wt: Open URL** | Opens the URL of a running environment in the browser. |
+| **wt: Open in New Window** | Opens the worktree of another environment in a new window. |
+| **wt: Open in Current Window** | Opens the worktree of another environment in this window. |
 | **wt: Open Terminal in Worktree** | Opens an integrated terminal in the worktree. |
 | **wt: Reveal in Finder** | Shows the worktree in Finder. It is **Reveal in File Explorer** on Windows and **Open Containing Folder** on Linux, and remote windows do not have it. |
 | **wt: Copy Path** | Copies the path of the worktree. |
-| **wt: Show Logs...** | Asks for a service and follows its logs, or those of all services, in a terminal. Not while the environment has no containers or is being set up. |
-| **wt: Open Shell in Service...** | Asks for a running service and opens a shell in it. Only while the environment runs. |
-| **wt: Run Compose Command...** | Asks for the arguments of a Docker Compose command and runs it with `wt docker`. Not while the environment is being set up. |
+| **wt: Reveal in Worktrees View** | Shows the environment in the Worktrees view. |
+| **wt: Show Logs...** | Asks for a service and follows its logs, or those of all services, in a terminal. Not for an environment without containers or one that is being set up. |
+| **wt: Open Shell in Service...** | Asks for a running service and opens a shell in it. Only for a running environment. |
+| **wt: Run Compose Command...** | Asks for the arguments of a Docker Compose command and runs it with `wt docker`. Not for an environment that is being set up. |
 | **wt: Show Details** | Shows what `wt info` prints in a read-only editor. |
-| **wt: Reset** | Asks with the plan of `wt reset --dry-run`, then runs `wt reset`. Not while this window runs a command on the environment. |
-| **wt: Remove** | Asks with the plan of `wt rm --dry-run`, then runs `wt rm` and takes the worktree out of the window. Not while this window runs a command on the environment. |
-| **wt: Unlock** | Asks with the lock that `wt unlock --dry-run` shows, then removes it. Only while wt shows the environment as being set up. |
+| **wt: Reset** | Asks with the plan of `wt reset --dry-run`, then runs `wt reset`. Not while this window runs a command on it. |
+| **wt: Remove** | Asks with the plan of `wt rm --dry-run`, then runs `wt rm` and takes the worktree out of the window. Not while this window runs a command on it. |
+| **wt: Unlock** | Asks with the lock that `wt unlock --dry-run` shows, then removes it. Only for an environment that wt shows as being set up. |
 
-The commands of the rows, such as **Open in New Window**, **Open in Current Window**, **Copy URL**, and the **Show Logs** and **Open Shell** of a service, are in the Worktrees view.
+The commands of the other rows, such as **Copy URL** and the **Show Logs** and **Open Shell** of a service, are in the Worktrees view.
 
 ## Settings
 
