@@ -102,6 +102,23 @@ describe('environmentTerminals', () => {
     expect(terminal.preservedFocus).toEqual([true])
   })
 
+  it('runs another program in another folder, such as docker in the main worktree, in a terminal of its own', () => {
+    terminals.run(logs())
+    const compose = logs({
+      program: 'docker',
+      cwd: '/code/shop-main',
+      args: ['compose', 'up', '-d'],
+      name: 'Compose: up -d (shop-main)',
+    })
+    terminals.run(compose)
+    expect(fake.terminals[1].options.cwd).toBe('/code/shop-main')
+    expect(request(1)?.command).toEqual(['docker', 'compose', 'up', '-d'])
+    terminals.run(compose)
+    expect(fake.terminals).toHaveLength(2)
+    terminals.run({ ...compose, cwd: '/code/shop' })
+    expect(fake.terminals).toHaveLength(3)
+  })
+
   it('gives VS Code no variable to replace in the arguments, and the terminal process gets the arguments as they were', () => {
     const args = [
       'docker',

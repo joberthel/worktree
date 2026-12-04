@@ -1,10 +1,12 @@
 import type { Readable } from 'node:stream'
 import type { Repository } from './repositories.js'
 import type { EnvironmentStore } from './store.js'
+import type { EnvironmentNode } from './tree.js'
 import { spawn } from 'node:child_process'
 import process from 'node:process'
 import * as vscode from 'vscode'
 import { parseJson, reportedError, WtError, WtNotFoundError } from './cli.js'
+import { internalCommands, itemCommands } from './commands.js'
 
 /** The parts of a child process the runner uses. */
 export interface OperationProcess {
@@ -28,8 +30,20 @@ function spawnProgram(file: string, args: readonly string[], cwd: string): Opera
   })
 }
 
+/** What the next steps of an error act on. Without it, an error only offers Show Output. */
+export interface ErrorContext {
+  /** The environment the failed command acted on, for Unlock, Reset and Remove. */
+  node?: EnvironmentNode
+  /** Runs the failed command again, for Retry. */
+  retry?: () => unknown
+  /** The repository wt ran for, for a step that needs no environment. It defaults to the one of `node`. */
+  repository?: Repository
+  /** The folder wt ran in, when it was not the repository's. */
+  cwd?: string
+}
+
 /** An operation of wt that changes an environment, such as `wt stop`. */
-export interface OperationRequest {
+export interface OperationRequest extends ErrorContext {
   /** The repository of the environment. wt runs in its folder. */
   repository: Repository
   /** The environment. This window runs one operation per environment at a time. */
@@ -40,6 +54,8 @@ export interface OperationRequest {
   title: string
   /** The state the environment is shown in meanwhile, such as "stopping". */
   activity: string
+  /** The folder wt runs in, when it must not be the repository's, such as for removing the worktree of this window. */
+  cwd?: string
 }
 
 /** How an operation ended. */
@@ -53,6 +69,21 @@ export type OperationOutcome<T>
 
 /** The label of the button that shows the wt output after an error. */
 export const showOutput = 'Show Output'
+
+/** The labels of the other next steps of an error, as in the mockup. */
+export const nextStepTitles = {
+  unlock: 'Unlock',
+  reset: 'Reset',
+  remove: 'Remove',
+  retry: 'Retry',
+  startSource: 'Run docker compose up -d',
+} as const
+
+/** A button of an error notification. */
+interface NextStep {
+  title: string
+  run: () => unknown
+}
 
 /** How much of the end of wt's stderr is kept, to tell whether wt printed its error there. */
 export const stderrTail = 65_536
@@ -106,8 +137,9 @@ function outcomeOf<T>(code: number | null, stdout: string, lastLine: string, com
  * Runs the wt commands that change an environment, such as `wt start`. Each
  * one gets a cancellable progress notification that shows the last line wt
  * printed on stderr, and every such line goes to the wt output. The result or
- * the error comes from what wt prints on stdout. An error is shown with a
- * button that opens the output, and the environment is refreshed afterwards.
+ * the error comes from what wt prints on stdout. An error is shown with the
+ * next steps that fit its code, such as Unlock, or else a button that opens
+ * the output, and the environment is refreshed afterwards.
  * Cancelling ends wt, which stops cleanly. While an operation runs on an
  * environment, the views show it as busy, and no other operation on it starts.
  */
@@ -170,12 +202,12 @@ export class Operations implements vscode.Disposable {
    * `wt info` for a picker. `title` names what failed, such as
    * "Show Details of feature/login".
    */
-  reportError(title: string, error: Error) {
+  reportError(title: string, error: Error, context: ErrorContext = {}) {
     const failed = error instanceof WtError
       ? `${title} failed (${error.code})`
       : `${title} failed`
     this.log.error(`${failed}: ${error.message}`)
-    void this.showError(error)
+    void this.showError(error, context)
   }
 
   /**
@@ -191,14 +223,15 @@ export class Operations implements vscode.Disposable {
 
   private async execute<T>(operation: RunningOperation, progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken) {
     const { args, repository } = operation.request
+    const cwd = operation.request.cwd ?? repository.cwd
     const executable = this.executable()
     const command = [executable, ...args].join(' ')
     const fullArgs = [...args, '--format', 'json']
-    this.log.info(`${[executable, ...fullArgs].join(' ')} (in ${repository.cwd})`)
+    this.log.info(`${[executable, ...fullArgs].join(' ')} (in ${cwd})`)
     return new Promise<OperationOutcome<T>>((resolve) => {
       let child: OperationProcess
       try {
-        child = this.spawnProcess(executable, fullArgs, repository.cwd)
+        child = this.spawnProcess(executable, fullArgs, cwd)
       }
       catch (error) {
         resolve({ status: 'failed', error: error as Error })
@@ -267,17 +300,58 @@ export class Operations implements vscode.Disposable {
       this.log.error(stderr.includes(error.message)
         ? `${failed}.`
         : `${failed}: ${error.message}`)
-      void this.showError(error)
+      void this.showError(error, request)
     }
   }
 
   /**
-   * Shows the error of an operation, or of another command that runs wt.
-   * Later actions that depend on the error code belong here too.
+   * The buttons of an error: the next steps that fit its code, or Show
+   * Output. A step that needs the environment, the repository, or a retry is
+   * only offered when the context has it. Unlock gets the error, to show it
+   * again when the lock it names is not the environment's.
    */
-  private async showError(error: Error) {
-    const choice = await vscode.window.showErrorMessage(error.message, showOutput)
-    if (choice === showOutput)
-      this.log.show()
+  private nextSteps(error: Error, { node, retry, repository = node?.repository, cwd }: ErrorContext): NextStep[] {
+    const output = {
+      title: showOutput,
+      run: () => this.log.show(),
+    }
+    const command = (title: string, id: string, ...args: unknown[]) => ({
+      title,
+      run: async () => vscode.commands.executeCommand(id, ...args),
+    })
+    const code = error instanceof WtError
+      ? error.code
+      : undefined
+    if (node !== undefined && code === 'locked') {
+      return [
+        command(nextStepTitles.unlock, itemCommands.unlock, node, error),
+        output,
+      ]
+    }
+    // The same code covers several matching projects, which `up -d` cannot fix, so the output stays.
+    if (repository !== undefined && code === 'no_compose_project') {
+      return [
+        command(nextStepTitles.startSource, internalCommands.startSourceProject, repository, cwd ?? repository.cwd),
+        output,
+      ]
+    }
+    if (node !== undefined && (code === 'not_ready' || code === 'setup_failed')) {
+      return [
+        command(nextStepTitles.reset, itemCommands.reset, node),
+        command(nextStepTitles.remove, itemCommands.remove, node),
+      ]
+    }
+    return code === 'changed' && retry !== undefined
+      ? [
+          { title: nextStepTitles.retry, run: retry },
+        ]
+      : [output]
+  }
+
+  /** Shows the error of an operation, or of another command that runs wt, with its next steps. */
+  private async showError(error: Error, context: ErrorContext) {
+    const steps = this.nextSteps(error, context)
+    const choice = await vscode.window.showErrorMessage(error.message, ...steps.map(({ title }) => title))
+    await steps.find(({ title }) => title === choice)?.run()
   }
 }

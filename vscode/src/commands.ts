@@ -48,6 +48,18 @@ export const itemCommands = {
   runComposeCommand: 'wt.runComposeCommand',
   /** Shows what `wt info` prints about an environment in a read-only editor. */
   showDetails: 'wt.showDetails',
+  /** Asks with the plan of `wt reset --dry-run`, then resets an environment. The "Retry with wt reset" row runs it too. */
+  reset: 'wt.reset',
+  /** Asks with the plan of `wt rm --dry-run`, then removes an environment. */
+  remove: 'wt.remove',
+  /** Asks with the plan of `wt unlock --dry-run`, then removes the lock of an environment, or else the repository lock. */
+  unlock: 'wt.unlock',
+} as const
+
+/** Commands that only the buttons of the extension run, so package.json does not declare them. */
+export const internalCommands = {
+  /** Runs `docker compose up -d` in a terminal at the top level of the checkout of a folder. It takes the repository and the folder. */
+  startSourceProject: 'wt.startSourceProject',
 } as const
 
 /** What the commands of an environment need from the rest of the extension. */
@@ -170,6 +182,8 @@ export function registerCommands(context: CommandContext): vscode.Disposable[] {
         args: [action, name],
         title: `${title} ${name}`,
         activity,
+        node: target,
+        retry: async () => vscode.commands.executeCommand(command, target),
       })
     })),
     register(itemCommands.openInNewWindow, async node => openFolder(pathOf(node), true)),

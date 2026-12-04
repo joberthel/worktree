@@ -54,3 +54,43 @@ export async function findRepositories(folders: readonly string[], exec: Exec): 
     ...repositories.values(),
   ]
 }
+
+/** The main worktree of a repository, as `git worktree list` lists it first. */
+export interface MainWorktree {
+  path: string
+  /** Whether the repository is bare, so that `path` is its Git directory and no checkout. */
+  bare: boolean
+}
+
+/** Finds the main worktree of a repository, or undefined when Git fails. */
+export async function findMainWorktree(repository: Repository, exec: Exec): Promise<MainWorktree | undefined> {
+  try {
+    const { stdout } = await exec('git', [
+      'worktree',
+      'list',
+      '--porcelain',
+      '-z',
+    ], repository.cwd)
+    const [first, second] = stdout.split('\0')
+    return first.startsWith('worktree ')
+      ? {
+          path: first.slice('worktree '.length),
+          bare: second === 'bare',
+        }
+      : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** The top level of the checkout that contains `folder`, or undefined when Git fails, such as in a bare repository. */
+export async function findCheckoutRoot(folder: string, exec: Exec): Promise<string | undefined> {
+  try {
+    const { stdout } = await exec('git', ['rev-parse', '--show-toplevel'], folder)
+    return stdout.trim() || undefined
+  }
+  catch {
+    return undefined
+  }
+}

@@ -111,7 +111,12 @@ describe('open shell in service', () => {
     const error = new WtError('error', 'Worktree feature/login is not managed by wt.')
     const context = inspect(error)
     await run('wt.openShell', login)
-    expect(context.reportError).toHaveBeenCalledWith('Open Shell in Service: feature/login', error)
+    expect(context.reportError).toHaveBeenCalledWith('Open Shell in Service: feature/login', error, {
+      node: login,
+      retry: expect.any(Function),
+    })
+    await context.reportError.mock.calls[0][2].retry?.()
+    expect(context.info).toHaveBeenCalledTimes(2)
   })
 
   it('acts on the environment of this window when it runs from the Command Palette', async () => {

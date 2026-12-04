@@ -7,6 +7,7 @@
 import type { Container, EnvironmentInfo } from '../src/cli.js'
 import type { ComposeTarget } from '../src/details.js'
 import type { InspectContext } from '../src/inspect.js'
+import type { ErrorContext } from '../src/operations.js'
 import type { InfoResult } from '../src/store.js'
 import type { TerminalCommand } from '../src/terminals.js'
 import type { EnvironmentNode, Node, ServiceNode } from '../src/tree.js'
@@ -45,7 +46,7 @@ export function inspect(details: EnvironmentInfo | Error) {
     documents: {
       show: vi.fn(async () => {}),
     },
-    reportError: vi.fn((_title: string, _error: Error) => {}),
+    reportError: vi.fn((_title: string, _error: Error, _context: ErrorContext) => {}),
   } satisfies InspectContext
   registerInspectCommands(context)
   return context

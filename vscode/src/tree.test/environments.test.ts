@@ -151,7 +151,7 @@ describe('environmentTree', () => {
     expect(item).toMatchObject({
       accessibilityInformation: { label: 'feature/login, stopping' },
       collapsibleState: TreeItemCollapsibleState.Collapsed,
-      contextValue: 'environment.busy.path',
+      contextValue: 'environment.busy.path.operating',
       iconPath: new ThemeIcon('loading~spin', new ThemeColor('charts.blue')),
     })
     await tree.resolveTreeItem(item, node)

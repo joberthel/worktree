@@ -16,6 +16,8 @@ export interface EnvironmentNode { kind: 'environment', repository: Repository, 
 export interface ErrorNode { kind: 'error', id: string, title: string, error: Error }
 /** Why the last create or reset of an environment failed. */
 export interface FailureNode { kind: 'failure', id: string, message: string }
+/** The row below the failure of an environment that resets it. */
+export interface RetryNode { kind: 'retry', id: string, environment: EnvironmentNode }
 /**
  * A container of an environment. `target` is where `docker compose logs` and
  * `exec` find it, and undefined for a one-off container of `docker compose run`.
@@ -31,6 +33,7 @@ export type Node
     | EnvironmentNode
     | ErrorNode
     | FailureNode
+    | RetryNode
     | ServiceNode
     | UrlNode
     | VolumesNode
@@ -65,6 +68,20 @@ function messageItem(id: string, title: string, message: string, contextValue: s
   item.iconPath = themeIcon(errorIcon)
   item.tooltip = renderTooltip(messageTooltip(title, message))
   item.contextValue = contextValue
+  return item
+}
+
+/** The "Retry with wt reset" row. Clicking it resets the environment, after the confirmation. */
+function retryItem({ id, environment }: RetryNode) {
+  const item = new vscode.TreeItem('Retry with wt reset', vscode.TreeItemCollapsibleState.None)
+  item.id = id
+  item.iconPath = new vscode.ThemeIcon('history')
+  item.contextValue = 'retry'
+  item.command = {
+    command: itemCommands.reset,
+    title: 'Reset',
+    arguments: [environment],
+  }
   return item
 }
 
@@ -119,7 +136,7 @@ function volumeItem({ id, name, volume }: VolumeNode) {
   return item
 }
 
-/** The rows below an environment: why its setup failed, its services, and its volumes. */
+/** The rows below an environment: why its setup failed and the row that retries it, its services, and its volumes. */
 function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[] {
   const id = environmentId(environment)
   const volumes = Object.entries(info.volumes)
@@ -131,8 +148,12 @@ function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[
     label,
     target,
   }))
-  if (info.error !== null)
-    nodes.unshift({ kind: 'failure', id: `${id}::failure`, message: info.error })
+  if (info.error !== null) {
+    nodes.unshift(
+      { kind: 'failure', id: `${id}::failure`, message: info.error },
+      { kind: 'retry', id: `${id}::retry`, environment },
+    )
+  }
   if (volumes.length > 0)
     nodes.push({ kind: 'volumes', id: `${id}::volumes`, volumes })
   return nodes
@@ -203,6 +224,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       case 'repository':
       case 'error':
       case 'failure':
+      case 'retry':
       case 'volumes':
       case 'volume':
         return undefined
@@ -237,6 +259,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         }))
       case 'error':
       case 'failure':
+      case 'retry':
       case 'url':
       case 'volume':
         return []
@@ -253,6 +276,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         return messageItem(node.id, node.title, node.error.message, 'error')
       case 'failure':
         return messageItem(node.id, 'Setup failed', node.message, 'failure')
+      case 'retry':
+        return retryItem(node)
       case 'service':
         return serviceItem(node)
       case 'url':

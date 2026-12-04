@@ -22,8 +22,9 @@ let calls: string
 /**
  * Writes an executable that answers like wt and appends each command line to
  * `calls`. `wt info` reports `details`, and prints the name of the environment
- * in text format. `wt start`, `stop` and `restart` print a step on stderr, as
- * wt does without a terminal, and complete.
+ * in text format. `wt reset --dry-run` prints a plan. `wt start`, `stop`,
+ * `restart` and `reset` print a step on stderr, as wt does without a
+ * terminal, and complete.
  */
 async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
   const path = join(directory, 'wt')
@@ -38,7 +39,8 @@ async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
     '}',
     `else if (args[0] === 'info' && args.at(-1) === 'text') console.log('Worktree  ' + args[1])`,
     `else if (args[0] === 'info') console.log(${JSON.stringify(JSON.stringify(details ?? null))})`,
-    `else if (['start', 'stop', 'restart'].includes(args[0])) {`,
+    `else if (args[0] === 'reset' && args.includes('--dry-run')) console.log(JSON.stringify({ name: args[1], action: 'reset', completed: false, dryRun: true, plan: { title: 'Reset worktree ' + args[1] + '?', details: [], note: 'Fresh copies.' } }))`,
+    `else if (['start', 'stop', 'restart', 'reset'].includes(args[0])) {`,
     `  process.stderr.write('Running ' + args[0] + ' in ' + process.cwd() + '\\n')`,
     `  console.log(JSON.stringify({ name: args[1], action: args[0], completed: true }))`,
     '}',
@@ -232,7 +234,7 @@ describe('activate', () => {
     ])
   })
 
-  it('registers every command that package.json declares, and the copy button of the tooltips', async () => {
+  it('registers every command that package.json declares, the copy button of the tooltips, and the command of a next step', async () => {
     const manifest = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8')) as { contributes: { commands: Array<{ command: string }> } }
     fake.configuration.set('wt.path', await fakeWt([]))
     start()
@@ -241,6 +243,7 @@ describe('activate', () => {
     ].sort()).toEqual([
       ...manifest.contributes.commands.map(({ command }) => command),
       'wt.copyToClipboard',
+      'wt.startSourceProject',
     ].sort())
   })
 
@@ -255,6 +258,31 @@ describe('activate', () => {
     expect(fake.logs[0].lines).toContain(`info Running stop in ${await realpath(repository)}`)
     expect(fake.messages).toEqual([])
     expect((await commandLines()).slice(2)).toEqual(['stop feature/login --format json', 'ls --format json'])
+  })
+
+  it('resets the environment of this window from the Command Palette after asking with the plan of wt', async () => {
+    fake.configuration.set('wt.path', await fakeWt([
+      { ...environment, path: repository },
+    ]))
+    start()
+    await vi.waitFor(() => expect(fake.contexts.get('wt.currentEnvironment')).toBe('environment.running.path.current'))
+    fake.answer = message => message.options?.modal === true
+      ? 'Reset'
+      : undefined
+    await fake.commands.get('wt.reset')?.()
+    expect(fake.messages).toEqual([
+      {
+        severity: 'warning',
+        message: 'Reset worktree feature/login?',
+        items: ['Reset'],
+        options: { modal: true, detail: '\nFresh copies.' },
+      },
+    ])
+    expect((await commandLines()).slice(2)).toEqual([
+      'reset feature/login --dry-run --format json',
+      'reset feature/login --force --format json',
+      'ls --format json',
+    ])
   })
 
   it('shows the environment of this window in the status bar and reveals it in the view on a click', async () => {

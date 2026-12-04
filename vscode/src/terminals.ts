@@ -11,6 +11,10 @@ import { encodeRequest } from './terminal-request.js'
 export interface TerminalCommand {
   /** The repository of the environment. wt runs in its folder. */
   repository: Repository
+  /** The program to run instead of wt, such as `docker`. */
+  program?: string
+  /** The folder to run in instead of the repository's. */
+  cwd?: string
   /** The arguments of wt, such as `['docker', 'feature/login', '--', 'ps']`. No shell ever sees them. */
   args: readonly string[]
   /** The name of the terminal, such as "Logs: app (feature/login)". */
@@ -64,7 +68,12 @@ export class EnvironmentTerminals implements vscode.Disposable {
       this.open(command, undefined).show(!command.focus)
       return
     }
-    const key = JSON.stringify([command.repository.commonDir, ...command.args])
+    const key = JSON.stringify([
+      command.repository.commonDir,
+      command.program,
+      command.cwd,
+      ...command.args,
+    ])
     const open = this.terminals.get(key)
     if (open !== undefined && open.terminal.exitStatus === undefined && !existsSync(open.ended)) {
       open.terminal.show(!command.focus)
@@ -101,14 +110,14 @@ export class EnvironmentTerminals implements vscode.Disposable {
         this.script,
         encodeRequest({
           command: [
-            this.executable(),
+            command.program ?? this.executable(),
             ...command.args,
           ],
           ended,
           closeOnSuccess: command.shell,
         }),
       ],
-      cwd: command.repository.cwd,
+      cwd: command.cwd ?? command.repository.cwd,
       env: { ELECTRON_RUN_AS_NODE: '1' },
       iconPath: new vscode.ThemeIcon(command.icon),
       // The process cannot outlive a reload, so the terminal is not restored.

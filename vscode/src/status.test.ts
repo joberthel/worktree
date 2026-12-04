@@ -163,7 +163,7 @@ describe('environmentStatus', () => {
     const { item, store, operations } = await setup()
     operations.set('feature/login', 'stopping')
     expect(item.text).toBe('$(loading~spin) feature/login · feature--login.orb.local')
-    expect(fake.contexts.get(currentEnvironmentKey)).toBe('environment.busy.path.url.current')
+    expect(fake.contexts.get(currentEnvironmentKey)).toBe('environment.busy.path.url.current.operating')
     expect((item.tooltip as MarkdownString).value).toContain('State:&nbsp;stopping')
     environments = [
       environment({ dockerStatus: 'stopped' }),
