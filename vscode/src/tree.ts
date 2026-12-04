@@ -46,6 +46,8 @@ export interface EnvironmentFilter {
   matches: (kind: EnvironmentStateKind) => boolean
   /** Whether the filter hides any state. */
   readonly active: boolean
+  /** Whether the view keeps the repositories whose environments the filter hides. */
+  readonly showsEmptyRepositories: boolean
   readonly onDidChange: vscode.Event<unknown>
 }
 
@@ -184,7 +186,8 @@ function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[
  * and its volumes. They come from `wt info`, which runs when the environment
  * is expanded or hovered, and the store keeps its result until the next
  * refresh. While this window runs an operation on an environment, its row
- * shows it as busy. A filter can hide the environments in some states.
+ * shows it as busy. A filter can hide the environments in some states, and,
+ * if it says so, the repositories without a matching environment.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<undefined>()
@@ -291,7 +294,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       const states = this.store.list()
       return states.length === 1
         ? this.childrenOf(states[0])
-        : states.filter(state => !this.hidesAll(state)).map(state => ({ kind: 'repository', state }))
+        : states.filter(state => this.filter?.showsEmptyRepositories !== false || !this.hidesAll(state)).map(state => ({ kind: 'repository', state }))
     }
     switch (node.kind) {
       case 'repository':
