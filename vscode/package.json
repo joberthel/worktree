@@ -4,7 +4,7 @@
   "displayName": "wt",
   "version": "0.0.0",
   "private": true,
-  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes. Start, stop and open them, follow their logs, open shells in their services, and run Compose commands.",
+  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes. Start, stop and open them, follow their logs, open shells in their services, run Compose commands, and reset or remove them.",
   "license": "MIT",
   "homepage": "https://github.com/joberthel/worktree/tree/main/vscode#readme",
   "repository": {
@@ -170,6 +170,24 @@
         "command": "wt.showDetails",
         "title": "Show Details",
         "category": "wt"
+      },
+      {
+        "command": "wt.reset",
+        "title": "Reset",
+        "category": "wt",
+        "icon": "$(history)"
+      },
+      {
+        "command": "wt.remove",
+        "title": "Remove",
+        "category": "wt",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "wt.unlock",
+        "title": "Unlock",
+        "category": "wt",
+        "icon": "$(unlock)"
       }
     ],
     "menus": {
@@ -261,6 +279,18 @@
         {
           "command": "wt.showDetails",
           "when": "wt.currentEnvironment =~ /^environment\\./"
+        },
+        {
+          "command": "wt.reset",
+          "when": "wt.currentEnvironment =~ /^environment\\./ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
+        },
+        {
+          "command": "wt.remove",
+          "when": "wt.currentEnvironment =~ /^environment\\./ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
+        },
+        {
+          "command": "wt.unlock",
+          "when": "wt.currentEnvironment =~ /^environment\\.busy\\b/ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
         }
       ],
       "view/title": [
@@ -370,6 +400,31 @@
           "command": "wt.showDetails",
           "when": "view == wt.environments && viewItem =~ /^environment\\./",
           "group": "3_inspect@4"
+        },
+        {
+          "command": "wt.reset",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.failed\\b/ && !(viewItem =~ /\\.operating\\b/)",
+          "group": "inline@3"
+        },
+        {
+          "command": "wt.remove",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.failed\\b/ && !(viewItem =~ /\\.operating\\b/)",
+          "group": "inline@4"
+        },
+        {
+          "command": "wt.reset",
+          "when": "view == wt.environments && viewItem =~ /^environment\\./ && !(viewItem =~ /\\.operating\\b/)",
+          "group": "4_destructive@1"
+        },
+        {
+          "command": "wt.remove",
+          "when": "view == wt.environments && viewItem =~ /^environment\\./ && !(viewItem =~ /\\.operating\\b/)",
+          "group": "4_destructive@2"
+        },
+        {
+          "command": "wt.unlock",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.busy\\b/ && !(viewItem =~ /\\.operating\\b/)",
+          "group": "4_destructive@3"
         },
         {
           "command": "wt.openUrl",

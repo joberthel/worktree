@@ -187,7 +187,7 @@ describe('inline actions of an environment', () => {
       'a failed environment',
       { status: 'failed', dockerStatus: 'missing' },
       false,
-      [],
+      ['Reset', 'Remove'],
     ],
     [
       'an environment that is being created',
@@ -383,6 +383,8 @@ describe('command palette', () => {
       'Open Shell in Service...',
       'Run Compose Command...',
       'Show Details',
+      'Reset',
+      'Remove',
     ])
   })
 
@@ -396,6 +398,8 @@ describe('command palette', () => {
       'Show Logs...',
       'Run Compose Command...',
       'Show Details',
+      'Reset',
+      'Remove',
     ])
     expect(palette(environment(), { ...macOS, remoteName: 'wsl' }, 'stopping')).toEqual([
       'Refresh Worktrees',
@@ -408,6 +412,25 @@ describe('command palette', () => {
   it('offers the inspect commands that fit a failed environment, or one without containers', () => {
     expect(palette(environment({ status: 'failed' })).filter(title => title?.startsWith('Show') || title?.startsWith('Run'))).toEqual(['Show Logs...', 'Run Compose Command...', 'Show Details'])
     expect(palette(environment({ dockerStatus: 'missing' })).filter(title => title?.startsWith('Show') || title?.startsWith('Run'))).toEqual(['Run Compose Command...', 'Show Details'])
+  })
+})
+
+describe('destructive commands of an environment', () => {
+  it('offer Reset and Remove last, in their own group, as in the mockup', () => {
+    const menu = rowMenu(presentEnvironment(environment(), false).contextValue)
+    expect(Object.keys(menu).filter(group => group !== 'inline').at(-1)).toBe('4_destructive')
+    expect(menu['4_destructive']).toEqual(['Reset', 'Remove'])
+    expect(menu.inline).not.toContain('Reset')
+  })
+
+  it('offer Unlock too for an environment that wt shows as busy, such as one whose wt create was killed', () => {
+    expect(rowMenu(presentEnvironment(environment({ status: 'creating', dockerStatus: 'missing' }), false).contextValue)['4_destructive']).toEqual(['Reset', 'Remove', 'Unlock'])
+    expect(palette(environment({ status: 'removing' })).slice(-3)).toEqual(['Reset', 'Remove', 'Unlock'])
+  })
+
+  it('are left out while this window runs an operation on the environment', () => {
+    expect(rowMenu(presentEnvironment(environment(), true, 'resetting').contextValue)['4_destructive']).toBeUndefined()
+    expect(rowMenu(presentEnvironment(environment({ status: 'failed' }), false, 'removing').contextValue).inline).toBeUndefined()
   })
 })
 

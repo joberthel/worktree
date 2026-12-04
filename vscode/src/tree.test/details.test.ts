@@ -131,14 +131,19 @@ describe('environmentTree details', () => {
     expect(await tree.getChildren(node)).toEqual([])
   })
 
-  it('shows why the setup of a failed environment failed, above its services', async () => {
+  it('shows why the setup of a failed environment failed and a row that resets it, above its services', async () => {
     const { tree, node } = await environmentTree(info({
       status: 'failed',
       error: 'worktree.after_create hook failed (1): npm ERR!\nmissing script: seed',
       volumes: {},
     }), { status: 'failed' })
     const children = await tree.getChildren(node)
-    expect(children.map(child => tree.getTreeItem(child).label)).toEqual(['worktree.after_create hook failed (1): npm ERR!', 'app', 'database'])
+    expect(children.map(child => tree.getTreeItem(child).label)).toEqual([
+      'worktree.after_create hook failed (1): npm ERR!',
+      'Retry with wt reset',
+      'app',
+      'database',
+    ])
     const item = tree.getTreeItem(children[0])
     expect(item).toMatchObject({
       id: '/code/shop/.git::feature/login::failure',
@@ -149,6 +154,19 @@ describe('environmentTree details', () => {
     expect(markdown(item)).toContain('**Setup&nbsp;failed**\n\n')
     expect(markdown(item)).toContain(copyButton('worktree.after_create hook failed (1): npm ERR!\nmissing script: seed', 'Message'))
     expect(await tree.getChildren(children[0])).toEqual([])
+    expect(tree.getTreeItem(children[1])).toMatchObject({
+      id: '/code/shop/.git::feature/login::retry',
+      collapsibleState: TreeItemCollapsibleState.None,
+      contextValue: 'retry',
+      iconPath: new ThemeIcon('history'),
+      command: {
+        command: 'wt.reset',
+        title: 'Reset',
+        arguments: [node],
+      },
+    })
+    expect(await tree.getChildren(children[1])).toEqual([])
+    expect(tree.getParent(children[1])).toBeUndefined()
   })
 
   it('shows why wt info failed below the environment', async () => {

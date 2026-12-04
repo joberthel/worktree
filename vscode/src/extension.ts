@@ -3,6 +3,7 @@ import * as vscode from 'vscode'
 import { execProgram, Wt } from './cli.js'
 import { registerCommands } from './commands.js'
 import { Controller } from './controller.js'
+import { registerDestructiveCommands } from './destructive.js'
 import { ContainerEvents } from './events.js'
 import { InfoDocuments } from './info-documents.js'
 import { registerInspectCommands } from './inspect.js'
@@ -64,7 +65,14 @@ export function activate(context: vscode.ExtensionContext) {
       info: async (repository, name) => store.info(repository, name),
       terminals,
       documents,
-      reportError: (title, error) => operations.reportError(title, error),
+      reportError: (title, error, errorContext) => operations.reportError(title, error, errorContext),
+    }),
+    ...registerDestructiveCommands({
+      operations,
+      wt,
+      exec,
+      current: () => tree.current(),
+      terminals,
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
     vscode.workspace.onDidChangeConfiguration((event) => {

@@ -195,6 +195,8 @@ export interface FakeMessage {
   severity: 'error' | 'warning' | 'information'
   message: string
   items: string[]
+  /** The options of a message that has them, such as a modal dialog. */
+  options?: { modal?: boolean, detail?: string }
 }
 
 export enum StatusBarAlignment {
@@ -317,6 +319,8 @@ function createFake() {
     /** What a test types into an input box, or undefined to close it. */
     input: (_box: FakeInputBox): string | undefined => undefined,
     contentProviders: new Map<string, { provideTextDocumentContent: (uri: FakeComponentsUri) => string }>(),
+    /** The calls of `workspace.updateWorkspaceFolders`. */
+    folderUpdates: [] as Array<{ start: number, deleteCount: number, folders: unknown[] }>,
   }
 }
 
@@ -411,9 +415,17 @@ export const env = {
   },
 }
 
-/** Shows a notification and resolves with the button `fake.answer` clicks. */
-async function showMessage(severity: FakeMessage['severity'], message: string, items: string[]) {
-  const shown = { severity, message, items }
+/** Shows a notification, or a dialog with options, and resolves with the button `fake.answer` clicks. */
+async function showMessage(severity: FakeMessage['severity'], message: string, items: Array<string | NonNullable<FakeMessage['options']>>) {
+  const [first, ...rest] = items
+  const shown: FakeMessage = typeof first === 'object'
+    ? {
+        severity,
+        message,
+        items: rest as string[],
+        options: first,
+      }
+    : { severity, message, items: items as string[] }
   fake.messages.push(shown)
   return fake.answer(shown)
 }
@@ -426,7 +438,7 @@ export const window = {
     }
   },
   showErrorMessage: async (message: string, ...items: string[]) => showMessage('error', message, items),
-  showWarningMessage: async (message: string, ...items: string[]) => showMessage('warning', message, items),
+  showWarningMessage: async (message: string, ...items: Array<string | NonNullable<FakeMessage['options']>>) => showMessage('warning', message, items),
   showInformationMessage: async (message: string, ...items: string[]) => showMessage('information', message, items),
   withProgress: async <T>(
     options: { location: ProgressLocation, title?: string, cancellable?: boolean },
@@ -496,6 +508,10 @@ export const workspace = {
     return watcher
   },
   onDidChangeWorkspaceFolders: (listener: Listener<unknown>) => fake.folderChanges.event(listener),
+  updateWorkspaceFolders: (start: number, deleteCount: number, ...folders: unknown[]) => {
+    fake.folderUpdates.push({ start, deleteCount, folders })
+    return true
+  },
   registerTextDocumentContentProvider: (scheme: string, provider: { provideTextDocumentContent: (uri: FakeComponentsUri) => string }) => {
     fake.contentProviders.set(scheme, provider)
     return {

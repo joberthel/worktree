@@ -33,7 +33,8 @@ export interface EnvironmentPresentation {
   /**
    * `environment.<state kind>`, followed by the flags that apply, in this
    * order: `.path` when the worktree has a path, `.url` when the
-   * environment has a URL, and `.current` when this window has it open.
+   * environment has a URL, `.current` when this window has it open, and
+   * `.operating` while this window runs an operation on it.
    * Menus match it with `viewItem =~ /…/`, and the `wt.currentEnvironment`
    * context key holds it for the environment of this window.
    */
@@ -93,6 +94,7 @@ export function presentEnvironment(environment: Environment, current: boolean, a
     ['path', environment.path !== null],
     ['url', environment.url !== null],
     ['current', current],
+    ['operating', activity !== undefined],
   ]
   return {
     label: environment.name,

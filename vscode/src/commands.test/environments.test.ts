@@ -80,6 +80,13 @@ describe('lifecycle commands', () => {
       args: [action, 'feature/login'],
       title,
       activity,
+      node: login,
+      retry: expect.any(Function),
+    })
+    await operations.run.mock.calls[0][0].retry?.()
+    expect(operations.run).toHaveBeenCalledTimes(2)
+    expect(operations.run.mock.calls[1][0]).toMatchObject({
+      args: [action, 'feature/login'],
     })
   })
 

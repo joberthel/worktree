@@ -133,9 +133,14 @@ describe('show logs', () => {
     const error = new WtError('command_failed', 'docker ps failed (1): Cannot connect to the Docker daemon')
     const context = inspect(error)
     await run('wt.showLogs', login)
-    expect(context.reportError).toHaveBeenCalledWith('Show Logs: feature/login', error)
+    expect(context.reportError).toHaveBeenCalledWith('Show Logs: feature/login', error, {
+      node: login,
+      retry: expect.any(Function),
+    })
     expect(fake.messages).toEqual([])
     expect(context.terminals.run).not.toHaveBeenCalled()
+    await context.reportError.mock.calls[0][2].retry?.()
+    expect(context.info).toHaveBeenCalledTimes(2)
   })
 
   it('acts on the environment of this window when it runs from the Command Palette', async () => {

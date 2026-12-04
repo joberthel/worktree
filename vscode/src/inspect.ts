@@ -1,6 +1,7 @@
 import type { Container, EnvironmentInfo } from './cli.js'
 import type { ComposeTarget, ListedContainer } from './details.js'
 import type { InfoDocuments } from './info-documents.js'
+import type { ErrorContext } from './operations.js'
 import type { Repository } from './repositories.js'
 import type { InfoResult } from './store.js'
 import type { EnvironmentTerminals } from './terminals.js'
@@ -34,8 +35,8 @@ export interface InspectContext {
   info: (repository: Repository, name: string) => Promise<InfoResult>
   terminals: Pick<EnvironmentTerminals, 'run'>
   documents: Pick<InfoDocuments, 'show'>
-  /** Writes an error to the output and shows it. `title` names what failed. */
-  reportError: (title: string, error: Error) => void
+  /** Writes an error to the output and shows it with its next steps. `title` names what failed. */
+  reportError: (title: string, error: Error, context: ErrorContext) => void
 }
 
 /** A choice of Show Logs: one service, or all of them. */
@@ -118,15 +119,15 @@ function shellItems(info: EnvironmentInfo): ShellItem[] {
  * Offers the items that `itemsOf` makes of what `wt info` reports. The picker
  * opens right away and shows that it is busy until `wt info` has answered.
  * When there is nothing to pick, it closes and `nothing` says why. An error of
- * `wt info` is reported.
+ * `wt info` is reported, and Retry runs `command` again.
  */
 async function pick<T extends vscode.QuickPickItem>(
   context: InspectContext,
-  { repository, environment }: EnvironmentNode,
-  options: { title: string, placeHolder: string, nothing: string },
+  node: EnvironmentNode,
+  options: { command: string, title: string, placeHolder: string, nothing: string },
   itemsOf: (info: EnvironmentInfo) => T[],
 ) {
-  const items = context.info(repository, environment.name).then((info) => {
+  const items = context.info(node.repository, node.environment.name).then((info) => {
     if (info instanceof Error)
       throw info
     const result = itemsOf(info)
@@ -138,10 +139,15 @@ async function pick<T extends vscode.QuickPickItem>(
     return await vscode.window.showQuickPick(items, { title: options.title, placeHolder: options.placeHolder })
   }
   catch (error) {
-    if (error instanceof NothingToPick)
+    if (error instanceof NothingToPick) {
       void vscode.window.showInformationMessage(error.message)
-    else
-      context.reportError(options.title, error as Error)
+    }
+    else {
+      context.reportError(options.title, error as Error, {
+        node,
+        retry: async () => vscode.commands.executeCommand(options.command, node),
+      })
+    }
     return undefined
   }
 }
@@ -191,6 +197,7 @@ function openShell(context: InspectContext, { repository, environment: { name } 
 async function pickLogs(context: InspectContext, node: EnvironmentNode) {
   const { name } = node.environment
   const choice = await pick(context, node, {
+    command: itemCommands.showLogs,
     title: `Show Logs: ${name}`,
     placeHolder: 'Select a service',
     nothing: `${name} has no containers.`,
@@ -205,6 +212,7 @@ async function pickLogs(context: InspectContext, node: EnvironmentNode) {
 async function pickShell(context: InspectContext, node: EnvironmentNode) {
   const { name } = node.environment
   const choice = await pick(context, node, {
+    command: itemCommands.openShell,
     title: `Open Shell in Service: ${name}`,
     placeHolder: 'Select a running service',
     nothing: `No service of ${name} is running.`,
@@ -261,12 +269,16 @@ function composeRunner(context: InspectContext) {
   }
 }
 
-async function showDetails(context: InspectContext, { repository, environment: { name } }: EnvironmentNode) {
+async function showDetails(context: InspectContext, node: EnvironmentNode) {
+  const { repository, environment: { name } } = node
   try {
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: `wt info ${name}` }, async () => context.documents.show(repository, name))
   }
   catch (error) {
-    context.reportError(`Show Details of ${name}`, error as Error)
+    context.reportError(`Show Details of ${name}`, error as Error, {
+      node,
+      retry: async () => vscode.commands.executeCommand(itemCommands.showDetails, node),
+    })
   }
 }
 

@@ -99,7 +99,7 @@ describe('presentEnvironment', () => {
     expect(presentEnvironment(environment({ branch: 'main' }), false, 'stopping')).toMatchObject({
       accessibilityLabel: 'feature/login, stopping, main, feature--login.orb.local',
       icon: { id: 'loading~spin', color: 'charts.blue' },
-      contextValue: 'environment.busy.path.url',
+      contextValue: 'environment.busy.path.url.operating',
     })
   })
 

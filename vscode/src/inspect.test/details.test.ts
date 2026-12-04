@@ -32,7 +32,14 @@ describe('show details', () => {
     const error = new WtError('error', 'Worktree feature/gone is not managed by wt.')
     context.documents.show.mockRejectedValue(error)
     await run('wt.showDetails', login)
-    expect(context.reportError).toHaveBeenCalledWith('Show Details of feature/login', error)
+    expect(context.reportError).toHaveBeenCalledWith('Show Details of feature/login', error, {
+      node: login,
+      retry: expect.any(Function),
+    })
+    context.documents.show.mockResolvedValue(undefined)
+    await context.reportError.mock.calls[0][2].retry?.()
+    expect(context.documents.show).toHaveBeenCalledTimes(2)
+    expect(context.reportError).toHaveBeenCalledTimes(1)
   })
 
   it('acts on the environment of this window when it runs from the Command Palette', async () => {
