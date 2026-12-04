@@ -22,7 +22,7 @@ function gitFor(commonDirs: Record<string, string>): Exec {
   }
 }
 
-function setup({ version = async () => '1.5.0', list = async () => [], commonDirs = { '/code/shop': '/code/shop/.git' }, git: exec = gitFor(commonDirs) }: Options = {}) {
+function setup({ version = async () => '1.6.0', list = async () => [], commonDirs = { '/code/shop': '/code/shop/.git' }, git: exec = gitFor(commonDirs) }: Options = {}) {
   const wt = {
     version: vi.fn(version),
   }
@@ -103,11 +103,11 @@ describe('controller', () => {
 
   it('reports a wt that is too old', async () => {
     const { controller, log } = setup({
-      version: async () => '1.3.0',
+      version: async () => '1.5.0',
     })
     await controller.reload()
     expect(fake.contexts.get('wt.cli')).toBe('outdated')
-    expect(log.lines).toEqual(['warn wt 1.3.0 is older than 1.4.0, the oldest version this extension supports.'])
+    expect(log.lines).toEqual(['warn wt 1.5.0 is older than 1.6.0, the oldest version this extension supports.'])
   })
 
   it('treats a wt that cannot report its version as JSON as too old', async () => {
@@ -170,7 +170,7 @@ describe('controller', () => {
       new Promise<string>((resolve) => {
         answer = resolve
       }),
-      Promise.resolve('1.5.0'),
+      Promise.resolve('1.6.0'),
     ]
     const { controller } = setup({
       version: async () => versions.shift() as Promise<string>,
@@ -200,7 +200,7 @@ describe('controller', () => {
     let installed = false
     const { controller, wt, list } = setup({
       version: async () => installed
-        ? '1.5.0'
+        ? '1.6.0'
         : Promise.reject(new WtNotFoundError('wt')),
     })
     await controller.reload()

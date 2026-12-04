@@ -34,7 +34,7 @@ async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
     '#!/usr/bin/env node',
     'const args = process.argv.slice(2)',
     `require('node:fs').appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n')`,
-    `if (args[0] === '--version') console.log(JSON.stringify({ version: '1.5.0' }))`,
+    `if (args[0] === '--version') console.log(JSON.stringify({ version: '1.6.0' }))`,
     `else if (args[0] === 'info' && args[1] === 'feature/gone') {`,
     `  process.stderr.write('✗ Worktree feature/gone is not managed by wt.\\n')`,
     '  process.exitCode = 1',

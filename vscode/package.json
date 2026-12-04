@@ -574,7 +574,7 @@
       },
       {
         "view": "wt.environments",
-        "contents": "This extension needs wt 1.4.0 or newer.\n[Update wt](https://github.com/joberthel/worktree#install)",
+        "contents": "This extension needs wt 1.6.0 or newer.\n[Update wt](https://github.com/joberthel/worktree#install)",
         "when": "wt.cli == outdated"
       },
       {
