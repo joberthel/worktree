@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest'
+import { copyButton, folderLink } from '../test/tooltips.js'
+import { MarkdownString } from '../test/vscode.js'
+import { renderTooltip } from './markdown.js'
+
+describe('renderTooltip', () => {
+  it('shows the title and a line per field, with links and copy buttons', () => {
+    const markdown = renderTooltip({
+      title: 'feature/login',
+      sections: [
+        [
+          {
+            label: 'State',
+            values: [
+              { text: 'running' },
+            ],
+          },
+          {
+            label: 'Path',
+            values: [
+              {
+                text: '/code/worktrees/feature--login',
+                opens: 'folder',
+                copy: { name: 'Path' },
+              },
+            ],
+          },
+          {
+            label: 'URL',
+            values: [
+              {
+                text: 'https://feature--login.orb.local',
+                opens: 'url',
+                copy: { name: 'URL' },
+              },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(markdown).toBeInstanceOf(MarkdownString)
+    expect(markdown.value).toBe([
+      '**feature/login**\n\n',
+      'State:&nbsp;running  \n',
+      `Path:&nbsp;[/code/worktrees/feature--login](${folderLink('/code/worktrees/feature--login')})${copyButton('/code/worktrees/feature--login', 'Path')}  \n`,
+      `URL:&nbsp;[https://feature--login.orb.local](https://feature--login.orb.local)${copyButton('https://feature--login.orb.local', 'URL')}  \n`,
+    ].join(''))
+    expect(markdown).toMatchObject({
+      supportThemeIcons: true,
+      isTrusted: {
+        enabledCommands: ['revealFileInOS', 'wt.copyToClipboard'],
+      },
+    })
+  })
+
+  it('separates sections with a rule, leaves out empty ones, and puts icons and several values on a line', () => {
+    const { value } = renderTooltip({
+      title: 'feature/login',
+      sections: [
+        [
+          {
+            label: 'State',
+            values: [
+              { text: 'running' },
+            ],
+          },
+        ],
+        [],
+        [
+          {
+            icon: 'circle-filled',
+            label: 'app',
+            values: [
+              { text: 'Up 2 hours' },
+              {
+                text: 'localhost:55001 → 80',
+                copy: { name: 'Port', value: 'localhost:55001' },
+              },
+            ],
+          },
+          {
+            values: [
+              { text: 'no label' },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(value).toBe([
+      '**feature/login**\n\n',
+      'State:&nbsp;running  \n',
+      '\n---\n\n',
+      `$(circle-filled) app:&nbsp;Up&nbsp;2&nbsp;hours&nbsp;·&nbsp;localhost:55001&nbsp;→&nbsp;80${copyButton('localhost:55001', 'Port')}  \n`,
+      'no&nbsp;label  \n',
+    ].join(''))
+  })
+
+  it('shows text from wt as text, so it cannot add icons, links or formatting', () => {
+    const { value } = renderTooltip({
+      title: '**worker** $(copy)',
+      sections: [
+        [
+          {
+            label: 'Message',
+            values: [
+              { text: '[open](command:workbench.action.terminal.new) > $(trash)\n- not a list' },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(value).toBe([
+      '**\\*\\*worker\\*\\*&nbsp;\\\\$\\(copy\\)**\n\n',
+      'Message:&nbsp;\\[open\\]\\(command:workbench.action.terminal.new\\)&nbsp;\\>&nbsp;\\\\$\\(trash\\)\n\n\\-&nbsp;not&nbsp;a&nbsp;list  \n',
+    ].join(''))
+  })
+
+  it('escapes parentheses that would end a link target', () => {
+    const { value } = renderTooltip({
+      title: 'login',
+      sections: [
+        [
+          {
+            label: 'Path',
+            values: [
+              { text: '/code/worktrees/login (copy)', opens: 'folder' },
+            ],
+          },
+          {
+            label: 'URL',
+            values: [
+              { text: 'https://login.orb.local/(start)', opens: 'url' },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(value).toContain(`](${folderLink('/code/worktrees/login (copy)').replaceAll('(', '%28').replaceAll(')', '%29')})`)
+    expect(value).toContain('](https://login.orb.local/%28start%29)')
+  })
+})

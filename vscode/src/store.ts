@@ -1,4 +1,4 @@
-import type { Environment, Wt } from './cli.js'
+import type { Environment, EnvironmentInfo, Wt } from './cli.js'
 import type { Repository } from './repositories.js'
 
 /** What is known about one repository. */
@@ -10,12 +10,16 @@ export interface RepositoryState {
   error?: Error
 }
 
+/** What `wt info` reported for an environment, or why it failed. */
+export type InfoResult = EnvironmentInfo | Error
+
 type Listener = () => void
 
 /**
- * The environments of each repository, as `wt ls` last reported them. A
- * refresh that is asked for while one runs is run once more afterwards, so
- * the last change is never missed.
+ * The environments of each repository, as `wt ls` last reported them, and the
+ * details `wt info` reported for some of them. A refresh that is asked for
+ * while one runs is run once more afterwards, so the last change is never
+ * missed.
  */
 export class EnvironmentStore {
   private repositories: Repository[] = []
@@ -23,8 +27,10 @@ export class EnvironmentStore {
   private readonly running = new Map<string, Promise<void>>()
   private readonly queued = new Set<string>()
   private readonly listeners = new Set<Listener>()
+  /** `wt info` by repository and environment name, kept until a refresh forgets it. */
+  private readonly details = new Map<string, Map<string, Promise<InfoResult>>>()
 
-  constructor(private readonly wt: Pick<Wt, 'list'>) {}
+  constructor(private readonly wt: Pick<Wt, 'list' | 'info'>) {}
 
   onDidChange(listener: Listener) {
     this.listeners.add(listener)
@@ -38,11 +44,18 @@ export class EnvironmentStore {
   /** Replaces the repositories. Ones that stay keep what was loaded for them. */
   setRepositories(repositories: Repository[]) {
     this.repositories = repositories
+    const known = (commonDir: string) => repositories.some(repository => repository.commonDir === commonDir)
     for (const commonDir of [
       ...this.states.keys(),
     ]) {
-      if (!repositories.some(repository => repository.commonDir === commonDir))
+      if (!known(commonDir))
         this.states.delete(commonDir)
+    }
+    for (const commonDir of [
+      ...this.details.keys(),
+    ]) {
+      if (!known(commonDir))
+        this.details.delete(commonDir)
     }
     this.emit()
   }
@@ -56,10 +69,42 @@ export class EnvironmentStore {
     return this.list().every(state => state.environments?.length === 0)
   }
 
-  /** Runs `wt ls` for one repository, or for all of them. */
+  /**
+   * What `wt info` reports for an environment. It runs once, and its result is
+   * kept until a refresh of the environment or its repository. For a
+   * repository that has left the workspace, it is not kept.
+   */
+  async info(repository: Repository, name: string): Promise<InfoResult> {
+    const kept = this.details.get(repository.commonDir)?.get(name)
+    if (kept !== undefined)
+      return kept
+    const result = this.wt.info(name, repository.cwd).catch((error: unknown) => error as Error)
+    if (this.repositories.includes(repository)) {
+      const details = this.details.get(repository.commonDir) ?? new Map<string, Promise<InfoResult>>()
+      this.details.set(repository.commonDir, details.set(name, result))
+    }
+    return result
+  }
+
+  /** Runs `wt ls` for one repository, or for all of them, and forgets what `wt info` reported for them. */
   async refresh(commonDir?: string) {
     const targets = this.repositories.filter(repository => commonDir === undefined || repository.commonDir === commonDir)
+    for (const repository of targets)
+      this.details.delete(repository.commonDir)
     await Promise.all(targets.map(async repository => this.refreshRepository(repository)))
+  }
+
+  /**
+   * Runs `wt ls` for a repository and forgets what `wt info` reported for the
+   * given environments only, for example after their containers changed.
+   */
+  async refreshEnvironments(commonDir: string, names: Iterable<string>) {
+    const details = this.details.get(commonDir)
+    for (const name of names)
+      details?.delete(name)
+    const repository = this.repositories.find(candidate => candidate.commonDir === commonDir)
+    if (repository !== undefined)
+      await this.refreshRepository(repository)
   }
 
   private async refreshRepository(repository: Repository): Promise<void> {
