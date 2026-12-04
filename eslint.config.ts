@@ -41,4 +41,10 @@ export default antfu(
       'max-lines-per-function': 'off',
     },
   },
+  {
+    files: ['**/package.json'],
+    rules: {
+      'max-lines': 'off',
+    },
+  },
 ) as any
