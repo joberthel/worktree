@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.0](https://github.com/joberthel/worktree/compare/worktree-v1.5.0...worktree-v1.6.0) (2026-12-04)
+
+
+### Features
+
+* add a VS Code extension with a Worktrees view in Source Control ([#40](https://github.com/joberthel/worktree/issues/40)) ([2affd2d](https://github.com/joberthel/worktree/commit/2affd2dcaf881c9d3b88813dd83d1e54a50668c0))
+* list services in the order of the Compose files ([#44](https://github.com/joberthel/worktree/issues/44)) ([87171a7](https://github.com/joberthel/worktree/commit/87171a7bd3a03b75629c97d71cc77eea4bcada80))
+* report container numbers and one-off containers in wt info ([#46](https://github.com/joberthel/worktree/issues/46)) ([d7595d6](https://github.com/joberthel/worktree/commit/d7595d63a7d8239782af8dd1fff0ca0c27cd5a59))
+* report the running step of an operation in wt ls and wt info ([#50](https://github.com/joberthel/worktree/issues/50)) ([fc68e03](https://github.com/joberthel/worktree/commit/fc68e03c0412b2ffc3ee10e74872f8f9f51050c4))
+
+
+### Bug Fixes
+
+* show running environments with exited containers as running in wt ls ([#39](https://github.com/joberthel/worktree/issues/39)) ([8f41b2c](https://github.com/joberthel/worktree/commit/8f41b2cc1bdc88fc997f2d6297e7afcda360ed46))
+
 ## [1.5.0](https://github.com/joberthel/worktree/compare/worktree-v1.4.0...worktree-v1.5.0) (2026-12-03)
 
 
