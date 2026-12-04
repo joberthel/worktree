@@ -1,7 +1,7 @@
 import type * as vscode from 'vscode'
 import type { FakeComponentsUri } from '../test/vscode.js'
 import type { Environment, EnvironmentInfo } from './cli.js'
-import type { EnvironmentTree } from './tree.js'
+import type { EnvironmentNode, EnvironmentTree } from './tree.js'
 import { execFile } from 'node:child_process'
 import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -24,7 +24,8 @@ let calls: string
  * `calls`. `wt info` reports `details`, and prints the name of the environment
  * in text format. `wt reset --dry-run` prints a plan. `wt start`, `stop`,
  * `restart` and `reset` print a step on stderr, as wt does without a
- * terminal, and complete.
+ * terminal, and complete. `wt create` does too, and `wt ls` lists the
+ * environment it created from then on.
  */
 async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
   const path = join(directory, 'wt')
@@ -44,7 +45,17 @@ async function fakeWt(environments: Environment[], details?: EnvironmentInfo) {
     `  process.stderr.write('Running ' + args[0] + ' in ' + process.cwd() + '\\n')`,
     `  console.log(JSON.stringify({ name: args[1], action: args[0], completed: true }))`,
     '}',
-    `else console.log(${JSON.stringify(JSON.stringify(environments))})`,
+    `else if (args[0] === 'create') {`,
+    `  require('node:fs').writeFileSync(${JSON.stringify(join(directory, 'created'))}, args[1])`,
+    `  process.stderr.write('Creating Git worktree ' + args[1] + '\\n')`,
+    `  console.log(JSON.stringify({ path: '/code/worktrees/' + args[1], projectName: 'wt-1a2b3c-' + args[1] }))`,
+    '}',
+    `else {`,
+    `  const created = require('node:fs').existsSync(${JSON.stringify(join(directory, 'created'))})`,
+    `    ? [{ branch: null, path: null, status: 'ready', dockerStatus: 'running', projectName: null, url: null, name: require('node:fs').readFileSync(${JSON.stringify(join(directory, 'created'))}, 'utf8') }]`,
+    '    : []',
+    `  console.log(JSON.stringify([...${JSON.stringify(environments)}, ...created]))`,
+    '}',
   ].join('\n'))
   await chmod(path, 0o755)
   return path
@@ -186,8 +197,10 @@ describe('activate', () => {
     await fakeWt([])
     vi.stubEnv('PATH', `${directory}:${process.env.PATH}`)
     start()
-    await vi.waitFor(() => expect(fake.contexts.get('wt.cli')).toBe('ready'))
-    expect(await commandLines()).toContain('--version --format json')
+    // wt ls has answered too, so no fake wt writes to the directory while afterEach removes it.
+    await vi.waitFor(() => expect(fake.contexts.get('wt.empty')).toBe(true))
+    expect(fake.contexts.get('wt.cli')).toBe('ready')
+    expect(await commandLines()).toEqual(['--version --format json', 'ls --format json'])
   })
 
   it('logs why wt could not be started and asks for it in the welcome view', async () => {
@@ -258,6 +271,32 @@ describe('activate', () => {
     expect(fake.logs[0].lines).toContain(`info Running stop in ${await realpath(repository)}`)
     expect(fake.messages).toEqual([])
     expect((await commandLines()).slice(2)).toEqual(['stop feature/login --format json', 'ls --format json'])
+  })
+
+  it('creates an environment from HEAD of the repository, and selects it in the view once it is ready', async () => {
+    fake.configuration.set('wt.path', await fakeWt([environment]))
+    const { view, tree } = start()
+    await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(1))
+    fake.quickInput = (input) => {
+      if (input.kind === 'inputBox') {
+        input.type('fix-cart')
+        input.accept()
+      }
+      else {
+        void vi.waitFor(() => expect(input.items).toHaveLength(3)).then(() => input.choose('New branch from HEAD'))
+      }
+    }
+    await fake.commands.get('wt.createEnvironment')?.()
+    expect(fake.progress.map(progress => progress.options.title)).toEqual(['Creating fix-cart'])
+    expect(fake.progress[0].messages).toEqual(['Creating Git worktree fix-cart'])
+    expect(view?.revealed.map(({ element, options }) => [(element as EnvironmentNode).environment.name, options])).toEqual([
+      [
+        'fix-cart',
+        { select: true, focus: false },
+      ],
+    ])
+    expect(fake.messages.map(({ message }) => message)).toEqual(['fix-cart is ready.'])
+    expect((await commandLines()).filter(line => line.startsWith('create'))).toEqual(['create fix-cart --format json'])
   })
 
   it('resets the environment of this window from the Command Palette after asking with the plan of wt', async () => {

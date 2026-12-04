@@ -3,6 +3,7 @@ import * as vscode from 'vscode'
 import { execProgram, Wt } from './cli.js'
 import { registerCommands } from './commands.js'
 import { Controller } from './controller.js'
+import { registerCreateCommand } from './create.js'
 import { registerDestructiveCommands } from './destructive.js'
 import { ContainerEvents } from './events.js'
 import { InfoDocuments } from './info-documents.js'
@@ -73,6 +74,12 @@ export function activate(context: vscode.ExtensionContext) {
       exec,
       current: () => tree.current(),
       terminals,
+    }),
+    ...registerCreateCommand({
+      operations,
+      store,
+      exec,
+      reveal: async node => view.reveal(node, { select: true, focus: false }),
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
     vscode.workspace.onDidChangeConfiguration((event) => {

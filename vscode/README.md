@@ -1,6 +1,6 @@
 # wt for VS Code
 
-Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Start, stop, and restart environments, and open their worktrees, from the view, the status bar, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, show their details, and reset or remove them.
+Shows the environments of [wt](https://github.com/joberthel/worktree) in the Source Control view: each worktree with the state of its Docker Compose project, its branch, and its URL, and below it the services, URLs, and volumes of the environment. Create environments, start, stop, and restart them, and open their worktrees, from the view, the status bar, and the Command Palette. Follow their logs, open shells in their services, run Docker Compose commands, show their details, and reset or remove them.
 
 ## Features
 
@@ -25,6 +25,14 @@ Shows the environments of [wt](https://github.com/joberthel/worktree) in the Sou
   | Any other error | **Show Output** |
 
   **Show Output** opens the **wt** output with everything wt printed. The other commands that run wt, such as **Show Logs...** and **Show Details**, offer the same buttons.
+- **Create Environment...**, the plus in the title bar of the view, creates an environment with `wt create`. It asks for the worktree name, which is also the name of the new branch, and checks it against wt's rules and the existing environments. Then it asks where to start:
+  - **New branch from HEAD** branches off the commit that the workspace folder has checked out.
+  - **New branch from another ref...** asks for a branch, remote branch, or tag, or takes a ref that you type, and runs `wt create <name> --from <ref>`.
+  - **Check out an existing branch...** asks for a local or remote branch, or takes a name that you type, and runs `wt create <name> --branch <branch>`. wt looks a typed name up on the remotes and fetches it when needed.
+
+  **Back** returns to the previous step and keeps what you entered. In a workspace with several repositories, it first asks for the repository, starting with the one of the active editor. **Create Environment...** on a repository in the view creates the environment there without asking. When the view has no environments yet, it offers **Create Environment** too.
+
+  A notification shows each step of wt, and **Cancel** ends wt. wt then stops at the next step. When it has made the worktree already, the environment stays as a failed one, and the notification offers **Reset** to set it up again and **Remove** to discard it. Every line wt prints, including the output of the hooks of `.wt.yml`, goes to the **wt** output in the **Output** panel, with the time of each line. Once the environment is ready, its entry is selected in the view, and a notification offers **Open in New Window** and **Open URL**. When wt fails, the notification offers the next step that fits, as for **Start**, and **Show Output** in any case, because the output has what the hooks printed.
 - **Show Logs...** in the context menu of an environment asks for one of its services, or all of them, and follows their logs in a terminal, starting with the last 200 lines of each container. **Show Logs**, next to a service, follows the logs of that container without asking.
 - **Open Shell in Service...** in the context menu of a running environment asks for one of its running services and opens a shell in it: bash when the container has it, otherwise sh. **Open Shell**, next to a running service, opens one in that container. Each shell gets a new terminal, which closes when the shell exits with 0, such as after `exit`.
 - Containers that `docker compose run` started, such as `app-run-3f2a1c9d8e7b`, have neither, because Docker Compose cannot reach their logs or open a shell in them. With a wt that does not report the number of a container yet, only a container that is the only one of its service has them.
@@ -53,6 +61,7 @@ The Command Palette offers these commands for the environment of this window, an
 | Command | Description |
 | --- | --- |
 | **wt: Refresh Worktrees** | Runs `wt ls` again. Always available. |
+| **wt: Create Environment...** | Asks for the name and the start point of a new environment, and for the repository when the workspace has several, then runs `wt create`. Available whenever the workspace has a repository. |
 | **wt: Start** | Runs `wt start`. |
 | **wt: Stop** | Runs `wt stop`. |
 | **wt: Restart** | Runs `wt restart`. |
