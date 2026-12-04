@@ -54,7 +54,7 @@ describe('environmentTree', () => {
   })
 
   it('describes an environment and expands the one this window has open', async () => {
-    const { tree, details } = await treeFor({
+    const { tree } = await treeFor({
       '/code/shop': [
         environment(),
       ],
@@ -71,7 +71,6 @@ describe('environmentTree', () => {
       iconPath: new ThemeIcon('circle-filled', new ThemeColor('testing.iconPassed')),
     })
     expect(item.tooltip).toBeUndefined()
-    expect(details).not.toHaveBeenCalled()
   })
 
   it('collapses the other environments, and one that is being set up has nothing to expand', async () => {
@@ -85,7 +84,29 @@ describe('environmentTree', () => {
     expect(tree.getTreeItem(other).collapsibleState).toBe(TreeItemCollapsibleState.Collapsed)
     expect(tree.getTreeItem(creating).collapsibleState).toBe(TreeItemCollapsibleState.None)
     expect(await tree.getChildren(creating)).toEqual([])
-    expect(details).not.toHaveBeenCalled()
+    expect(details.mock.calls.map(([name]) => name)).toEqual(['feature/login'])
+  })
+
+  it('runs wt info for the shown environments one after the other, once the view lists them, and the tooltip reuses it', async () => {
+    const { tree, details } = await treeFor({
+      '/code/shop': [
+        environment(),
+        environment({ name: 'feature/checkout', branch: 'feature/checkout' }),
+      ],
+    }, ['/code/shop'], {
+      'feature/login': info(),
+      'feature/checkout': info(),
+    })
+    let finish = () => {}
+    details.mockImplementationOnce(async () => new Promise((resolve) => {
+      finish = () => resolve(info())
+    }))
+    const [login] = await tree.getChildren()
+    expect(details.mock.calls.map(([name]) => name)).toEqual(['feature/login'])
+    finish()
+    await vi.waitFor(() => expect(details.mock.calls.map(([name]) => name)).toEqual(['feature/login', 'feature/checkout']))
+    await tree.resolveTreeItem(tree.getTreeItem(login), login)
+    expect(details).toHaveBeenCalledTimes(2)
   })
 
   it('draws an environment in an unknown state without a theme color', async () => {

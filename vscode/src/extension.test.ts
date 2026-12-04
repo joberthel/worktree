@@ -277,7 +277,7 @@ describe('activate', () => {
     expect(fake.progress[0].messages).toEqual([`Running stop in ${await realpath(repository)}`])
     expect(fake.logs[0].lines).toContain(`info Running stop in ${await realpath(repository)}`)
     expect(fake.messages).toEqual([])
-    expect((await commandLines()).slice(2)).toEqual(['stop feature/login --format json', 'ls --format json'])
+    expect((await commandLines()).filter(line => !line.startsWith('info ')).slice(2)).toEqual(['stop feature/login --format json', 'ls --format json'])
   })
 
   it('creates an environment from HEAD of the repository, and selects it in the view once it is ready', async () => {

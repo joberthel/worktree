@@ -181,9 +181,10 @@ function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[
 /**
  * The environments of the workspace's repositories, grouped by repository when
  * there are several. Below each environment are its services with their URLs,
- * and its volumes. They come from `wt info`, which runs when the environment
- * is expanded or hovered, and the store keeps its result until the next
- * refresh. While this window runs an operation on an environment, its row
+ * and its volumes. They come from `wt info`, which runs for each shown
+ * environment, one after the other, once the view lists them, so that its
+ * tooltip is ready when it is hovered. The store keeps the result until the
+ * next refresh. While this window runs an operation on an environment, its row
  * shows it as busy. A filter can hide the environments in some states.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
@@ -346,8 +347,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
 
   /**
    * Builds the tooltip of an environment when it is hovered. It shows the
-   * services and volumes, so it waits for `wt info`, which runs only now or
-   * when the environment is expanded.
+   * services and volumes, so it waits for `wt info` when that has not
+   * finished yet.
    */
   async resolveTreeItem(item: vscode.TreeItem, node: Node): Promise<vscode.TreeItem> {
     if (node.kind === 'environment') {
@@ -381,9 +382,23 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         },
       ]
     }
-    return environments
+    const nodes = environments
       .map((environment): EnvironmentNode => ({ kind: 'environment', repository, environment }))
       .filter(node => this.shows(node))
+    void this.prefetch(nodes)
+    return nodes
+  }
+
+  /**
+   * Runs `wt info` for the shown environments that have details, one after
+   * the other, so that their tooltips do not wait for it. The store runs it
+   * once per environment until the next refresh.
+   */
+  private async prefetch(nodes: readonly EnvironmentNode[]) {
+    for (const node of nodes) {
+      if (showsDetails(node.environment))
+        await this.store.info(node.repository, node.environment.name)
+    }
   }
 
   /** Whether a filter hides the whole repository: wt has listed its environments without an error, and the filter shows none of them. */
