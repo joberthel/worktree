@@ -24,7 +24,7 @@ vi.mock('../docker/compose.js', async original => ({
 vi.mock('../docker/orbstack.js', async original => ({
   ...await original<typeof import('../docker/orbstack.js')>(),
   orbstackNetwork: async () => undefined,
-  projectUrls: async () => () => undefined,
+  projectUrls: async () => async () => undefined,
 }))
 
 const gitVariables = {

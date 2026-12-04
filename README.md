@@ -64,8 +64,8 @@ wt rm feature/login
 | Command | What it does |
 | --- | --- |
 | `wt create <name> [--branch <branch> \| --from <ref>]` | Create a worktree, branch, and isolated Compose environment. |
-| `wt ls [--filter <key=value>...]` | List managed worktrees, their Docker status and, with OrbStack, their main URL. Filter by `name`, `branch` or `state`. |
-| `wt info [name]` | Show a worktree's branch, path, status, services, published ports, OrbStack domains and volumes. |
+| `wt ls [--filter <key=value>...]` | List managed worktrees, their Docker status and, with OrbStack, their [main URL](docs/json-output.md#orbstack-domains). Filter by `name`, `branch` or `state`. |
+| `wt info [name]` | Show a worktree's branch, path, status, services in the [order of its Compose files](docs/json-output.md#container-order), published ports, OrbStack domains and volumes. |
 | `wt path [name]` | Print the absolute path of a worktree. |
 | `wt cd [name]` | Change to a worktree's directory. Needs the [shell function](#changing-to-a-worktree). |
 | `wt start [name]` | Start its Compose services. |

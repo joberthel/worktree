@@ -1,7 +1,7 @@
 import type { ManageFixture } from './fixture.js'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dockerStatuses, inspectEnvironment, listEnvironments, parseContainers, resolveEnvironmentName } from '../manage.js'
+import { dockerStatuses, inspectEnvironment, listEnvironments, resolveEnvironmentName } from '../manage.js'
 import { createFixture, removeFixture } from './fixture.js'
 
 const mocks = vi.hoisted(() => ({
@@ -35,6 +35,26 @@ vi.mock('../../docker/orbstack.js', async original => ({
 
 let fixture: ManageFixture
 
+/**
+ * A row of the `docker ps` that inspects an environment, for a container
+ * without Compose files, so the services keep their alphabetical order.
+ */
+function container(name: string, labels: { service?: string, number?: string, domains?: string, ports?: string, state?: string, status?: string } = {}) {
+  const { service = '', number = '', domains = '', ports = '', state = 'running', status = 'Up 1 second' } = labels
+  return [
+    name,
+    service,
+    number,
+    'False',
+    '',
+    '',
+    domains,
+    ports,
+    state,
+    status,
+  ].join('\t')
+}
+
 beforeEach(async () => {
   fixture = await createFixture(mocks)
   mocks.orbstackNetwork.mockResolvedValue(undefined)
@@ -53,7 +73,11 @@ describe('listing managed worktrees', () => {
     ])
     mocks.docker.mockRejectedValueOnce(new Error('daemon unavailable'))
     await expect(listEnvironments(source)).rejects.toThrow('daemon unavailable')
-    mocks.docker.mockResolvedValueOnce('p-web-1\tweb\t\t\trunning\tUp 1 second\np-db-1\tdb\t\t\trunning\tUp 2 seconds (healthy)\nloose\t\t\t\texited\tExited (1) 1 minute ago')
+    mocks.docker.mockResolvedValueOnce([
+      container('p-web-1', { service: 'web', number: '1' }),
+      container('p-db-1', { service: 'db', number: '1', status: 'Up 2 seconds (healthy)' }),
+      container('loose', { state: 'exited', status: 'Exited (1) 1 minute ago' }),
+    ].join('\n'))
     expect(await inspectEnvironment('feature', source)).toMatchObject({
       containers: [
         {
@@ -82,8 +106,8 @@ describe('listing managed worktrees', () => {
     const { source, state } = fixture
     mocks.orbstackNetwork.mockResolvedValueOnce({ scheme: 'https' })
     mocks.docker.mockResolvedValueOnce([
-      'p-web-1\tweb\tshop.orb.local, *.shop.orb.local\t0.0.0.0:55000->80/tcp\trunning\tUp 1 second',
-      'p-db-1\tdb\t\t\trunning\tUp 1 second',
+      container('p-web-1', { service: 'web', domains: 'shop.orb.local, *.shop.orb.local', ports: '0.0.0.0:55000->80/tcp' }),
+      container('p-db-1', { service: 'db' }),
     ].join('\n'))
     const { containers } = await inspectEnvironment('feature', source)
     expect(mocks.docker).toHaveBeenCalledWith(expect.arrayContaining([`label=com.docker.compose.project=${state.projectName}`]), source)
@@ -135,44 +159,6 @@ describe('listing managed worktrees', () => {
     expect(status('crashed')).toBe('stopped')
     expect(status('fresh')).toBe('stopped')
     expect(status('unknown')).toBe('missing')
-  })
-})
-
-describe('parsing containers', () => {
-  it('fills in missing container fields and orders containers of one service by name', () => {
-    expect(parseContainers('p-web-2\tweb\tweb.orb.local\t0.0.0.0:55000->80/tcp, [::]:55000->80/tcp\trunning\tUp 1 second\nbare\np-web-1\tweb\t\t\texited\tExited (0)\tlong ago\n')).toEqual([
-      {
-        name: 'bare',
-        service: 'bare',
-        state: '',
-        status: '',
-        domains: [],
-        ports: [],
-      },
-      {
-        name: 'p-web-1',
-        service: 'web',
-        state: 'exited',
-        status: 'Exited (0)\tlong ago',
-        domains: [],
-        ports: [],
-      },
-      {
-        name: 'p-web-2',
-        service: 'web',
-        state: 'running',
-        status: 'Up 1 second',
-        domains: ['web.orb.local'],
-        ports: [
-          {
-            hostIp: '0.0.0.0',
-            hostPort: 55000,
-            containerPort: 80,
-            protocol: 'tcp',
-          },
-        ],
-      },
-    ])
   })
 })
 

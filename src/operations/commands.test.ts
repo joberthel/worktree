@@ -107,7 +107,7 @@ beforeEach(() => {
   mocks.repositoryInfo.mockResolvedValue({ root: cwd, gitCommonDir, repositoryRoot: cwd })
   mocks.attached.list.mockResolvedValue([])
   mocks.store.list.mockResolvedValue([])
-  mocks.projectUrls.mockResolvedValue(() => undefined)
+  mocks.projectUrls.mockResolvedValue(async () => undefined)
 })
 
 describe('createEnvironment', () => {
@@ -208,7 +208,7 @@ describe('listEnvironments', () => {
       { name: 'feature', projectName: 'wt-repo-feature' },
       { name: 'other', projectName: 'wt-repo-other' },
     ])
-    mocks.projectUrls.mockResolvedValue((project: string) => project === 'wt-repo-feature'
+    mocks.projectUrls.mockResolvedValue(async (project: string) => project === 'wt-repo-feature'
       ? 'https://feature.orb.local'
       : undefined)
     expect(await listEnvironments(cwd)).toEqual([
