@@ -25,6 +25,7 @@
     "Other"
   ],
   "main": "./dist/extension.js",
+  "icon": "images/icon.png",
   "engines": {
     "vscode": "^1.93.0"
   },
@@ -609,7 +610,7 @@
     "build": "esbuild extension=src/extension.ts terminal=src/terminal-main.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --sourcemap --outdir=dist",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "package": "pnpm build && vsce package --no-dependencies"
+    "package": "pnpm build && vsce package --no-dependencies --baseImagesUrl https://github.com/joberthel/worktree/raw/HEAD/vscode"
   },
   "devDependencies": {
     "@types/vscode": "1.93.0",
