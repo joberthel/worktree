@@ -20,3 +20,6 @@ pnpm-debug.log*
 
 # Build and TypeScript cache
 *.tsbuildinfo
+
+# VS Code extension packages
+*.vsix

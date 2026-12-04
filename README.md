@@ -134,6 +134,10 @@ npx skills add joberthel/worktree
 
 Agents work with the [JSON output](docs/json-output.md): results, published ports, dry runs of `rm` and `reset`, and errors with stable codes.
 
+### VS Code extension
+
+The [VS Code extension](vscode/README.md) shows your environments in the Source Control view, with their state, branch, and URL. It is not on the Marketplace yet. Download the `.vsix` file of the latest `vscode-v…` [release](https://github.com/joberthel/worktree/releases) and install it with `code --install-extension <file>.vsix`.
+
 ## Configuration
 
 `wt` works without a configuration file. Put `.wt.yml` at the root of your checkout to copy files into new worktrees, run setup hooks, or change the worktree directory:
