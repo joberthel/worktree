@@ -96,7 +96,7 @@ describe('environmentTree', () => {
     }, ['/code/shop'])
     const item = tree.getTreeItem((await tree.getChildren())[0])
     expect(item.iconPath).toEqual(new ThemeIcon('question'))
-    expect(item.description).toBe('feature--login.orb.local')
+    expect(item.description).toBe('')
   })
 
   it('loads the tooltip of an environment when it is hovered, and reuses what wt info reported', async () => {

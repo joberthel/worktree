@@ -74,7 +74,7 @@ describe('chooseEnvironment', () => {
     expect(chosen?.environment.name).toBe('feature/login')
     expect(shown()).toEqual([
       '$(circle-filled) feature/login | running · this window',
-      '$(circle-filled) post | running · main · post.orb.local',
+      '$(circle-filled) post | running · main',
     ])
     expect(fake.quickPicks[0].options).toEqual({ placeHolder: 'Select an environment', matchOnDescription: true })
   })
@@ -87,7 +87,7 @@ describe('chooseEnvironment', () => {
       '$(circle-filled) post | running · main · this window',
       '$(circle-outline) fix/cart | stopped',
       '--- shop',
-      '$(circle-filled) feature/login | running · feature--login.orb.local',
+      '$(circle-filled) feature/login | running',
     ])
   })
 
@@ -96,7 +96,7 @@ describe('chooseEnvironment', () => {
     await chooseEnvironment(tree, 'wt.showDetails')
     expect(shown()).toEqual([
       '--- shop',
-      '$(circle-filled) feature/login | running · feature--login.orb.local',
+      '$(circle-filled) feature/login | running',
       '--- blog',
       '$(circle-outline) fix/cart | stopped',
     ])

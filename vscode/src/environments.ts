@@ -81,8 +81,9 @@ export function showsDetails(environment: Environment) {
  * `current` is whether this window has the environment's worktree open, and
  * `activity` what this window is doing to it, such as `stopping`. The icon
  * shows the state, and the tooltip names it. The description shows the
- * branch when it differs from the name, then either that this window has it
- * open or its URL.
+ * branch when it differs from the name, and that this window has it open.
+ * It leaves out the URL, which the tooltip and the services show, so that
+ * the row keeps its room for the name.
  */
 export function presentEnvironment(environment: Environment, current: boolean, activity?: string): EnvironmentPresentation {
   const state = shownState(environment, activity)
@@ -93,8 +94,6 @@ export function presentEnvironment(environment: Environment, current: boolean, a
     details.push(environment.branch)
   if (current)
     details.push('this window')
-  else if (environment.url !== null)
-    details.push(hostOf(environment.url))
   const flags: Array<[flag: string, applies: boolean]> = [
     ['path', environment.path !== null],
     ['url', environment.url !== null],

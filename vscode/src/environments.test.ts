@@ -97,35 +97,31 @@ describe('presentEnvironment', () => {
 
   it('shows an environment as busy while this window runs an operation on it', () => {
     expect(presentEnvironment(environment({ branch: 'main' }), false, 'stopping')).toMatchObject({
-      accessibilityLabel: 'feature/login, stopping, main, feature--login.orb.local',
+      accessibilityLabel: 'feature/login, stopping, main',
       icon: { id: 'loading~spin', color: 'charts.blue' },
       contextValue: 'environment.busy.path.url.operating',
     })
   })
 
-  it('shows the host of the URL for other environments and leaves the state to the icon and the screen reader', () => {
+  it('leaves the URL out and the state to the icon and the screen reader', () => {
     const presentation = presentEnvironment(environment({ dockerStatus: 'running (1 exited)' }), false)
-    expect(presentation.description).toBe('feature--login.orb.local')
-    expect(presentation.accessibilityLabel).toBe('feature/login, running (1 exited), feature--login.orb.local')
-  })
-
-  it('shows a URL that cannot be parsed as it is', () => {
-    expect(presentEnvironment(environment({ url: 'feature--login' }), false).description).toBe('feature--login')
+    expect(presentation.description).toBe('')
+    expect(presentation.accessibilityLabel).toBe('feature/login, running (1 exited)')
   })
 
   it('names the branch when it differs from the worktree name', () => {
     expect(presentEnvironment(environment({ name: 'review/payment-api', branch: 'feature/payment-api', status: 'failed' }), false).description)
-      .toBe('feature/payment-api · feature--login.orb.local')
+      .toBe('feature/payment-api')
   })
 
-  it('has no description without a different branch or a URL', () => {
+  it('has no description without a different branch', () => {
     const presentation = presentEnvironment(environment({ url: null, dockerStatus: 'stopped' }), false)
     expect(presentation.description).toBe('')
     expect(presentation.accessibilityLabel).toBe('feature/login, stopped')
   })
 
   it('marks a detached checkout', () => {
-    expect(presentEnvironment(environment({ branch: null }), false).description).toBe('detached · feature--login.orb.local')
+    expect(presentEnvironment(environment({ branch: null }), false).description).toBe('detached')
   })
 
   it.each([
@@ -177,6 +173,10 @@ describe('presentStatus', () => {
       text: '$(circle-filled) feature/login · feature--login.orb.local',
       accessibilityLabel: 'feature/login, running, feature--login.orb.local',
     })
+  })
+
+  it('shows a URL that cannot be parsed as it is', () => {
+    expect(presentStatus(environment({ url: 'feature--login' })).text).toBe('$(circle-filled) feature/login · feature--login')
   })
 
   it('leaves out the host when it does not fit', () => {
