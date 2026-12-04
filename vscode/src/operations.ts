@@ -40,6 +40,8 @@ export interface ErrorContext {
   repository?: Repository
   /** The folder wt ran in, when it was not the repository's. */
   cwd?: string
+  /** Whether every error offers Show Output, such as one of `wt create`, whose hooks printed why they failed. */
+  showOutput?: boolean
 }
 
 /** An operation of wt that changes an environment, such as `wt stop`. */
@@ -56,6 +58,12 @@ export interface OperationRequest extends ErrorContext {
   activity: string
   /** The folder wt runs in, when it must not be the repository's, such as for removing the worktree of this window. */
   cwd?: string
+  /**
+   * Finds the environment once it has been refreshed, for an operation that
+   * creates it. Its error is shown after the refresh, with the next steps
+   * that act on the environment.
+   */
+  find?: () => EnvironmentNode | undefined
 }
 
 /** How an operation ended. */
@@ -185,8 +193,16 @@ export class Operations implements vscode.Disposable {
         cancellable: true,
       }, async (progress, token) => this.execute<T>(operation, progress, token))
       if (!this.disposed) {
-        this.report(operation, outcome)
+        const { find } = request
+        if (find === undefined)
+          this.report(operation, outcome, request)
         await this.store.refreshEnvironments(request.repository.commonDir, [request.name])
+        if (find !== undefined) {
+          this.report(operation, outcome, {
+            ...request,
+            node: find(),
+          })
+        }
       }
       return outcome
     }
@@ -288,7 +304,7 @@ export class Operations implements vscode.Disposable {
    * and adds the message only when wt did not print it, such as when wt
    * could not be started.
    */
-  private report({ request, stderr }: RunningOperation, outcome: OperationOutcome<unknown>) {
+  private report({ request, stderr }: RunningOperation, outcome: OperationOutcome<unknown>, context: ErrorContext) {
     if (outcome.status === 'cancelled') {
       this.log.info(`${request.title} was cancelled.`)
     }
@@ -300,21 +316,36 @@ export class Operations implements vscode.Disposable {
       this.log.error(stderr.includes(error.message)
         ? `${failed}.`
         : `${failed}: ${error.message}`)
-      void this.showError(error, request)
+      void this.showError(error, context)
+    }
+  }
+
+  /** The buttons of an error, with Show Output when the context asks for it. */
+  private nextSteps(error: Error, context: ErrorContext): NextStep[] {
+    const steps = this.nextStepsOf(error, context)
+    return context.showOutput === true && !steps.some(({ title }) => title === showOutput)
+      ? [
+          ...steps,
+          this.outputStep(),
+        ]
+      : steps
+  }
+
+  private outputStep(): NextStep {
+    return {
+      title: showOutput,
+      run: () => this.log.show(),
     }
   }
 
   /**
-   * The buttons of an error: the next steps that fit its code, or Show
-   * Output. A step that needs the environment, the repository, or a retry is
-   * only offered when the context has it. Unlock gets the error, to show it
-   * again when the lock it names is not the environment's.
+   * The next steps that fit the code of an error, or Show Output. A step
+   * that needs the environment, the repository, or a retry is only offered
+   * when the context has it. Unlock gets the error, to show it again when
+   * the lock it names is not the environment's.
    */
-  private nextSteps(error: Error, { node, retry, repository = node?.repository, cwd }: ErrorContext): NextStep[] {
-    const output = {
-      title: showOutput,
-      run: () => this.log.show(),
-    }
+  private nextStepsOf(error: Error, { node, retry, repository = node?.repository, cwd }: ErrorContext): NextStep[] {
+    const output = this.outputStep()
     const command = (title: string, id: string, ...args: unknown[]) => ({
       title,
       run: async () => vscode.commands.executeCommand(id, ...args),

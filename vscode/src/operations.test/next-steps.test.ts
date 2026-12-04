@@ -123,6 +123,43 @@ describe('next steps of an error', () => {
     await vi.waitFor(() => expect(log.shown).toBe(1))
   })
 
+  it('finds the environment that an operation creates once it has been refreshed, and offers Show Output with every next step when asked', async () => {
+    const { operations, processes, store } = setup()
+    let refreshed = false
+    store.refreshEnvironments.mockImplementation(async () => {
+      expect(fake.messages).toEqual([])
+      refreshed = true
+    })
+    const find = vi.fn(() => refreshed
+      ? node
+      : undefined)
+    fake.answer = () => nextStepTitles.reset
+    const running = operations.run({
+      ...stop(),
+      node: undefined,
+      find,
+      showOutput: true,
+    })
+    processes[0].exit(1, failure('setup_failed', 'The hook failed.'))
+    await running
+    expect(fake.messages.map(({ items }) => items)).toEqual([
+      ['Reset', 'Remove', showOutput],
+    ])
+    await vi.waitFor(() => expect(fake.executed).toEqual([
+      {
+        command: 'wt.reset',
+        args: [node],
+      },
+    ]))
+    resetFake()
+    expect((await fail('locked', undefined, { node, showOutput: true })).items).toEqual(['Unlock', showOutput])
+    resetFake()
+    expect((await fail('setup_failed', undefined, {
+      find: () => undefined,
+      showOutput: true,
+    })).items).toEqual([showOutput])
+  })
+
   it('offers them for errors of other commands too', async () => {
     const { operations } = setup()
     operations.reportError('Show Details of feature/login', new WtError('not_ready', 'feature/login is not ready.'), { node })

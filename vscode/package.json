@@ -4,7 +4,7 @@
   "displayName": "wt",
   "version": "0.0.0",
   "private": true,
-  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes. Start, stop and open them, follow their logs, open shells in their services, run Compose commands, and reset or remove them.",
+  "description": "See your wt worktree environments in the Source Control view, with their state, branch, URL, services and volumes. Create, start, stop and open them, follow their logs, open shells in their services, run Compose commands, and reset or remove them.",
   "license": "MIT",
   "homepage": "https://github.com/joberthel/worktree/tree/main/vscode#readme",
   "repository": {
@@ -188,6 +188,12 @@
         "title": "Unlock",
         "category": "wt",
         "icon": "$(unlock)"
+      },
+      {
+        "command": "wt.createEnvironment",
+        "title": "Create Environment...",
+        "category": "wt",
+        "icon": "$(add)"
       }
     ],
     "menus": {
@@ -291,16 +297,35 @@
         {
           "command": "wt.unlock",
           "when": "wt.currentEnvironment =~ /^environment\\.busy\\b/ && !(wt.currentEnvironment =~ /\\.operating\\b/)"
+        },
+        {
+          "command": "wt.createEnvironment",
+          "when": "wt.cli == ready && !(wt.repositories == 0)"
         }
       ],
       "view/title": [
         {
+          "command": "wt.createEnvironment",
+          "when": "view == wt.environments && wt.cli == ready && !(wt.repositories == 0)",
+          "group": "navigation@1"
+        },
+        {
           "command": "wt.refresh",
           "when": "view == wt.environments",
-          "group": "navigation"
+          "group": "navigation@2"
         }
       ],
       "view/item/context": [
+        {
+          "command": "wt.createEnvironment",
+          "when": "view == wt.environments && viewItem == repository",
+          "group": "inline@1"
+        },
+        {
+          "command": "wt.createEnvironment",
+          "when": "view == wt.environments && viewItem == repository",
+          "group": "1_create@1"
+        },
         {
           "command": "wt.openUrl",
           "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b.*\\.url\\b/",
@@ -515,7 +540,7 @@
       },
       {
         "view": "wt.environments",
-        "contents": "wt manages no worktrees in this repository yet. Run wt create feature/my-change in a terminal to create one.",
+        "contents": "wt manages no worktrees in this repository yet.\n[Create Environment](command:wt.createEnvironment)",
         "when": "wt.cli == ready && wt.repositories > 0 && wt.empty"
       }
     ],

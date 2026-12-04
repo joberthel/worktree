@@ -54,6 +54,8 @@ export const itemCommands = {
   remove: 'wt.remove',
   /** Asks with the plan of `wt unlock --dry-run`, then removes the lock of an environment, or else the repository lock. */
   unlock: 'wt.unlock',
+  /** Asks for the name and start point of a new environment and creates it with `wt create`. On a repository row, it creates it there. */
+  createEnvironment: 'wt.createEnvironment',
 } as const
 
 /** Commands that only the buttons of the extension run, so package.json does not declare them. */

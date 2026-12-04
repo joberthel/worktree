@@ -4,27 +4,14 @@
  * workspace and look at what the extension registered.
  */
 
+import { EventEmitter } from './events.js'
+import { FakeQuickInput } from './quick-input.js'
+
+export { EventEmitter } from './events.js'
+export { FakeQuickInput, QuickInputButtons, QuickPickItemKind } from './quick-input.js'
+export type { FakeQuickInputButton, FakeQuickPickItem } from './quick-input.js'
+
 type Listener<T> = (value: T) => unknown
-
-export class EventEmitter<T> {
-  private readonly listeners = new Set<Listener<T>>()
-
-  readonly event = (listener: Listener<T>) => {
-    this.listeners.add(listener)
-    return {
-      dispose: () => this.listeners.delete(listener),
-    }
-  }
-
-  fire(value: T) {
-    for (const listener of [...this.listeners])
-      listener(value)
-  }
-
-  dispose() {
-    this.listeners.clear()
-  }
-}
 
 export enum TreeItemCollapsibleState {
   None = 0,
@@ -316,6 +303,12 @@ function createFake() {
     /** The item a test picks in a quick pick, or undefined to close it. */
     pick: (_quickPick: FakeQuickPick): unknown => undefined,
     inputBoxes: [] as FakeInputBox[],
+    /** The input boxes and quick picks of `createInputBox` and `createQuickPick` that were shown, in order. */
+    quickInputs: [] as FakeQuickInput[],
+    /** What a test does in an input box or quick pick once it is shown, such as typing and pressing Enter. */
+    quickInput: (_input: FakeQuickInput): void => {},
+    /** The document of the active editor. */
+    activeEditor: undefined as { document: { uri: { scheme: string, fsPath: string } } } | undefined,
     /** What a test types into an input box, or undefined to close it. */
     input: (_box: FakeInputBox): string | undefined => undefined,
     contentProviders: new Map<string, { provideTextDocumentContent: (uri: FakeComponentsUri) => string }>(),
@@ -329,6 +322,12 @@ export const fake = createFake()
 /** Forgets everything a previous test set up or registered. */
 export function resetFake() {
   Object.assign(fake, createFake())
+}
+
+/** Records a shown input box or quick pick and lets the test act in it. */
+function showQuickInput(input: FakeQuickInput) {
+  fake.quickInputs.push(input)
+  queueMicrotask(() => fake.quickInput(input))
 }
 
 /** The parts of a `TreeDataProvider` that `reveal` uses. */
@@ -475,6 +474,11 @@ export const window = {
     const quickPick: FakeQuickPick = { items: await items, options }
     fake.quickPicks.push(quickPick)
     return fake.pick(quickPick) as T | undefined
+  },
+  createInputBox: () => new FakeQuickInput('inputBox', showQuickInput),
+  createQuickPick: () => new FakeQuickInput('quickPick', showQuickInput),
+  get activeTextEditor() {
+    return fake.activeEditor
   },
   showInputBox: async (options: FakeInputBox) => {
     fake.inputBoxes.push(options)

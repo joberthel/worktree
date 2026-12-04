@@ -22,6 +22,7 @@ interface Manifest {
   contributes: {
     commands: Array<{ command: string, title: string }>
     menus: Record<string, MenuItem[]>
+    viewsWelcome: Array<{ contents: string, when: string }>
   }
 }
 
@@ -434,6 +435,44 @@ describe('destructive commands of an environment', () => {
   })
 })
 
+describe('create environment', () => {
+  /** The titles of the title bar of the view, in their order. */
+  function viewTitle(context: Context) {
+    return menus['view/title']
+      .filter(item => holds(item.when, { view: 'wt.environments', ...context }))
+      .sort(byPosition)
+      .map(item => titleOf(item.command))
+  }
+
+  function inPalette(context: Context) {
+    return palette(undefined, {
+      ...macOS,
+      ...context,
+    }).includes('Create Environment...')
+  }
+
+  it('comes first in the title bar of the view and in the Command Palette while the workspace has a repository', () => {
+    expect(viewTitle({ 'wt.cli': 'ready', 'wt.repositories': '1' })).toEqual(['Create Environment...', 'Refresh Worktrees'])
+    expect(viewTitle({ 'wt.cli': 'ready', 'wt.repositories': '0' })).toEqual(['Refresh Worktrees'])
+    expect(viewTitle({ 'wt.cli': 'missing', 'wt.repositories': '1' })).toEqual(['Refresh Worktrees'])
+    expect(inPalette({ 'wt.cli': 'ready', 'wt.repositories': '2' })).toBe(true)
+    expect(inPalette({ 'wt.cli': 'ready', 'wt.repositories': '0' })).toBe(false)
+    expect(inPalette({ 'wt.cli': 'outdated', 'wt.repositories': '1' })).toBe(false)
+  })
+
+  it('is an action of a repository row', () => {
+    expect(rowMenu('repository')).toEqual({
+      'inline': ['Create Environment...'],
+      '1_create': ['Create Environment...'],
+    })
+  })
+
+  it('is offered by the welcome view of a repository without environments', () => {
+    const welcome = manifest.contributes.viewsWelcome.find(({ when }) => when.includes('wt.empty'))
+    expect(welcome?.contents).toContain('[Create Environment](command:wt.createEnvironment)')
+  })
+})
+
 describe('manifest', () => {
   it('declares every command that a menu uses', () => {
     const declared = new Set(commands.map(({ command }) => command))
@@ -446,7 +485,12 @@ describe('manifest', () => {
   })
 
   it('ends a title with three dots exactly when a picker or an input box follows', () => {
-    const asks = new Set(['wt.showLogs', 'wt.openShell', 'wt.runComposeCommand'])
+    const asks = new Set([
+      'wt.showLogs',
+      'wt.openShell',
+      'wt.runComposeCommand',
+      'wt.createEnvironment',
+    ])
     for (const { command, title } of commands) {
       expect([
         command,
