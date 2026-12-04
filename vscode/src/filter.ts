@@ -24,6 +24,9 @@ export const allFilteredKey = 'wt.allFiltered'
 /** Where the workspace state keeps the filter. */
 export const filterStorageKey = 'wt.stateFilter'
 
+/** Where the workspace state keeps that the filter hides the repositories without a matching environment. */
+export const hideEmptyRepositoriesStorageKey = 'wt.hideEmptyRepositories'
+
 export const filterCommands = {
   filterByState: 'wt.filterByState',
   clearFilter: 'wt.clearFilter',
@@ -49,12 +52,14 @@ export class StateFilter implements vscode.Disposable {
   /** Fires when the filter changes. */
   readonly onDidChange = this.changed.event
   private shown: readonly FilterState[]
+  private keeps: boolean
 
   constructor(private readonly memento: WorkspaceState) {
     const stored = memento.get(filterStorageKey)
     this.shown = Array.isArray(stored)
       ? filterStates.filter(state => stored.includes(state))
       : []
+    this.keeps = memento.get(hideEmptyRepositoriesStorageKey) !== true
     void this.setContext()
   }
 
@@ -68,20 +73,33 @@ export class StateFilter implements vscode.Disposable {
     return this.shown.length > 0
   }
 
+  /** Whether the view keeps the repositories whose environments the filter hides, so that environments can be created in them. It does by default. */
+  get showsEmptyRepositories() {
+    return this.keeps
+  }
+
   /** Whether the view shows an environment in this state. With a filter, it hides those in a state the filter does not name, such as an unknown one. */
   matches(kind: EnvironmentStateKind) {
     return this.shown.length === 0 || (isFilterState(kind) && this.shown.includes(kind))
   }
 
-  /** Shows only the environments in these states. None, or all of them, clears the filter. */
-  async set(states: readonly FilterState[]) {
+  /**
+   * Shows only the environments in these states. None, or all of them, clears
+   * the filter. Unless told otherwise, the view keeps showing the
+   * repositories without a matching environment, or not, as before.
+   */
+  async set(states: readonly FilterState[], showsEmptyRepositories = this.keeps) {
     const shown = states.length === filterStates.length
       ? []
       : filterStates.filter(state => states.includes(state))
     this.shown = shown
+    this.keeps = showsEmptyRepositories
     await this.memento.update(filterStorageKey, shown.length === 0
       ? undefined
       : shown)
+    await this.memento.update(hideEmptyRepositoriesStorageKey, showsEmptyRepositories
+      ? undefined
+      : true)
     await this.setContext()
     this.changed.fire()
   }
@@ -102,20 +120,39 @@ export class StateFilter implements vscode.Disposable {
   }
 }
 
-/** Asks for the states to show, with those of the filter picked, and sets the filter. */
+/** The label of the item that keeps the repositories without a matching environment. */
+export const emptyRepositoriesLabel = '$(repo) Show repositories without matching environments'
+
+interface FilterItem extends vscode.QuickPickItem {
+  state?: FilterState
+}
+
+/**
+ * Asks for the states to show, with those of the filter picked, and whether
+ * to keep the repositories without a matching environment, and sets the
+ * filter.
+ */
 async function pickStates(filter: StateFilter) {
-  const items = filterStates.map(state => ({
-    label: `$(${stateIcon(state).id}) ${state}`,
-    state,
-    picked: filter.states.includes(state),
-  }))
+  const items: FilterItem[] = [
+    ...filterStates.map(state => ({
+      label: `$(${stateIcon(state).id}) ${state}`,
+      state,
+      picked: filter.states.includes(state),
+    })),
+    { label: 'Repositories', kind: vscode.QuickPickItemKind.Separator },
+    { label: emptyRepositoriesLabel, picked: filter.showsEmptyRepositories },
+  ]
   const picked = await vscode.window.showQuickPick(items, {
     title: 'Filter by State',
     placeHolder: 'Show the environments in these states',
     canPickMany: true,
   })
-  if (picked !== undefined)
-    await filter.set(picked.map(({ state }) => state))
+  if (picked === undefined)
+    return
+  const states = picked.flatMap(({ state }) => state === undefined
+    ? []
+    : [state])
+  await filter.set(states, picked.some(({ label }) => label === emptyRepositoriesLabel))
 }
 
 /** The tree's parts that tell what the filter hides. */

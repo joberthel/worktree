@@ -142,7 +142,7 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 
 ### Filter
 
-- **Filter by State...** in the title bar of the view shows only the environments in the states you pick: running, stopped, finished, busy, failed, or missing. The view's title says which, such as `Filter: running, failed`, and **Clear Filter** takes the filter's place in the title bar. To change the filter, choose **Filter by State...** from the view's **...** menu. Each workspace keeps its own filter. Repositories without a matching environment are hidden. When the extension reveals an environment that the filter hides, such as a new one or one from a notification, it clears the filter first.
+- **Filter by State...** in the title bar of the view shows only the environments in the states you pick: running, stopped, finished, busy, failed, or missing. The view's title says which, such as `Filter: running, failed`, and **Clear Filter** takes the filter's place in the title bar. To change the filter, choose **Filter by State...** from the view's **...** menu. Each workspace keeps its own filter. Repositories stay in the view even when the filter hides all their environments, so you can still create environments in them. To hide them instead, unpick **Show repositories without matching environments** in the same picker. When the extension reveals an environment that the filter hides, such as a new one or one from a notification, it clears the filter first.
 
 ## Commands
 
