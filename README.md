@@ -1,4 +1,4 @@
-# wt
+# <img src="https://raw.githubusercontent.com/joberthel/worktree/main/vscode/images/icon.png" alt="" width="40" height="40" align="top"> wt
 
 [![npm](https://img.shields.io/npm/v/@joberthel/worktree)](https://www.npmjs.com/package/@joberthel/worktree)
 [![Test](https://github.com/joberthel/worktree/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/joberthel/worktree/actions/workflows/ci.yml)
