@@ -13,6 +13,7 @@ import { internalCommands } from './commands.js'
 import { announceReady } from './create.js'
 import { contains } from './environments.js'
 import { commandTarget } from './markdown.js'
+import { shownStep } from './operations.js'
 
 /*
  * Notifications for operations that were started outside this window, such
@@ -114,21 +115,6 @@ export interface ExternalContext {
 /** How a claim of a notification of a run is named. */
 function claimId(kind: 'progress' | 'result', commonDir: string, name: string, startedAt: string) {
   return JSON.stringify([kind, commonDir, name, startedAt])
-}
-
-/** The longest step a progress notification shows, so that VS Code, which cuts a message at 1000 characters, keeps the link. */
-export const stepLength = 200
-
-/**
- * A step as the message of a notification shows it. A step can quote a hook
- * command, so it is cut short, and `](` is broken up, so that no part of it
- * becomes a link.
- */
-function shownStep(step: string) {
-  const short = step.length > stepLength
-    ? `${step.slice(0, stepLength - 1)}…`
-    : step
-  return short.replaceAll('](', '] (')
 }
 
 function keyOf(commonDir: string, name: string) {

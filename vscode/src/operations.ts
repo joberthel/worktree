@@ -103,6 +103,47 @@ interface RunningOperation {
   stderr: string
 }
 
+/** The longest step or line a progress notification shows, so that VS Code, which cuts a message at 1000 characters, keeps a link that follows it. */
+export const stepLength = 200
+
+/**
+ * A step or a line of wt as the message of a progress notification shows it.
+ * It can quote a hook command, so it is cut short, and `](` and `$(` are broken up.
+ * The notification would make a link of the first, and the status bar, which
+ * shows the progress while notifications are hidden, an icon of the second.
+ * A zero-width space breaks up `$(`, so that a command such as `$(pwd)` still
+ * reads as it is.
+ */
+export function shownStep(step: string) {
+  const short = step.length > stepLength
+    ? `${step.slice(0, stepLength - 1)}…`
+    : step
+  return short.replaceAll('](', '] (').replaceAll('$(', '$\u200B(')
+}
+
+/**
+ * A group in brackets or pipes that holds only the drawing of a progress bar,
+ * such as `[=====>     ]`, `[#####.....]`, `|████░░░░|` or `[━━━━╸━━━]`.
+ * The range covers the box drawing and block characters. A group needs a
+ * `#`, `=`, `>` or such a character, so that `[...]` stays text.
+ */
+const barGroup = /\[(?=[^\]]*[#=>\u2500-\u259F])[\s#*+.=>~\u2500-\u259F-]{3,}\]|\|(?=[^|]*[#=>\u2500-\u259F])[\s#*+.=>~\u2500-\u259F-]{3,}\|/g
+
+/** A bar drawn without brackets, such as pip and rich draw it: 3 or more box drawing or block characters. */
+const barRun = /[\u2500-\u259F]{3,}/g
+
+/**
+ * A line without the drawing of a progress bar, which the notification's own
+ * bar replaces. The text, the percentage, sizes and speeds stay. A line
+ * without a bar stays as it is, and a line that was only a bar is empty.
+ */
+export function progressText(line: string) {
+  const text = line.replace(barGroup, ' ').replace(barRun, ' ')
+  return text === line
+    ? line
+    : text.replace(/\s+/g, ' ').trim()
+}
+
 function keyOf(repository: Repository, name: string) {
   return `${repository.commonDir}::${name}`
 }
@@ -144,7 +185,9 @@ function outcomeOf<T>(code: number | null, stdout: string, lastLine: string, com
 /**
  * Runs the wt commands that change an environment, such as `wt start`. Each
  * one gets a cancellable progress notification that shows the last line wt
- * printed on stderr, and every such line goes to the wt output. The result or
+ * printed on stderr without the drawing of a progress bar, which the
+ * notification's own bar replaces, and every such line goes to the wt output
+ * as it is. The result or
  * the error comes from what wt prints on stdout. An error is shown with the
  * next steps that fit its code, such as Unlock, or else a button that opens
  * the output, and the environment is refreshed afterwards.
@@ -262,7 +305,12 @@ export class Operations implements vscode.Disposable {
           return
         lastLine = text.trim()
         this.log.info(text)
-        progress.report({ message: lastLine })
+        const shown = progressText(lastLine)
+        if (shown !== '') {
+          progress.report({
+            message: shownStep(shown),
+          })
+        }
       })
       const cancellation = token.onCancellationRequested(() => child.kill())
       let settled = false
