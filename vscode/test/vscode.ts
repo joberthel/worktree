@@ -4,12 +4,16 @@
  * workspace and look at what the extension registered.
  */
 
+import type { FakeWindowStateValue } from './window-state.js'
 import { EventEmitter } from './events.js'
 import { FakeQuickInput } from './quick-input.js'
+import { FakeShellIntegration } from './shell-integration.js'
+import { FakeWindowState } from './window-state.js'
 
 export { EventEmitter } from './events.js'
 export { FakeQuickInput, QuickInputButtons, QuickPickItemKind } from './quick-input.js'
 export type { FakeQuickInputButton, FakeQuickPickItem } from './quick-input.js'
+export { TerminalShellExecutionCommandLineConfidence } from './shell-integration.js'
 
 type Listener<T> = (value: T) => unknown
 
@@ -285,7 +289,8 @@ function createFake() {
     treeViews: new Map<string, FakeTreeView>(),
     folderChanges: new EventEmitter<unknown>(),
     configurationChanges: new EventEmitter<{ affectsConfiguration: (section: string) => boolean }>(),
-    windowStates: new EventEmitter<{ focused: boolean }>(),
+    windowStates: new FakeWindowState(),
+    shellIntegration: new FakeShellIntegration(),
     clipboard: '',
     statusBarMessages: [] as Array<{ text: string, timeout: number }>,
     /** The URIs `env.openExternal` was asked to open. */
@@ -494,7 +499,12 @@ export const window = {
     fake.treeViews.set(id, view)
     return view
   },
-  onDidChangeWindowState: (listener: Listener<{ focused: boolean }>) => fake.windowStates.event(listener),
+  get state() {
+    return fake.windowStates.state
+  },
+  onDidChangeWindowState: (listener: Listener<FakeWindowStateValue>) => fake.windowStates.event(listener as Listener<{ focused: boolean, active?: boolean }>),
+  onDidStartTerminalShellExecution: (listener: Listener<unknown>) => fake.shellIntegration.started.event(listener),
+  onDidEndTerminalShellExecution: (listener: Listener<unknown>) => fake.shellIntegration.ended.event(listener),
 }
 
 export const workspace = {

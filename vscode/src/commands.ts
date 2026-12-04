@@ -62,6 +62,8 @@ export const itemCommands = {
 export const internalCommands = {
   /** Runs `docker compose up -d` in a terminal at the top level of the checkout of a folder. It takes the repository and the folder. */
   startSourceProject: 'wt.startSourceProject',
+  /** Shows an environment in the Worktrees view. It takes the shared Git directory of the repository and the name, so a link in a notification can run it. */
+  showEnvironment: 'wt.showEnvironment',
 } as const
 
 /** What the commands of an environment need from the rest of the extension. */

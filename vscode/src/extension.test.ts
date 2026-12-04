@@ -3,7 +3,7 @@ import type { FakeComponentsUri } from '../test/vscode.js'
 import type { Environment, EnvironmentInfo } from './cli.js'
 import type { EnvironmentNode, EnvironmentTree } from './tree.js'
 import { execFile } from 'node:child_process'
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -93,6 +93,10 @@ function start() {
   const context = {
     subscriptions: [] as Array<{ dispose: () => unknown }>,
     asAbsolutePath: (path: string) => join('/extension', path),
+    globalStorageUri: {
+      scheme: 'file',
+      fsPath: join(directory, 'storage'),
+    },
   }
   activate(context as unknown as vscode.ExtensionContext)
   const view = fake.treeViews.get('wt.environments')
@@ -247,7 +251,7 @@ describe('activate', () => {
     ])
   })
 
-  it('registers every command that package.json declares, the copy button of the tooltips, and the command of a next step', async () => {
+  it('registers every command that package.json declares, the copy button of the tooltips, and the commands of buttons and links in notifications', async () => {
     const manifest = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8')) as { contributes: { commands: Array<{ command: string }> } }
     fake.configuration.set('wt.path', await fakeWt([]))
     start()
@@ -257,6 +261,7 @@ describe('activate', () => {
       ...manifest.contributes.commands.map(({ command }) => command),
       'wt.copyToClipboard',
       'wt.startSourceProject',
+      'wt.showEnvironment',
     ].sort())
   })
 
@@ -340,6 +345,25 @@ describe('activate', () => {
         element: tree.current(),
         options: { select: true, focus: true },
       },
+    ])
+  })
+
+  it('shows the progress of a reset that runs outside this window, claims it in the global storage, and reveals the environment from its link', async () => {
+    fake.configuration.set('wt.path', await fakeWt([
+      {
+        ...environment,
+        status: 'resetting',
+        startedAt: new Date().toISOString(),
+      },
+    ]))
+    const { view, tree } = start()
+    await vi.waitFor(() => expect(fake.progress).toHaveLength(1))
+    expect(fake.progress[0].messages[0]).toMatch(/^Resetting feature\/login, started outside this window\. \[Show in Sidebar\]\(command:wt\.showEnvironment\?/)
+    expect(await readdir(join(directory, 'storage', 'claims'))).toHaveLength(1)
+    const [node] = await tree.getChildren()
+    await fake.commands.get('wt.showEnvironment')?.((node as EnvironmentNode).repository.commonDir, 'feature/login')
+    expect(view?.revealed.map(({ element, options }) => [element, options?.focus])).toEqual([
+      [node, true],
     ])
   })
 
