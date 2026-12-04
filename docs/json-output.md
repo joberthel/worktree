@@ -60,6 +60,8 @@ One object for the environment:
     {
       "name": "wt-1a2b3c-feature--login-app-1",
       "service": "app",
+      "number": 1,
+      "oneOff": false,
       "state": "running",
       "status": "Up 2 hours (healthy)",
       "hostname": "app.wt-1a2b3c-feature--login.orb.local",
@@ -80,7 +82,7 @@ One object for the environment:
 | `name`, `branch`, `path`, `status`, `projectName` | As for `wt ls`. |
 | `error` | The error of the last failed create or reset, or `null`. |
 | `host` | For a [nested repository](nested-repositories.md), the host worktree as `{ "name", "path" }`. Otherwise `null`. |
-| `containers` | The project's containers in [Compose file order](#container-order): the container `name`, the Compose `service`, the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
+| `containers` | The project's containers in [Compose file order](#container-order): the container `name`, the Compose `service`, the container `number` within its service, which `docker compose exec --index` and `docker compose logs --index` take (`null` for a one-off container and for a container without the Compose label), whether `docker compose run` created it as a one-off container (`oneOff`), the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
 | `volumes` | The cloned volumes, from the volume name in the Compose file to the Docker volume of this environment. |
 
 ## Container order
@@ -89,7 +91,7 @@ One object for the environment:
 
 - The files count in the order they were passed to Compose, so a service that only an override file defines comes after the services of the base file.
 - The services of a file that a Compose file pulls in with `include` count where the `include` stands. `wt` does not follow an `include` whose path uses a variable, such as `${DIR}/compose.yml`, or points to a remote file, such as an OCI artifact or a Git repository. The services of those files come last, with the services the files do not name.
-- The containers of one service come in container number order, then the one-off containers of `docker compose run`.
+- The containers of one service come in the order of their `number`, then the one-off containers of `docker compose run`.
 - Services the files do not name come last, in alphabetical order. When `wt` cannot read the Compose files, for example because they were removed or are larger than 1 MiB, all services are in alphabetical order.
 
 `wt` reads the files that Compose recorded on the containers when it created them. The text output of `wt info` lists the services, domains, and ports in the same order.
