@@ -27,18 +27,33 @@ function linkTarget(opens: 'url' | 'folder', value: string) {
 
 function appendValue(markdown: vscode.MarkdownString, { text, opens, copy }: TooltipValue) {
   if (opens === undefined)
-    markdown.appendText(text)
+    appendPlain(markdown, text)
   else
-    markdown.appendMarkdown('[').appendText(text).appendMarkdown(`](${linkTarget(opens, text)})`)
+    appendPlain(markdown.appendMarkdown('['), text).appendMarkdown(`](${linkTarget(opens, text)})`)
   if (copy !== undefined)
     markdown.appendMarkdown(` [$(copy)](${commandTarget(copyToClipboard, [copy.value ?? text, copy.name])} "Copy ${copy.name}")`)
 }
 
-function appendLine(markdown: vscode.MarkdownString, { icon, label, values }: TooltipLine) {
-  if (icon !== undefined)
+/**
+ * Appends text that shows as it is. The tooltip allows HTML for the colors
+ * of icons, so `<` and `&` must not start markup.
+ */
+function appendPlain(markdown: vscode.MarkdownString, text: string) {
+  return markdown.appendText(text.replaceAll('&', '&amp;').replaceAll('<', '&lt;'))
+}
+
+/** A theme color as the CSS variable that VS Code defines for it. */
+function cssColor(color: string) {
+  return `var(--vscode-${color.replaceAll('.', '-')})`
+}
+
+function appendLine(markdown: vscode.MarkdownString, { icon, iconColor, label, values }: TooltipLine) {
+  if (icon !== undefined && iconColor !== undefined)
+    markdown.appendMarkdown(`<span style="color:${cssColor(iconColor)};">$(${icon})</span> `)
+  else if (icon !== undefined)
     markdown.appendMarkdown(`$(${icon}) `)
   if (label !== undefined)
-    markdown.appendText(`${label}: `)
+    appendPlain(markdown, `${label}: `)
   values.forEach((value, index) => {
     if (index > 0)
       markdown.appendText(' · ')
@@ -55,10 +70,12 @@ function appendLine(markdown: vscode.MarkdownString, { icon, label, values }: To
 export function renderTooltip({ title, sections }: Tooltip) {
   const markdown = new vscode.MarkdownString()
   markdown.supportThemeIcons = true
+  // Only for the colors of icons: all text goes through `appendPlain`.
+  markdown.supportHtml = true
   markdown.isTrusted = {
     enabledCommands: [revealFolder, copyToClipboard],
   }
-  markdown.appendMarkdown('**').appendText(title).appendMarkdown('**\n\n')
+  appendPlain(markdown.appendMarkdown('**'), title).appendMarkdown('**\n\n')
   sections.filter(lines => lines.length > 0).forEach((lines, index) => {
     // A blank line before the rule, so the line above does not become a heading.
     if (index > 0)

@@ -106,7 +106,7 @@ describe('environmentTree', () => {
     const value = markdown(item)
     expect(value).toContain('**feature/login**\n\n')
     expect(value).toContain(`Volumes:&nbsp;db-data${copyButton('wt-1a2b3c-feature--login-0f8e2c1a', 'Docker volume')}  \n`)
-    expect(value).toContain('\n---\n\n$(circle-filled) app:&nbsp;Up&nbsp;2&nbsp;hours&nbsp;\\(healthy\\)')
+    expect(value).toContain('\n---\n\n<span style="color:var(--vscode-testing-iconPassed);">$(circle-filled)</span> app:&nbsp;Up&nbsp;2&nbsp;hours&nbsp;\\(healthy\\)')
     await tree.getChildren(node)
     expect(details).toHaveBeenCalledTimes(1)
   })

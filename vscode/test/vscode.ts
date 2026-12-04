@@ -50,6 +50,7 @@ export class MarkdownString {
   value = ''
   isTrusted?: boolean | { enabledCommands: string[] }
   supportThemeIcons?: boolean
+  supportHtml?: boolean
 
   /**
    * Escapes text as VS Code 1.148 does: theme icons when they are supported,

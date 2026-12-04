@@ -142,7 +142,7 @@
         "command": "wt.openInBrowser",
         "title": "Open in Browser",
         "category": "wt",
-        "icon": "$(link-external)"
+        "icon": "$(globe)"
       },
       {
         "command": "wt.copyUrl",

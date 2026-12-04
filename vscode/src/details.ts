@@ -212,6 +212,7 @@ export function presentContainer(container: Container, label: string, untargeted
 export function containerSummary(container: Container, label: string): TooltipLine {
   return {
     icon: containerIcons[containerKind(container)].id,
+    iconColor: containerIcons[containerKind(container)].color,
     label,
     values: [
       { text: container.status },

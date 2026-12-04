@@ -105,11 +105,11 @@ function retryItem({ id, environment }: RetryNode) {
   return item
 }
 
-/** A service row. One with URLs starts expanded, so they can be clicked right away. */
+/** A service row. One with URLs starts collapsed, so that expanding an environment shows only its services. */
 function serviceItem({ id, container, label, target }: ServiceNode) {
   const presentation = presentContainer(container, label, target === undefined)
   const item = new vscode.TreeItem(presentation.label, container.urls.length > 0
-    ? vscode.TreeItemCollapsibleState.Expanded
+    ? vscode.TreeItemCollapsibleState.Collapsed
     : vscode.TreeItemCollapsibleState.None)
   item.id = id
   item.description = presentation.description
@@ -124,7 +124,6 @@ function serviceItem({ id, container, label, target }: ServiceNode) {
 function urlItem(node: UrlNode) {
   const item = new vscode.TreeItem(node.url, vscode.TreeItemCollapsibleState.None)
   item.id = node.id
-  item.iconPath = new vscode.ThemeIcon('globe')
   item.contextValue = 'url'
   item.tooltip = renderTooltip(urlTooltip(node.service.container.service, node.url))
   item.command = {

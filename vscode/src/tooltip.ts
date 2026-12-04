@@ -16,6 +16,8 @@ export interface TooltipValue {
 export interface TooltipLine {
   /** A codicon at the start of the line. */
   icon?: string
+  /** The theme color of the icon, such as `testing.iconPassed`. */
+  iconColor?: string
   label?: string
   values: TooltipValue[]
 }

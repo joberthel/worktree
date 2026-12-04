@@ -371,6 +371,7 @@ describe('containerSummary', () => {
   it('shows the icon, label, status and ports of a container on one line', () => {
     expect(containerSummary(container({ status: 'Up 1 minute (health: starting)' }), 'app')).toEqual({
       icon: 'circle-filled',
+      iconColor: 'list.warningForeground',
       label: 'app',
       values: [
         { text: 'Up 1 minute (health: starting)' },
