@@ -478,7 +478,7 @@
         },
         {
           "command": "wt.remove",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.failed\\b/ && !(viewItem =~ /\\.operating\\b/)",
+          "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing|failed)\\b/ && !(viewItem =~ /\\.operating\\b/)",
           "group": "inline@4"
         },
         {
