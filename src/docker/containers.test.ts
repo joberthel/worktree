@@ -83,6 +83,8 @@ describe('parsing containers', () => {
         container: {
           name: 'p-web-2',
           service: 'web',
+          number: 2,
+          oneOff: false,
           state: 'running',
           status: 'Up 1 second',
           domains: ['web.orb.local'],
@@ -95,8 +97,6 @@ describe('parsing containers', () => {
             },
           ],
         },
-        number: 2,
-        oneOff: false,
         files: {
           workingDir: '/app',
           configFiles: ['/app/compose.yml', '/app/compose.override.yml'],
@@ -106,26 +106,26 @@ describe('parsing containers', () => {
         container: {
           name: 'bare',
           service: 'bare',
+          number: undefined,
+          oneOff: false,
           state: '',
           status: '',
           domains: [],
           ports: [],
         },
-        number: undefined,
-        oneOff: false,
         files: { workingDir: '', configFiles: [] },
       },
       {
         container: {
           name: 'p-web-run-1a2b3c',
           service: 'web',
+          number: undefined,
+          oneOff: true,
           state: 'exited',
           status: 'Exited (0)\tlong ago',
           domains: [],
           ports: [],
         },
-        number: undefined,
-        oneOff: true,
         files: { workingDir: '', configFiles: [] },
       },
     ])
@@ -175,6 +175,8 @@ describe('listing the containers of a project', () => {
     expect(containers[0]).toEqual({
       name: 'p-web-1',
       service: 'web',
+      number: 1,
+      oneOff: false,
       state: 'running',
       status: 'Up 1 second',
       domains: [],

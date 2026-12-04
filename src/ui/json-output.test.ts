@@ -48,6 +48,8 @@ describe('json output', () => {
         {
           name: 'wt-feature-web-1',
           service: 'web',
+          number: 1,
+          oneOff: false,
           state: 'running',
           status: 'Up 2 minutes',
           domains: ['feature.orb.local'],
@@ -70,6 +72,8 @@ describe('json output', () => {
       {
         name: 'wt-feature-web-1',
         service: 'web',
+        number: 1,
+        oneOff: false,
         state: 'running',
         status: 'Up 2 minutes',
         hostname: 'web.wt-feature.orb.local',
@@ -99,6 +103,8 @@ describe('json output', () => {
         {
           name: 'wt-topic-app-1',
           service: 'app',
+          number: 1,
+          oneOff: false,
           state: 'running',
           status: 'Up 2 minutes',
           ports: [],
@@ -118,6 +124,8 @@ describe('json output', () => {
         {
           name: 'wt-topic-app-1',
           service: 'app',
+          number: 1,
+          oneOff: false,
           state: 'running',
           status: 'Up 2 minutes',
           hostname: null,
@@ -127,6 +135,44 @@ describe('json output', () => {
       ],
       volumes: { db: 'db-clone' },
     })
+  })
+
+  it('reports the number of a container as --index takes it, and none for a one-off container or without the label', () => {
+    const container = {
+      service: 'app',
+      state: 'running',
+      status: 'Up 2 minutes',
+      domains: [],
+      ports: [],
+    }
+    expect(environmentInfoJson({
+      name: 'topic',
+      branch: 'topic',
+      path: '/topic',
+      projectName: 'wt-topic',
+      containers: [
+        {
+          ...container,
+          name: 'wt-topic-app-2',
+          number: 2,
+          oneOff: false,
+        },
+        { ...container, name: 'wt-topic-app-run-3f2a1c9d8e7b', oneOff: true },
+        {
+          ...container,
+          name: 'wt-topic-app-run-0a1b2c3d4e5f',
+          number: 1,
+          oneOff: true,
+        },
+        { ...container, name: 'loose', oneOff: false },
+      ],
+      volumes: {},
+    }).containers.map(({ name, number, oneOff }) => ({ name, number, oneOff }))).toEqual([
+      { name: 'wt-topic-app-2', number: 2, oneOff: false },
+      { name: 'wt-topic-app-run-3f2a1c9d8e7b', number: null, oneOff: true },
+      { name: 'wt-topic-app-run-0a1b2c3d4e5f', number: null, oneOff: true },
+      { name: 'loose', number: null, oneOff: false },
+    ])
   })
 
   it('keeps the host of an attached worktree', () => {

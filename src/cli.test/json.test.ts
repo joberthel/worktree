@@ -28,6 +28,8 @@ describe('cLI JSON output', () => {
         {
           name: 'test-app-1',
           service: 'app',
+          number: 1,
+          oneOff: false,
           state: 'running',
           status: 'Up 1 second',
           domains: [],
@@ -59,6 +61,8 @@ describe('cLI JSON output', () => {
         {
           name: 'test-app-1',
           service: 'app',
+          number: 1,
+          oneOff: false,
           state: 'running',
           status: 'Up 1 second',
           hostname: null,

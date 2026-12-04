@@ -120,21 +120,22 @@ async function checkResetRecovery() {
 /**
  * Checks that wt info lists the containers of feature in the order of the
  * Compose files, with a one-off container after the numbered one of its
- * service, and that on OrbStack the service that comes first in the files
- * gives the main URL: app.feature.orb.local, although admin.feature.orb.local
- * has the same depth and sorts first.
+ * service, and that it reports the number of each container and whether it
+ * is a one-off container. On OrbStack, it also checks that the service that
+ * comes first in the files gives the main URL: app.feature.orb.local,
+ * although admin.feature.orb.local has the same depth and sorts first.
  */
 async function checkServiceOrder() {
-  const services = async () => (JSON.parse(await wt(['info', 'feature', '--format', 'json'])) as { containers: { name: string, service: string }[] }).containers
+  const services = async () => (JSON.parse(await wt(['info', 'feature', '--format', 'json'])) as { containers: { name: string, service: string, number: number | null, oneOff: boolean }[] }).containers
   expect((await services()).map(({ service }) => service)).toEqual(['worker', 'app', 'built', 'admin'])
   await worktreeDocker('feature', 'run', '-d', 'worker', 'sleep', '600')
   const containers = await services()
-  expect(containers.map(({ service }) => service)).toEqual([
-    'worker',
-    'worker',
-    'app',
-    'built',
-    'admin',
+  expect(containers.map(({ service, number, oneOff }) => ({ service, number, oneOff }))).toEqual([
+    { service: 'worker', number: 1, oneOff: false },
+    { service: 'worker', number: null, oneOff: true },
+    { service: 'app', number: 1, oneOff: false },
+    { service: 'built', number: 1, oneOff: false },
+    { service: 'admin', number: 1, oneOff: false },
   ])
   expect(containers[1].name).toMatch(/-worker-run-/)
   await command('docker', ['rm', '--force', containers[1].name], root)

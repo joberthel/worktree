@@ -7,6 +7,7 @@ function container(service: string, state: string, status: string, name = `p-${s
   return {
     name,
     service,
+    oneOff: false,
     state,
     status,
     domains: [],

@@ -49,9 +49,14 @@ export function environmentInfoJson(info: EnvironmentInfo) {
           name: info.host.name,
           path: missing(info.host.path),
         },
-    containers: info.containers.map(({ name, service, state, status, address, ports }) => ({
+    containers: info.containers.map(({ name, service, number, oneOff, state, status, address, ports }) => ({
       name,
       service,
+      // `--index` cannot reach a one-off container, whatever its labels say.
+      number: oneOff
+        ? null
+        : number ?? null,
+      oneOff,
       state,
       status,
       hostname: address?.hostname ?? null,

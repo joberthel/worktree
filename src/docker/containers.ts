@@ -11,6 +11,14 @@ export interface ContainerInfo {
   name: string
   /** Compose service name, or the container name when the label is missing. */
   service: string
+  /**
+   * Number of the container within its service, from
+   * `com.docker.compose.container-number`, as `docker compose exec --index`
+   * and `logs --index` take it. One-off containers have none.
+   */
+  number?: number
+  /** Whether `docker compose run` created the container, from `com.docker.compose.oneoff`. */
+  oneOff: boolean
   /** Docker state such as `running`, `exited`, `created` or `restarting`. */
   state: string
   /** Human-readable status such as `Up 2 hours (healthy)`. */
@@ -23,13 +31,9 @@ export interface ContainerInfo {
   address?: ContainerAddress
 }
 
-/** A container with the Compose labels that decide its place in the list. */
+/** A container with the Compose files that decide its place in the list. */
 export interface ContainerRow {
   container: ContainerInfo
-  /** Number of the container within its service, from `com.docker.compose.container-number`. */
-  number?: number
-  /** Whether `docker compose run` created the container. */
-  oneOff: boolean
   /** The Compose files the container was created from. */
   files: ComposeFiles
 }
@@ -54,15 +58,15 @@ export function parseContainers(output: string): ContainerRow[] {
       container: {
         name,
         service: service || name,
+        number: /^\d+$/.test(number)
+          ? Number(number)
+          : undefined,
+        oneOff: oneOff.toLowerCase() === 'true',
         state: state ?? '',
         status: status.join('\t'),
         domains: parseDomains(domains),
         ports: parsePorts(ports),
       },
-      number: /^\d+$/.test(number)
-        ? Number(number)
-        : undefined,
-      oneOff: oneOff.toLowerCase() === 'true',
       files: parseComposeFiles(workingDir, configFiles),
     }
   })
@@ -76,11 +80,11 @@ export function parseContainers(output: string): ContainerRow[] {
  */
 function sortContainers(rows: readonly ContainerRow[], services: readonly string[]): ContainerInfo[] {
   const position = servicePosition(services)
-  const number = (row: ContainerRow) => row.number ?? Number.MAX_SAFE_INTEGER
+  const number = ({ container }: ContainerRow) => container.number ?? Number.MAX_SAFE_INTEGER
   return [...rows].sort((a, b) =>
     position(a.container.service) - position(b.container.service)
     || a.container.service.localeCompare(b.container.service)
-    || Number(a.oneOff) - Number(b.oneOff)
+    || Number(a.container.oneOff) - Number(b.container.oneOff)
     || number(a) - number(b)
     || a.container.name.localeCompare(b.container.name)).map(({ container }) => container)
 }
