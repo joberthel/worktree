@@ -1,3 +1,4 @@
+import type { AttachedState } from '../state/store.js'
 import type { AttachedTarget } from './attached.js'
 import type { ConfirmationHandler } from './confirmation.js'
 import type { CreateOptions } from './create.js'
@@ -60,6 +61,17 @@ export async function listEnvironments(cwd: string) {
   })))
 }
 
+/**
+ * The setup status of an attached worktree with the step and start of its
+ * running operation: its own until it is ready, then those of its host.
+ */
+function setupState(state: AttachedState, host: { status?: string, step?: string | null, startedAt?: string } | undefined) {
+  const { status, step, startedAt } = state.status !== 'ready'
+    ? state
+    : host ?? {}
+  return { status, step, startedAt }
+}
+
 async function listedEnvironments(cwd: string) {
   const { gitCommonDir } = await repositoryInfo(cwd)
   const states = await new AttachedStore(gitCommonDir).list()
@@ -74,9 +86,7 @@ async function listedEnvironments(cwd: string) {
       name: state.name,
       branch: state.branch,
       path: state.path,
-      status: state.status !== 'ready'
-        ? state.status
-        : host?.status,
+      ...setupState(state, host),
       projectName: host?.projectName ?? '-',
       dockerStatus: host === undefined
         ? 'missing'
@@ -157,9 +167,7 @@ export async function inspectEnvironment(name: string, cwd: string) {
     name: state.name,
     branch: state.branch,
     path: state.path,
-    status: state.status !== 'ready'
-      ? state.status
-      : details.status,
+    ...setupState(state, details),
     error: state.error ?? details.error,
     host: { name: state.host.name, path: host?.path ?? '-' },
   }

@@ -17,6 +17,8 @@ describe('json output', () => {
         branch: 'topic',
         path: '/attached',
         status: null,
+        step: null,
+        startedAt: null,
         dockerStatus: 'missing',
         projectName: null,
         url: null,
@@ -36,6 +38,26 @@ describe('json output', () => {
     ])).toEqual([
       expect.objectContaining({ url: 'https://feature.orb.local' }),
     ])
+  })
+
+  it('reports the step and start of a running operation', () => {
+    const running = {
+      name: 'feature',
+      branch: 'feature',
+      path: '/feature',
+      status: 'creating',
+      step: 'Copying configured files',
+      startedAt: '2026-12-04T10:00:00.000Z',
+      projectName: 'wt-feature',
+    }
+    expect(environmentListJson([
+      { ...running, dockerStatus: 'missing' },
+    ])).toEqual([
+      expect.objectContaining({ status: 'creating', step: 'Copying configured files', startedAt: '2026-12-04T10:00:00.000Z' }),
+    ])
+    expect(environmentInfoJson({ ...running, containers: [], volumes: {} })).toEqual(
+      expect.objectContaining({ status: 'creating', step: 'Copying configured files', startedAt: '2026-12-04T10:00:00.000Z' }),
+    )
   })
 
   it('reports the OrbStack hostname and URLs of a container', () => {
@@ -117,6 +139,8 @@ describe('json output', () => {
       branch: null,
       path: '/topic',
       status: 'failed',
+      step: null,
+      startedAt: null,
       projectName: 'wt-topic',
       error: 'copy failed',
       host: null,

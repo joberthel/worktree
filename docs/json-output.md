@@ -26,6 +26,8 @@ An array with one object per environment, sorted by name. With [`--filter`](comm
     "branch": "feature/login",
     "path": "/code/worktrees/feature--login",
     "status": "ready",
+    "step": null,
+    "startedAt": null,
     "dockerStatus": "running",
     "projectName": "wt-1a2b3c-feature--login",
     "url": "https://feature--login.orb.local"
@@ -39,6 +41,8 @@ An array with one object per environment, sorted by name. With [`--filter`](comm
 | `branch` | The checked-out branch, or `null` for a detached checkout. |
 | `path` | Absolute path to the worktree. |
 | `status` | The setup state of the environment; see [Status](#status). |
+| `step` | While a create, reset or remove runs, its current step, the same text as its progress line, such as `Cloning named Docker volumes (source containers paused)`. Otherwise `null`. See [Running operations](#running-operations). |
+| `startedAt` | While a create, reset or remove runs, when it started, as an ISO 8601 time in UTC such as `2026-12-04T10:15:30.123Z`. Otherwise `null`. |
 | `dockerStatus` | A summary of its containers; see [Docker status](#docker-status). |
 | `projectName` | The Compose project name. |
 | `url` | The main [OrbStack URL](#orbstack-domains) of the environment, or `null`. |
@@ -53,6 +57,8 @@ One object for the environment:
   "branch": "feature/login",
   "path": "/code/worktrees/feature--login",
   "status": "ready",
+  "step": null,
+  "startedAt": null,
   "projectName": "wt-1a2b3c-feature--login",
   "error": null,
   "host": null,
@@ -79,7 +85,7 @@ One object for the environment:
 
 | Field | Value |
 | --- | --- |
-| `name`, `branch`, `path`, `status`, `projectName` | As for `wt ls`. |
+| `name`, `branch`, `path`, `status`, `step`, `startedAt`, `projectName` | As for `wt ls`. |
 | `error` | The error of the last failed create or reset, or `null`. |
 | `host` | For a [nested repository](nested-repositories.md), the host worktree as `{ "name", "path" }`. Otherwise `null`. |
 | `containers` | The project's containers in [Compose file order](#container-order): the container `name`, the Compose `service`, the container `number` within its service, which `docker compose exec --index` and `docker compose logs --index` take (`null` for a one-off container and for a container without the Compose label), whether `docker compose run` created it as a one-off container (`oneOff`), the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
@@ -131,6 +137,17 @@ The text output shows the same as a `Domains` section in `wt info` and a `URL` c
 | `failed` | The last create or reset failed. `error` in `wt info` has the reason. |
 
 Any status other than `ready` can be fixed with `wt reset` or `wt rm`; see [Troubleshooting](troubleshooting.md).
+
+## Running operations
+
+While `wt create`, `wt reset` or `wt rm` runs, the environment has the status `creating`, `resetting` or `removing`, and `step` and `startedAt` describe the operation:
+
+- `step` is the step that started last, the same text as the progress line of the command. It is `null` until the first step after the status was set has started. The text of a step is meant to be shown, not matched: it can change in any release.
+- `startedAt` is when `wt` set the status. A new operation on the same environment, such as a reset after a failed create, gets a new `startedAt`, so you can tell two runs apart.
+- Both are `null` again once the status is `ready` or `failed`. A removed environment disappears from the list.
+- If `wt` is killed during an operation, the status, `step` and `startedAt` of that moment stay until the next `wt reset` or `wt rm`.
+
+For a [nested repository](nested-repositories.md), the fields come from the attached worktree while its own status is not `ready`, and from its host environment otherwise.
 
 ## Docker status
 

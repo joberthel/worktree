@@ -9,6 +9,10 @@ export interface EnvironmentInfo {
   branch: string
   path: string
   status?: string
+  /** Label of the current step of a running create, reset or remove. */
+  step?: string | null
+  /** When that operation started. */
+  startedAt?: string
   projectName: string
   error?: string
   host?: { name: string, path: string }
