@@ -615,7 +615,7 @@
     "screenshots": "node scripts/screenshots/main.mts"
   },
   "devDependencies": {
-    "@types/vscode": "1.93.0",
+    "@types/vscode": "1.146.0",
     "@vitest/coverage-v8": "^5.1.2",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
