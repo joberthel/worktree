@@ -107,6 +107,37 @@ describe.skipIf(!enabled)('attached worktree integration', () => {
       '/srv/plugins/demo/plugin.txt',
     ], pluginWorktree)).toBe('plugin source')
     expect(await wt(['ls'], host)).toMatch(/demo\/feat\/x\s+\(detached\)/)
+    const nested = {
+      repository: plugin,
+      gitCommonDir: join(plugin, '.git'),
+      name: 'feat/x',
+      path: pluginWorktree,
+    }
+    expect(JSON.parse(await wt(['ls', '--format', 'json'], host))).toEqual([
+      expect.objectContaining({ name: 'demo/feat/x', nested }),
+    ])
+    expect(JSON.parse(await wt([
+      'info',
+      'demo/feat/x',
+      '--format',
+      'json',
+    ], host))).toMatchObject({ host: null, nested })
+    expect(JSON.parse(await wt([
+      'start',
+      'demo/feat/x',
+      '--format',
+      'json',
+    ], host))).toMatchObject({ action: 'start', nested })
+    const hostLink = {
+      name: 'demo/feat/x',
+      path: hostWorktree,
+      repository: host,
+      gitCommonDir: join(host, '.git'),
+    }
+    expect(JSON.parse(await wt(['info', 'feat/x', '--format', 'json']))).toMatchObject({ host: hostLink, nested: null })
+    expect(JSON.parse(await wt(['ls', '--format', 'json']))).toEqual([
+      expect.objectContaining({ name: 'feat/x', host: hostLink, nested: null }),
+    ])
     await expect(wt(['rm', 'demo/feat/x', '--force'], host)).rejects.toThrow('Run wt rm feat/x from that repository')
     await expect(wt(['reset', 'demo/feat/x', '--force'], host)).rejects.toThrow('Run wt reset feat/x from that repository')
 

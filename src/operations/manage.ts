@@ -93,10 +93,11 @@ export async function listEnvironments(cwd: string, dockerStatus?: (projectName:
   if (states.length === 0)
     return []
   const status = dockerStatus ?? await dockerStatuses(cwd)
-  return states.map(state => ({
+  return Promise.all(states.map(async state => ({
     ...state,
     dockerStatus: status(state.projectName),
-  }))
+    nested: await listedNestedWorktree(state),
+  })))
 }
 
 /** Reads all Compose containers once and returns a summary lookup by project name. */
@@ -126,7 +127,11 @@ export async function dockerStatuses(cwd: string, timeout?: number) {
 
 export async function inspectEnvironment(name: string, cwd: string) {
   const { state } = await managed(name, cwd)
-  return inspectState(state, cwd)
+  const [details, nested] = await Promise.all([
+    inspectState(state, cwd),
+    listedNestedWorktree(state),
+  ])
+  return { ...details, nested }
 }
 
 export async function inspectState(state: EnvironmentState, cwd: string) {
@@ -201,10 +206,63 @@ export async function runManagedCompose(state: EnvironmentState, action: 'start'
  * changes are checked and its hooks run.
  */
 export async function checkNotHosting(state: EnvironmentState, command: 'rm' | 'reset') {
-  const { attachment } = state
-  if (attachment === undefined || await new AttachedStore(attachment.gitCommonDir).find(attachment.name) === undefined)
+  const nested = await nestedWorktree(state)
+  if (nested === undefined)
     return
-  throw new Error(`Worktree ${state.name} hosts ${attachment.path}. Run wt ${command} ${attachment.name} from that repository instead.`)
+  throw new Error(`Worktree ${state.name} hosts ${nested.path}. Run wt ${command} ${nested.name} from that repository instead.`)
+}
+
+/** The worktree of a nested repository that a host environment runs. */
+export interface NestedWorktree {
+  /** The nested repository's checkout that created the worktree, where `wt rm` and `wt reset` of it run. */
+  repository: string
+  /** The nested repository's Git common directory. */
+  gitCommonDir: string
+  /** The worktree name in the nested repository. */
+  name: string
+  /** The nested checkout inside the host worktree. */
+  path: string
+}
+
+/** The host environment of a worktree of a nested repository, the reverse of {@link NestedWorktree}. */
+export interface HostWorktree {
+  /** The environment name in the host repository. */
+  name: string
+  /** The host worktree, or `-` when its environment is missing. */
+  path: string
+  /** The host repository's main checkout, where `wt` runs for the host environment. */
+  repository: string
+  /** The host repository's Git common directory. */
+  gitCommonDir: string
+}
+
+/**
+ * The worktree of a nested repository that the environment hosts, or
+ * `undefined` when it hosts none or that worktree's state is gone.
+ */
+export async function nestedWorktree(state: EnvironmentState): Promise<NestedWorktree | undefined> {
+  const { attachment } = state
+  if (attachment === undefined)
+    return undefined
+  const nested = await new AttachedStore(attachment.gitCommonDir).find(attachment.name)
+  return nested && {
+    repository: nested.sourceWorktreePath,
+    gitCommonDir: attachment.gitCommonDir,
+    name: nested.name,
+    path: nested.path,
+  }
+}
+
+/**
+ * The nested worktree for `wt ls` and `wt info`. An unreadable state of the
+ * nested worktree is reported on stderr and left out, so it cannot break the
+ * output for the host repository.
+ */
+async function listedNestedWorktree(state: EnvironmentState) {
+  return nestedWorktree(state).catch((error: unknown) => {
+    process.stderr.write(`Skipping the nested worktree of ${state.name}: ${(error as Error).message}\n`)
+    return undefined
+  })
 }
 
 export async function removeEnvironment(name: string, cwd: string, force = false, confirm?: ConfirmationHandler, progress?: ProgressReporter) {

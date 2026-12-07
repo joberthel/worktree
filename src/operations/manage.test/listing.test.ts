@@ -1,7 +1,10 @@
 import type { ManageFixture } from './fixture.js'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import process from 'node:process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { dockerStatuses, inspectEnvironment, listEnvironments, resolveEnvironmentName } from '../manage.js'
+import { AttachedStore } from '../../state/store.js'
+import { checkNotHosting, dockerStatuses, inspectEnvironment, listEnvironments, resolveEnvironmentName } from '../manage.js'
 import { createFixture, removeFixture } from './fixture.js'
 
 const mocks = vi.hoisted(() => ({
@@ -141,6 +144,82 @@ describe('listing managed worktrees', () => {
       { ...state, dockerStatus: `given for ${state.projectName}` },
     ])
     expect(mocks.docker).not.toHaveBeenCalled()
+  })
+
+  it('reports the nested worktree that an environment hosts while its state exists', async () => {
+    const { base, source, state, store } = fixture
+    const plugin = join(base, 'plugin')
+    const attachment = {
+      gitCommonDir: join(plugin, '.git'),
+      name: 'topic',
+      path: join(state.path, 'plugin'),
+    }
+    await store.save({ ...state, attachment })
+    const nested = {
+      repository: plugin,
+      gitCommonDir: attachment.gitCommonDir,
+      name: 'topic',
+      path: attachment.path,
+    }
+    const attached = new AttachedStore(attachment.gitCommonDir)
+    await attached.save({
+      schemaVersion: 1,
+      name: 'topic',
+      path: attachment.path,
+      branch: 'topic',
+      sourceWorktreePath: plugin,
+      configurationPath: null,
+      mountPath: 'plugin',
+      host: {
+        gitCommonDir: join(source, '.git'),
+        repositoryRoot: source,
+        name: 'feature',
+      },
+      status: 'creating',
+    })
+    expect(await listEnvironments(source, () => 'running')).toEqual([
+      expect.objectContaining({ name: 'feature', nested }),
+    ])
+    expect(await inspectEnvironment('feature', source)).toMatchObject({ name: 'feature', nested })
+    await attached.remove('topic')
+    expect((await listEnvironments(source, () => 'running'))[0].nested).toBeUndefined()
+    expect((await inspectEnvironment('feature', source)).nested).toBeUndefined()
+  })
+
+  it('leaves out a nested worktree whose state cannot be read, but still refuses to remove its host', async () => {
+    const { base, source, state, store } = fixture
+    const attachment = {
+      gitCommonDir: join(base, 'plugin', '.git'),
+      name: 'topic',
+      path: join(state.path, 'plugin'),
+    }
+    await store.save({ ...state, attachment })
+    const attached = new AttachedStore(attachment.gitCommonDir)
+    await mkdir(attached.directory, { recursive: true })
+    await writeFile(join(attached.directory, 'topic.json'), '{ not json')
+    const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    expect(await listEnvironments(source, () => 'running')).toEqual([
+      expect.objectContaining({ name: 'feature', nested: undefined }),
+    ])
+    expect((await inspectEnvironment('feature', source)).nested).toBeUndefined()
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining(`Skipping the nested worktree of feature: Invalid attached worktree state in ${join(attached.directory, 'topic.json')}`))
+    await expect(checkNotHosting({ ...state, attachment }, 'rm')).rejects.toThrow('Invalid attached worktree state')
+  })
+
+  it('reports no nested worktree once the nested repository is gone', async () => {
+    const { base, source, state, store } = fixture
+    await store.save({
+      ...state,
+      attachment: {
+        gitCommonDir: join(base, 'deleted', '.git'),
+        name: 'topic',
+        path: join(state.path, 'deleted'),
+      },
+    })
+    const stderr = vi.spyOn(process.stderr, 'write')
+    expect((await listEnvironments(source, () => 'running'))[0].nested).toBeUndefined()
+    expect((await inspectEnvironment('feature', source)).nested).toBeUndefined()
+    expect(stderr).not.toHaveBeenCalled()
   })
 
   it('summarises the containers of each Compose project', async () => {

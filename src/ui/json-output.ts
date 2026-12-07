@@ -1,3 +1,4 @@
+import type { HostWorktree, NestedWorktree } from '../operations/manage.js'
 import type { EnvironmentInfo } from './environment-info.js'
 import { portAddress } from '../docker/ports.js'
 
@@ -17,6 +18,30 @@ export interface ListedEnvironment {
   dockerStatus: string
   projectName: string
   url?: string
+  host?: HostWorktree
+  nested?: NestedWorktree
+}
+
+function hostJson(host: HostWorktree | undefined) {
+  return host === undefined
+    ? null
+    : {
+        name: host.name,
+        path: missing(host.path),
+        repository: host.repository,
+        gitCommonDir: host.gitCommonDir,
+      }
+}
+
+function nestedJson(nested: NestedWorktree | undefined) {
+  return nested === undefined
+    ? null
+    : {
+        repository: nested.repository,
+        gitCommonDir: nested.gitCommonDir,
+        name: nested.name,
+        path: nested.path,
+      }
 }
 
 function missing(value: string | undefined) {
@@ -36,6 +61,8 @@ export function environmentListJson(items: ListedEnvironment[]) {
     dockerStatus: item.dockerStatus,
     projectName: missing(item.projectName),
     url: item.url ?? null,
+    host: hostJson(item.host),
+    nested: nestedJson(item.nested),
   }))
 }
 
@@ -49,12 +76,8 @@ export function environmentInfoJson(info: EnvironmentInfo) {
     startedAt: info.startedAt ?? null,
     projectName: missing(info.projectName),
     error: missing(info.error),
-    host: info.host === undefined
-      ? null
-      : {
-          name: info.host.name,
-          path: missing(info.host.path),
-        },
+    host: hostJson(info.host),
+    nested: nestedJson(info.nested),
     containers: info.containers.map(({ name, service, number, oneOff, state, status, address, ports }) => ({
       name,
       service,

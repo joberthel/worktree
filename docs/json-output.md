@@ -30,7 +30,9 @@ An array with one object per environment, sorted by name. With [`--filter`](comm
     "startedAt": null,
     "dockerStatus": "running",
     "projectName": "wt-1a2b3c-feature--login",
-    "url": "https://feature--login.orb.local"
+    "url": "https://feature--login.orb.local",
+    "host": null,
+    "nested": null
   }
 ]
 ```
@@ -46,6 +48,8 @@ An array with one object per environment, sorted by name. With [`--filter`](comm
 | `dockerStatus` | A summary of its containers; see [Docker status](#docker-status). |
 | `projectName` | The Compose project name. |
 | `url` | The main [OrbStack URL](#orbstack-domains) of the environment, or `null`. |
+| `host` | For a worktree of a [nested repository](nested-repositories.md), its host environment; see [Linked worktrees](#linked-worktrees). Otherwise `null`. |
+| `nested` | For an environment of a host repository that runs a worktree of a [nested repository](nested-repositories.md), that worktree; see [Linked worktrees](#linked-worktrees). Otherwise `null`. |
 
 ## `wt info`
 
@@ -62,6 +66,7 @@ One object for the environment:
   "projectName": "wt-1a2b3c-feature--login",
   "error": null,
   "host": null,
+  "nested": null,
   "containers": [
     {
       "name": "wt-1a2b3c-feature--login-app-1",
@@ -85,11 +90,53 @@ One object for the environment:
 
 | Field | Value |
 | --- | --- |
-| `name`, `branch`, `path`, `status`, `step`, `startedAt`, `projectName` | As for `wt ls`. |
+| `name`, `branch`, `path`, `status`, `step`, `startedAt`, `projectName`, `host`, `nested` | As for `wt ls`. |
 | `error` | The error of the last failed create or reset, or `null`. |
-| `host` | For a [nested repository](nested-repositories.md), the host worktree as `{ "name", "path" }`. Otherwise `null`. |
 | `containers` | The project's containers in [Compose file order](#container-order): the container `name`, the Compose `service`, the container `number` within its service, which `docker compose exec --index` and `docker compose logs --index` take (`null` for a one-off container and for a container without the Compose label), whether `docker compose run` created it as a one-off container (`oneOff`), the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
 | `volumes` | The cloned volumes, from the volume name in the Compose file to the Docker volume of this environment. |
+
+## Linked worktrees
+
+A worktree of a [nested repository](nested-repositories.md) runs inside an environment of its host repository. Each side links to the other: the nested repository lists its worktree with `host`, and the host repository lists the host environment with `nested`. In the host repository, that environment is named `<directory>/<name>`, where `<directory>` is the name of the nested checkout's directory in lowercase, with each run of characters other than letters, digits, `_` and `-` replaced by `-` (such as `swagexample` for `SwagExample`), and `<name>` is the worktree name in the nested repository.
+
+From `wt ls --format json` in the nested repository:
+
+```json
+{
+  "name": "feat/x",
+  "host": {
+    "name": "demo/feat/x",
+    "path": "/code/worktrees/demo--feat--x",
+    "repository": "/code/shop",
+    "gitCommonDir": "/code/shop/.git"
+  },
+  "nested": null
+}
+```
+
+From `wt ls --format json` in the host repository:
+
+```json
+{
+  "name": "demo/feat/x",
+  "host": null,
+  "nested": {
+    "repository": "/code/shop/custom/plugins/demo",
+    "gitCommonDir": "/code/shop/custom/plugins/demo/.git",
+    "name": "feat/x",
+    "path": "/code/worktrees/demo--feat--x/custom/plugins/demo"
+  }
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `name` | The worktree name in the other repository. |
+| `path` | Absolute path to the other worktree: in `host` the host worktree, `null` when the host environment is missing; in `nested` the nested checkout inside the host worktree. |
+| `repository` | Where to run `wt` for the other worktree. In `host`, the host repository's main checkout. In `nested`, a checkout of the nested repository, the one `wt create` ran in. `wt rm <name>` and `wt reset <name>` there change both worktrees; the host repository refuses them. |
+| `gitCommonDir` | The other repository's Git directory that all its worktrees share, as an absolute path with symbolic links resolved. |
+
+`nested` stays set while a removal from the nested repository is incomplete. Its `path` may then no longer exist; retry `wt rm <name>` in `repository`. It is `null` when the nested repository no longer has state for the worktree, for example because its Git directory was deleted.
 
 ## Container order
 
@@ -180,7 +227,7 @@ The worktree's `name` and its absolute `path`, as in [`wt info`](#wt-info). `wt 
 The other commands add the fields of [`wt info`](#wt-info) as they are after the change, so you can read the new ports and URLs without another command:
 
 ```json
-{ "name": "feature/login", "action": "create", "completed": true, "branch": "feature/login", "path": "/code/worktrees/feature--login", "status": "ready", "projectName": "wt-1a2b3c-feature--login", "error": null, "host": null, "containers": [], "volumes": {} }
+{ "name": "feature/login", "action": "create", "completed": true, "branch": "feature/login", "path": "/code/worktrees/feature--login", "status": "ready", "projectName": "wt-1a2b3c-feature--login", "error": null, "host": null, "nested": null, "containers": [], "volumes": {} }
 ```
 
 If the environment cannot be inspected after the change, for example because Docker stopped answering, only `name`, `action` and `completed` are printed, and for `create` also `path` and `projectName`.

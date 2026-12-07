@@ -59,6 +59,7 @@ describe('cLI JSON output', () => {
       projectName: 'test',
       error: null,
       host: null,
+      nested: null,
       containers: [
         {
           name: 'test-app-1',
@@ -128,6 +129,8 @@ describe('cLI JSON output', () => {
         dockerStatus: 'running',
         projectName: 'wt-a',
         url: null,
+        host: null,
+        nested: null,
       },
     ])
   })
@@ -148,6 +151,34 @@ describe('cLI JSON output', () => {
     mocks.inspectEnvironment.mockRejectedValue(new Error('docker went away'))
     await cli('stop', '--format=json')
     expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({ name: 'detected', action: 'stop', completed: true })
+  })
+
+  it('reports the nested worktree of a host environment after a Compose action', async () => {
+    const nested = {
+      repository: '/shop/custom/plugins/demo',
+      gitCommonDir: '/shop/custom/plugins/demo/.git',
+      name: 'topic',
+      path: '/worktrees/demo--topic/custom/plugins/demo',
+    }
+    mocks.inspectEnvironment.mockResolvedValue({
+      name: 'demo/topic',
+      branch: '',
+      path: '/worktrees/demo--topic',
+      projectName: 'wt-demo--topic',
+      nested,
+      containers: [],
+      volumes: {},
+    })
+    await cli('start', 'demo/topic', '--format=json')
+    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toMatchObject({
+      name: 'demo/topic',
+      action: 'start',
+      completed: true,
+      host: null,
+      nested,
+    })
+    await cliAgain('stop', 'demo/topic', '--format=json')
+    expect(JSON.parse(stdout.mock.calls[1][0] as string)).toMatchObject({ action: 'stop', nested })
   })
 
   it('takes the format from WT_FORMAT unless --format is given', async () => {

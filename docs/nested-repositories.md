@@ -64,4 +64,4 @@ From the nested repository:
 - `wt reset` refreshes the host environment and the nested `copy` paths, and runs both sets of hooks again.
 - `wt rm` removes the nested worktree first, then the host worktree and its Docker resources. The nested branch is kept. The confirmation shows how many files in the nested worktree have uncommitted changes.
 
-The host repository lists the host worktree as detached. It refuses `wt rm` and `wt reset` for that worktree, because they would delete the nested worktree or skip its hooks. Run those commands from the nested repository instead.
+The host repository lists the host worktree as detached. It refuses `wt rm` and `wt reset` for that worktree, because they would delete the nested worktree or skip its hooks. Run those commands from the nested repository instead. With `--format json`, `wt ls` and `wt info` in the host repository report the nested worktree and the checkout to run them in as [`nested`](json-output.md#linked-worktrees), and the nested repository reports the host environment as `host`.
