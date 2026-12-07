@@ -53,7 +53,7 @@ describe('environmentTree', () => {
     expect(await tree.getChildren(node)).toEqual([])
   })
 
-  it('describes an environment and expands the one this window has open', async () => {
+  it('describes an environment and starts the one this window has open collapsed', async () => {
     const { tree, details } = await treeFor({
       '/code/shop': [
         environment(),
@@ -66,7 +66,7 @@ describe('environmentTree', () => {
       id: '/code/shop/.git::feature/login',
       description: 'this window',
       accessibilityInformation: { label: 'feature/login, running, this window' },
-      collapsibleState: TreeItemCollapsibleState.Expanded,
+      collapsibleState: TreeItemCollapsibleState.Collapsed,
       contextValue: 'environment.running.path.url.current',
       iconPath: new ThemeIcon('circle-filled', new ThemeColor('testing.iconPassed')),
     })
@@ -74,7 +74,7 @@ describe('environmentTree', () => {
     expect(details).not.toHaveBeenCalled()
   })
 
-  it('collapses the other environments, and one that is being set up has nothing to expand', async () => {
+  it('collapses the other environments too, and one that is being set up has nothing to expand', async () => {
     const { tree, details } = await treeFor({
       '/code/shop': [
         environment(),
