@@ -56,12 +56,12 @@ describe('the row of the main checkout', () => {
     expect(value).toContain('New&nbsp;worktrees&nbsp;copy&nbsp;their&nbsp;volumes&nbsp;from&nbsp;this&nbsp;project.&nbsp;Start&nbsp;runs&nbsp;` docker compose up -d `&nbsp;here.')
   })
 
-  it('starts expanded and says so when this window has the main checkout open, but not a worktree inside it', async () => {
+  it('starts collapsed and says so when this window has the main checkout open, but not a worktree inside it', async () => {
     const inside = environment({ path: '/code/shop/.worktrees/feature--login' })
     const current = await shopTree(mainCheckout(), ['/code/shop/src'], [inside])
     expect(current.tree.getTreeItem(current.node)).toMatchObject({
       description: 'main checkout · this window',
-      collapsibleState: TreeItemCollapsibleState.Expanded,
+      collapsibleState: TreeItemCollapsibleState.Collapsed,
       contextValue: 'main.running.path.current',
     })
     const worktree = await shopTree(mainCheckout(), ['/code/shop/.worktrees/feature--login'], [

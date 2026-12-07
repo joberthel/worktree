@@ -479,9 +479,10 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
   }
 
   /**
-   * The row of the main checkout. It starts expanded when this window has it
-   * open, like an environment, and has nothing to expand without containers
-   * or an error. Its tooltip needs no `wt info`, so it comes with the row.
+   * The row of the main checkout. It is mostly informative, so it starts
+   * collapsed, also when this window has it open, and has nothing to expand
+   * without containers or an error. Its tooltip needs no `wt info`, so it
+   * comes with the row.
    */
   private mainItem(node: MainNode) {
     const current = this.isMainCurrent(node)
@@ -489,9 +490,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     const presentation = presentMain(node.main, current, activity)
     const collapsibleState = mainChildren(node).length === 0
       ? vscode.TreeItemCollapsibleState.None
-      : current
-        ? vscode.TreeItemCollapsibleState.Expanded
-        : vscode.TreeItemCollapsibleState.Collapsed
+      : vscode.TreeItemCollapsibleState.Collapsed
     const item = new vscode.TreeItem(presentation.label, collapsibleState)
     item.id = mainId(node.repository)
     item.description = presentation.description
@@ -542,17 +541,15 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
   }
 
   /**
-   * The environment this window has open starts expanded, and one that is
-   * being set up cannot be expanded, unless it is linked to another
+   * Environments start collapsed, also the one this window has open, and one
+   * that is being set up cannot be expanded, unless it is linked to another
    * worktree. Its tooltip comes from `resolveTreeItem`.
    */
   private environmentItem(node: EnvironmentNode) {
-    const { current, presentation } = this.describe(node)
-    const collapsibleState = !showsDetails(node.environment) && linkOf(node.environment) === undefined
-      ? vscode.TreeItemCollapsibleState.None
-      : current
-        ? vscode.TreeItemCollapsibleState.Expanded
-        : vscode.TreeItemCollapsibleState.Collapsed
+    const { presentation } = this.describe(node)
+    const collapsibleState = showsDetails(node.environment) || linkOf(node.environment) !== undefined
+      ? vscode.TreeItemCollapsibleState.Collapsed
+      : vscode.TreeItemCollapsibleState.None
     const item = new vscode.TreeItem(presentation.label, collapsibleState)
     item.id = environmentId(node)
     item.description = presentation.description
