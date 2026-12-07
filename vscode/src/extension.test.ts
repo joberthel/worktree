@@ -155,7 +155,7 @@ describe('activate', () => {
     await vi.waitFor(async () => expect(await tree.getChildren()).toHaveLength(2))
     expect(fake.contexts.get('wt.cli')).toBe('ready')
     const [main, node] = await tree.getChildren()
-    expect(tree.getTreeItem(main)).toMatchObject({ label: 'main', description: 'main checkout' })
+    expect(tree.getTreeItem(main)).toMatchObject({ label: 'main', description: '' })
     expect(tree.getTreeItem(node).description).toBe('this window')
     expect(await commandLines()).toEqual(['--version --format json', 'ls --format json'])
     expect(await commandLines(true)).toContain('info --main --format json')

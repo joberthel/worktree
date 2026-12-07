@@ -30,7 +30,7 @@ describe('environmentTree', () => {
     expect(item).toMatchObject({
       label: 'shop',
       id: '/code/shop/.git',
-      collapsibleState: TreeItemCollapsibleState.Expanded,
+      collapsibleState: TreeItemCollapsibleState.Collapsed,
       tooltip: '/code/shop\n/code/worktrees/shop',
       contextValue: 'repository',
     })

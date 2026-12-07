@@ -225,3 +225,18 @@ export function registerLinkedCommands(context: LinkedContext): vscode.Disposabl
     vscode.commands.registerCommand(internalCommands.showLinked, async (link: Link) => showLinked(context, link)),
   ]
 }
+
+/** The row that leads to the other worktree of a linked pair below the environment with the row ID `id`, or none. */
+export function linkNodes(node: EnvironmentNode, id: string): LinkNode[] {
+  const link = linkOf(node.environment)
+  return link === undefined
+    ? []
+    : [
+        {
+          kind: 'link',
+          id: `${id}::link`,
+          environment: node,
+          link,
+        },
+      ]
+}

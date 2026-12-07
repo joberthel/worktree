@@ -2,7 +2,7 @@ import type { MainCheckout } from '../cli.js'
 import type { EnvironmentNode, MainNode, ServiceNode } from '../tree.js'
 import { describe, expect, it } from 'vitest'
 import { copyButton, folderLink } from '../../test/tooltips.js'
-import { container, environment, mainCheckout, markdown, treeFor } from '../../test/tree.js'
+import { environment, mainCheckout, markdown, treeFor } from '../../test/tree.js'
 import { FakeMemento, ThemeColor, ThemeIcon, TreeItemCollapsibleState } from '../../test/vscode.js'
 import { StateFilter } from '../filter.js'
 import { EnvironmentTree } from '../tree.js'
@@ -28,8 +28,8 @@ describe('the row of the main checkout', () => {
     expect(item).toMatchObject({
       label: 'main',
       id: '/code/shop/.git:main',
-      description: 'main checkout',
-      accessibilityInformation: { label: 'main, running, main checkout' },
+      description: '',
+      accessibilityInformation: { label: 'main, main checkout, running' },
       collapsibleState: TreeItemCollapsibleState.Collapsed,
       contextValue: 'main.running.path',
       iconPath: new ThemeIcon('circle-filled', new ThemeColor('testing.iconPassed')),
@@ -60,7 +60,7 @@ describe('the row of the main checkout', () => {
     const inside = environment({ path: '/code/shop/.worktrees/feature--login' })
     const current = await shopTree(mainCheckout(), ['/code/shop/src'], [inside])
     expect(current.tree.getTreeItem(current.node)).toMatchObject({
-      description: 'main checkout · this window',
+      description: 'this window',
       collapsibleState: TreeItemCollapsibleState.Collapsed,
       contextValue: 'main.running.path.current',
     })
@@ -69,7 +69,7 @@ describe('the row of the main checkout', () => {
       environment({ name: 'fix/cart', path: null }),
     ])
     expect(worktree.tree.getTreeItem(worktree.node)).toMatchObject({
-      description: 'main checkout',
+      description: '',
       contextValue: 'main.running.path',
     })
   })
@@ -152,27 +152,60 @@ describe('the row of the main checkout', () => {
 })
 
 describe('the row of the main checkout in a filtered view', () => {
-  it('is never hidden', async () => {
-    const { store, operations } = await treeFor({
-      '/code/shop': [
-        environment({ dockerStatus: 'stopped' }),
-      ],
-      '/code/api': [
-        environment({ dockerStatus: 'stopped' }),
-      ],
-    }, [], {}, {
-      '/code/shop': mainCheckout({
-        dockerStatus: 'stopped',
-        containers: [
-          container({ state: 'exited', status: 'Exited (0) 1 hour ago' }),
-        ],
-      }),
-    })
+  const stopped = environment({ dockerStatus: 'stopped' })
+
+  /** A tree over these repositories and main checkouts, filtered to the running rows, which keeps the repositories without one unless told otherwise. */
+  async function filtered(results: Parameters<typeof treeFor>[0], mains: Parameters<typeof treeFor>[3], showsEmptyRepositories = true) {
+    const { store, operations } = await treeFor(results, [], {}, mains)
     const filter = new StateFilter(new FakeMemento())
-    await filter.set(['running'])
+    await filter.set(['running'], showsEmptyRepositories)
     const tree = new EnvironmentTree(store, () => [], operations, filter)
-    const [shop] = await tree.getChildren()
-    expect((await tree.getChildren(shop)).map(({ kind }) => kind)).toEqual(['main'])
+    return { filter, operations, tree }
+  }
+
+  it('is shown while the filter names its state, also the busy state of an operation on it', async () => {
+    const { filter, operations, tree } = await filtered({
+      '/code/shop': [stopped],
+    }, {
+      '/code/shop': mainCheckout(),
+    })
+    expect((await tree.getChildren()).map(({ kind }) => kind)).toEqual(['main'])
+    operations.set(':main:/code/shop', 'stopping')
+    expect(await tree.getChildren()).toEqual([])
+    await filter.set(['busy'])
+    expect((await tree.getChildren()).map(({ kind }) => kind)).toEqual(['main'])
     tree.dispose()
+  })
+
+  it('hides the main checkout in a state that the filter does not name, and then the repository when the filter says so', async () => {
+    const results = {
+      '/code/shop': [stopped],
+      '/code/api': [stopped],
+      '/code/docs': [],
+    }
+    const mains = {
+      '/code/shop': mainCheckout({ dockerStatus: 'stopped' }),
+      '/code/api': mainCheckout({ path: '/code/api', projectDirectory: '/code/api' }),
+      '/code/docs': new Error('wt info --main failed'),
+    }
+    const kept = await filtered(results, mains)
+    const [shop, api, docs] = await kept.tree.getChildren()
+    expect(await kept.tree.getChildren(shop)).toEqual([])
+    expect((await kept.tree.getChildren(api)).map(({ kind }) => kind)).toEqual(['main'])
+    expect(await kept.tree.getChildren(docs)).toMatchObject([
+      { kind: 'error', title: 'wt info --main failed' },
+    ])
+    expect(kept.tree.filtersAll()).toBe(false)
+    const hidden = await filtered(results, mains, false)
+    expect((await hidden.tree.getChildren()).map(node => node.kind === 'repository' && node.state.repository.name)).toEqual(['api', 'docs'])
+  })
+
+  it('counts for whether the filter hides every row', async () => {
+    const { filter, tree } = await filtered({ '/code/shop': [] }, {
+      '/code/shop': mainCheckout({ dockerStatus: 'stopped' }),
+    })
+    expect(tree.filtersAll()).toBe(true)
+    await filter.set(['stopped'])
+    expect(tree.filtersAll()).toBe(false)
   })
 })
