@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { environmentInfoJson, environmentListJson, formatJson } from './json-output.js'
+import { environmentInfoJson, environmentListJson, formatJson, mainCheckoutJson } from './json-output.js'
 
 describe('json output', () => {
   it('maps missing list values to null', () => {
@@ -286,6 +286,102 @@ describe('json output', () => {
       containers: [],
       volumes: {},
     })).toMatchObject({ host: null, nested: expected })
+  })
+})
+
+describe('mainCheckoutJson', () => {
+  it('reports the main checkout with the containers in the shape of wt info', () => {
+    expect(mainCheckoutJson({
+      path: '/shop',
+      branch: 'trunk',
+      projectDirectory: '/shop',
+      projectName: 'shop',
+      configFiles: ['/shop/compose.yml'],
+      dockerStatus: 'running',
+      containers: [
+        {
+          name: 'shop-web-1',
+          service: 'web',
+          number: 1,
+          oneOff: false,
+          state: 'running',
+          status: 'Up 2 minutes',
+          domains: [],
+          ports: [
+            {
+              hostIp: '127.0.0.1',
+              hostPort: 8000,
+              containerPort: 80,
+              protocol: 'tcp',
+            },
+          ],
+        },
+      ],
+    })).toEqual({
+      path: '/shop',
+      branch: 'trunk',
+      projectDirectory: '/shop',
+      projectName: 'shop',
+      configFiles: ['/shop/compose.yml'],
+      dockerStatus: 'running',
+      error: null,
+      containers: [
+        {
+          name: 'shop-web-1',
+          service: 'web',
+          number: 1,
+          oneOff: false,
+          state: 'running',
+          status: 'Up 2 minutes',
+          hostname: null,
+          urls: [],
+          ports: [
+            {
+              hostIp: '127.0.0.1',
+              hostPort: 8000,
+              containerPort: 80,
+              protocol: 'tcp',
+              address: '127.0.0.1:8000',
+            },
+          ],
+        },
+      ],
+    })
+  })
+
+  it('reports a checkout without a project and a detached branch as null', () => {
+    expect(mainCheckoutJson({
+      path: '/shop',
+      projectDirectory: '/shop',
+      configFiles: [],
+      dockerStatus: 'missing',
+      containers: [],
+    })).toEqual({
+      path: '/shop',
+      branch: null,
+      projectDirectory: '/shop',
+      projectName: null,
+      configFiles: [],
+      dockerStatus: 'missing',
+      error: null,
+      containers: [],
+    })
+  })
+
+  it('reports why no project could be picked', () => {
+    expect(mainCheckoutJson({
+      path: '/shop',
+      branch: 'main',
+      projectDirectory: '/shop',
+      configFiles: [],
+      dockerStatus: 'unknown',
+      containers: [],
+      error: 'Multiple Compose projects have containers in /shop: a, b.',
+    })).toMatchObject({
+      projectName: null,
+      dockerStatus: 'unknown',
+      error: 'Multiple Compose projects have containers in /shop: a, b.',
+    })
   })
 })
 

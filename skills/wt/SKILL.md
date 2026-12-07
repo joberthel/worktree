@@ -33,7 +33,7 @@ description: Use the wt CLI to give a task its own Git worktree with an isolated
    wt create login-review --branch origin/feature/login --format json   # existing branch
    ```
 
-   This needs the source Compose project running from the checkout root. If it fails with `no_compose_project`, tell the user that `docker compose up -d` must run in the main checkout first, and ask before you start it.
+   `wt create` copies the volumes of the Compose project of the checkout it runs in (the main checkout when you run it there), so that project must run from the checkout root. `wt info --main --format json` shows the main checkout's project: `projectName` is `null` when it has none yet, and `dockerStatus` tells whether it runs. If `wt create` fails with `no_compose_project`, tell the user that the project must be started in `projectDirectory` first, and ask before you start it: with `docker compose -p <projectName> -f <file>... up -d` using `configFiles` when `projectName` is set, otherwise with `docker compose up -d`.
 
 3. Work in the returned `path`. Edit files there, and run `wt` commands for it by name or from inside it. Use `-w <dir>` to run `wt` as if from another directory.
 

@@ -1,4 +1,5 @@
 import type { ContainerInfo } from '../docker/containers.js'
+import type { MainCheckoutInfo } from '../operations/main-checkout.js'
 import type { HostWorktree, NestedWorktree } from '../operations/manage.js'
 import { portAddress } from '../docker/ports.js'
 import { colorize } from './format-status.js'
@@ -93,14 +94,30 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
           ] as [string, string],
         ]),
   ]
+  const volumes = Object.entries(info.volumes)
+  const volumeWidth = Math.max(0, ...volumes.map(([logical]) => logical.length))
+  return [
+    ...alignFields(fields),
+    '',
+    ...containerSections(info.containers),
+    ...section('Volumes', volumes.map(([logical, volume]) => `${logical.padEnd(volumeWidth)} → ${volume}`)),
+  ].join('\n')
+}
+
+function alignFields(fields: [string, string][]) {
   const labelWidth = Math.max(...fields.map(([label]) => label.length))
-  const names = displayNames(info.containers)
+  return fields.map(([label, value]) => `${label.padEnd(labelWidth)}  ${value}`)
+}
+
+/** The Services, Domains and Ports sections, each followed by an empty line. Domains and Ports only when there are any. */
+function containerSections(containers: ContainerInfo[]) {
+  const names = displayNames(containers)
   const nameWidth = Math.max(0, ...names.map(name => name.length))
-  const services = info.containers.map((container, index) => {
+  const services = containers.map((container, index) => {
     const { icon, variant } = containerIndicator(container)
     return `${colorize(icon, variant)} ${names[index].padEnd(nameWidth)}  ${container.status}`
   })
-  const addresses = info.containers.flatMap((container, index) => container.address === undefined
+  const addresses = containers.flatMap((container, index) => container.address === undefined
     ? []
     : [
         {
@@ -114,16 +131,12 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
   const domains = addresses.flatMap(({ name, values }) => values.map((value, index) => `${(index === 0
     ? name
     : '').padEnd(addressWidth)}  ${value}`))
-  const published = info.containers.flatMap((container, index) => container.ports.map(port => ({ name: names[index], port })))
+  const published = containers.flatMap((container, index) => container.ports.map(port => ({ name: names[index], port })))
   const portWidth = Math.max(0, ...published.map(({ name }) => name.length))
   const ports = published.map(({ name, port }, index) => `${(index > 0 && published[index - 1].name === name
     ? ''
     : name).padEnd(portWidth)}  ${portAddress(port)} → ${port.containerPort}/${port.protocol}`)
-  const volumes = Object.entries(info.volumes)
-  const volumeWidth = Math.max(0, ...volumes.map(([logical]) => logical.length))
   return [
-    ...fields.map(([label, value]) => `${label.padEnd(labelWidth)}  ${value}`),
-    '',
     ...section('Services', services),
     '',
     ...(domains.length
@@ -138,6 +151,41 @@ export function formatEnvironmentInfo(info: EnvironmentInfo) {
           '',
         ]
       : []),
-    ...section('Volumes', volumes.map(([logical, volume]) => `${logical.padEnd(volumeWidth)} → ${volume}`)),
-  ].join('\n')
+  ]
+}
+
+/** Formats `wt info --main`: the main checkout, its Compose project, and the project's services. */
+export function formatMainCheckout(info: MainCheckoutInfo) {
+  const fields: [string, string][] = [
+    ['Main checkout', info.path],
+    ['Branch', info.branch ?? '(detached)'],
+    ...(info.projectDirectory === info.path
+      ? []
+      : [
+          ['Host', info.projectDirectory] as [string, string],
+        ]),
+    ['Compose', info.projectName ?? colorize('none', 'warning')],
+    ...(info.error === undefined
+      ? []
+      : [
+          [
+            'Error',
+            colorize(info.error, 'error'),
+          ] as [string, string],
+        ]),
+  ]
+  if (info.error !== undefined)
+    return alignFields(fields).join('\n')
+  if (info.projectName === undefined) {
+    return [
+      ...alignFields(fields),
+      '',
+      `No Compose project runs in ${info.projectDirectory} yet. Start it with docker compose up -d there.`,
+    ].join('\n')
+  }
+  return [
+    ...alignFields(fields),
+    '',
+    ...containerSections(info.containers),
+  ].join('\n').trimEnd()
 }

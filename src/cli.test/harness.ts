@@ -9,6 +9,7 @@ export interface CommandMocks {
   createEnvironment: Mock
   environmentPath: Mock
   inspectEnvironment: Mock
+  inspectMainCheckout: Mock
   listEnvironmentNames: Mock
   listEnvironments: Mock
   removeEnvironment: Mock
@@ -24,6 +25,7 @@ export function commandMocks(): CommandMocks {
     createEnvironment: vi.fn(),
     environmentPath: vi.fn(),
     inspectEnvironment: vi.fn(),
+    inspectMainCheckout: vi.fn(),
     listEnvironmentNames: vi.fn(),
     listEnvironments: vi.fn(),
     removeEnvironment: vi.fn(),

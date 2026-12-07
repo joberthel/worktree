@@ -1,7 +1,7 @@
 import type { ContainerInfo } from '../docker/containers.js'
 import process from 'node:process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { containerIndicator, formatEnvironmentInfo } from './environment-info.js'
+import { containerIndicator, formatEnvironmentInfo, formatMainCheckout } from './environment-info.js'
 
 function container(service: string, state: string, status: string, name = `p-${service}-1`): ContainerInfo {
   return {
@@ -140,6 +140,85 @@ describe('formatEnvironmentInfo domains', () => {
       '',
       'Volumes  none',
     ])
+  })
+})
+
+describe('formatMainCheckout', () => {
+  it('shows the main checkout and the services, domains and ports of its project', () => {
+    expect(formatMainCheckout({
+      path: '/shop',
+      branch: 'trunk',
+      projectDirectory: '/shop',
+      projectName: 'shop',
+      configFiles: ['/shop/compose.yml'],
+      dockerStatus: 'running',
+      containers: [
+        {
+          ...container('web', 'running', 'Up 1 minute', 'shop-web-1'),
+          ports: [
+            {
+              hostIp: '0.0.0.0',
+              hostPort: 8000,
+              containerPort: 80,
+              protocol: 'tcp',
+            },
+          ],
+          address: {
+            hostname: 'web.shop.orb.local',
+            urls: ['https://shop.orb.local'],
+          },
+        },
+      ],
+    })).toBe([
+      'Main checkout  /shop',
+      'Branch         trunk',
+      'Compose        shop',
+      '',
+      'Services',
+      '  ● web  Up 1 minute',
+      '',
+      'Domains',
+      '  web  https://shop.orb.local',
+      '',
+      'Ports',
+      '  web  localhost:8000 → 80/tcp',
+    ].join('\n'))
+  })
+
+  it('says how to start a project that does not exist yet, in the host checkout of a nested repository', () => {
+    expect(formatMainCheckout({
+      path: '/shop/custom/plugins/demo',
+      projectDirectory: '/shop',
+      configFiles: [],
+      dockerStatus: 'missing',
+      containers: [],
+    })).toBe([
+      'Main checkout  /shop/custom/plugins/demo',
+      'Branch         (detached)',
+      'Host           /shop',
+      'Compose        none',
+      '',
+      'No Compose project runs in /shop yet. Start it with docker compose up -d there.',
+    ].join('\n'))
+  })
+})
+
+describe('formatMainCheckout error', () => {
+  it('shows why no project could be picked, without services', () => {
+    expect(formatMainCheckout({
+      path: '/shop',
+      branch: 'main',
+      projectDirectory: '/shop',
+      configFiles: [],
+      dockerStatus: 'unknown',
+      containers: [],
+      error: 'Multiple Compose projects have containers in /shop: a, b.',
+    })).toBe([
+      'Main checkout  /shop',
+      'Branch         main',
+      'Compose        none',
+      'Error          Multiple Compose projects have containers in /shop: a, b.',
+    ].join('\n'))
   })
 })
 
