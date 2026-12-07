@@ -340,7 +340,7 @@ describe('removing attached worktrees after outside changes', () => {
     ], plugin)
     await mkdir(pluginWorktree)
     await writeFile(join(pluginWorktree, 'keep.txt'), 'mine\n')
-    await expect(removeEnvironment('feat/x', plugin, true)).rejects.toThrow(`Unregistered directory still exists at ${pluginWorktree}. Move it out of the way and retry wt rm feat/x.`)
+    await expect(removeEnvironment('feat/x', plugin, true)).rejects.toThrow(`Unregistered worktree directory still exists at ${pluginWorktree}. Move it out of the way and retry wt rm feat/x.`)
     expect(await readFile(join(pluginWorktree, 'keep.txt'), 'utf8')).toBe('mine\n')
     expect(await hostState()).toMatchObject({ status: 'ready' })
   })

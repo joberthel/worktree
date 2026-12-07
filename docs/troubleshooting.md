@@ -22,7 +22,7 @@
 
 `wt` locks a worktree while `create`, `reset`, `rm`, `start`, `stop` or `restart` changes it. `create` and `reset` also lock the managed worktree they copy from, if there is one. Commands on other worktrees run at the same time. A second command on a busy worktree fails at once with "Worktree … is busy".
 
-`wt` also takes a short repository lock while it registers a new worktree or adds or removes a Git worktree. A command waits up to a minute for it and fails with "Worktree operations are locked" when it is not released in time.
+`wt` also takes a short repository lock while it registers a new worktree, adds a Git worktree, or unregisters one that `wt rm` removes. `wt rm` moves the worktree's directory aside and deletes it after it has released the lock, so removals that run at the same time do not wait for each other's deletes. A command waits up to a minute for the lock and fails with "Worktree operations are locked" when it is not released in time.
 
 Both errors name the lock file and its owner: the PID, the `wt` command, its start time and its host. Usually that command is still running, for example a long `wt create`; retry when it has finished.
 
@@ -60,6 +60,12 @@ With [`volumes.pause_source`](configuration.md#volumespause_source), `wt create`
 docker ps --filter status=paused
 docker unpause <container>...
 ```
+
+## An interrupted removal
+
+When `wt rm` is interrupted or fails, `wt ls` shows the worktree as `removing`. Run `wt rm <name>` again to finish the removal. It also finishes a worktree whose `.git` file is already gone. A directory named `.<directory>.wt-removed` next to the worktrees is the moved-aside directory of an interrupted removal. `wt rm` deletes it when it runs again.
+
+`wt rm` refuses to delete a directory at the worktree's path that Git does not list as a worktree, and a worktree locked with `git worktree lock`. Move the directory out of the way or run `git worktree unlock <path>`, then retry.
 
 ## Reusing the branch of a removed worktree
 
