@@ -66,7 +66,7 @@ export function activate(context: vscode.ExtensionContext) {
     new ContainerEvents(store, view, log),
     new EnvironmentStatus(tree, store),
     new ApplicableCommands(tree),
-    ...registerFilterCommands(filter, view, tree),
+    ...registerFilterCommands(filter, view),
     registerQuickPickCommand({ tree, store }),
     terminalRuns,
     new ExternalOperations({
@@ -96,6 +96,7 @@ export function activate(context: vscode.ExtensionContext) {
       exec,
       choose: async command => chooseEnvironment(tree, command),
       terminals,
+      store,
     }),
     ...registerCreateCommand({
       operations,
@@ -113,7 +114,6 @@ export function activate(context: vscode.ExtensionContext) {
         void store.refresh()
     }),
   )
-  void vscode.commands.executeCommand('setContext', 'wt.cli', 'checking')
   void controller.reload()
 }
 

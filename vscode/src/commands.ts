@@ -1,6 +1,7 @@
 import type { OperationRequest } from './operations.js'
 import type { EnvironmentNode, Node } from './tree.js'
 import * as vscode from 'vscode'
+import { lifecycleWords, mainRequest } from './main-checkout.js'
 import { copyToClipboard } from './markdown.js'
 
 /** How long the status bar confirms a copy. */
@@ -9,7 +10,9 @@ export const copiedMessageTimeout = 3000
 /**
  * Commands of the items in the Worktrees view. VS Code passes them the item's
  * node. The commands of an environment ask for the environment when they run
- * without a node, from the Command Palette.
+ * without a node, from the Command Palette. Some of them act on the row of
+ * the main checkout too: the lifecycle commands, and those that open its
+ * folder.
  */
 export const itemCommands = {
   /** The globe of a service row: opens its first URL. On an environment, opens its URL. */
@@ -76,26 +79,11 @@ export interface CommandContext {
   reveal: (node: EnvironmentNode) => Thenable<void>
 }
 
-/** The operations of wt that the lifecycle commands run, with the words the progress and the row use for them. */
+/** The lifecycle commands and their actions. `lifecycleWords` has the words that the progress and the row use for them. */
 const lifecycle = [
-  {
-    command: itemCommands.start,
-    action: 'start',
-    title: 'Starting',
-    activity: 'starting',
-  },
-  {
-    command: itemCommands.stop,
-    action: 'stop',
-    title: 'Stopping',
-    activity: 'stopping',
-  },
-  {
-    command: itemCommands.restart,
-    action: 'restart',
-    title: 'Restarting',
-    activity: 'restarting',
-  },
+  { command: itemCommands.start, action: 'start' },
+  { command: itemCommands.stop, action: 'stop' },
+  { command: itemCommands.restart, action: 'restart' },
 ] as const
 
 /** The URL of a URL row, the first URL of a service row, or the URL of an environment. */
@@ -169,7 +157,9 @@ async function revealInOS(path: string | undefined) {
 /** Registers the copy button of the tooltips and the commands of the items. */
 export function registerCommands(context: CommandContext): vscode.Disposable[] {
   const register = (command: string, run: (node?: Node) => unknown) => vscode.commands.registerCommand(command, run)
-  const pathOf = async (command: string, node?: Node) => (await environmentOf(node, context.choose, command))?.environment.path ?? undefined
+  const pathOf = async (command: string, node?: Node) => node?.kind === 'main'
+    ? node.main.path
+    : (await environmentOf(node, context.choose, command))?.environment.path ?? undefined
   return [
     vscode.commands.registerCommand(copyToClipboard, async (value?: string, name?: string) => copy(value, name ?? 'value')),
     register(itemCommands.openUrl, async node => openInBrowser(urlOf(node ?? await context.choose(itemCommands.openUrl)))),
@@ -178,7 +168,14 @@ export function registerCommands(context: CommandContext): vscode.Disposable[] {
     register(itemCommands.copyVolumeName, async node => copy(node?.kind === 'volume'
       ? node.volume
       : undefined, 'Docker volume')),
-    ...lifecycle.map(({ command, action, title, activity }) => register(command, async (node) => {
+    ...lifecycle.map(({ command, action }) => register(command, async (node) => {
+      const { title, activity } = lifecycleWords[action]
+      if (node?.kind === 'main') {
+        const request = mainRequest(node, action)
+        if (request !== undefined)
+          await context.operations.run(request)
+        return
+      }
       const target = await environmentOf(node, context.choose, command)
       if (target === undefined)
         return

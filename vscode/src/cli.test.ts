@@ -44,6 +44,17 @@ describe('wt', () => {
     ], '/code/shop')
   })
 
+  it('asks wt info about the main checkout', async () => {
+    const exec = vi.fn<Exec>(async () => ({ stdout: '{"path":"/code/shop","containers":[]}', stderr: '' }))
+    await expect(wtWith(exec).main('/code/worktrees/shop')).resolves.toEqual({ path: '/code/shop', containers: [] })
+    expect(exec).toHaveBeenCalledWith('/usr/local/bin/wt', [
+      'info',
+      '--main',
+      '--format',
+      'json',
+    ], '/code/worktrees/shop')
+  })
+
   it('runs wt with text output, so that WT_FORMAT=json does not change it, and returns what it prints', async () => {
     const exec = vi.fn<Exec>(async () => ({ stdout: 'Worktree  feature/login\n', stderr: '' }))
     await expect(wtWith(exec).text(['info', 'feature/login'], '/code/shop')).resolves.toBe('Worktree  feature/login\n')

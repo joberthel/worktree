@@ -1,5 +1,5 @@
 import type { EnvironmentState, EnvironmentStateKind } from '../../src/environment-state.js'
-import type { Container, Environment, EnvironmentInfo } from './cli.js'
+import type { Container, Environment, EnvironmentInfo, MainCheckout } from './cli.js'
 import type { ComposeTarget } from './details.js'
 import type { EnvironmentPresentation, Icon } from './environments.js'
 import type { Operations } from './operations.js'
@@ -9,10 +9,15 @@ import * as vscode from 'vscode'
 import { itemCommands } from './commands.js'
 import { firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
 import { contains, environmentTooltip, presentEnvironment, shownState, showsDetails } from './environments.js'
+import { mainOperationName, mainTooltip, presentMain } from './main-checkout.js'
 import { renderTooltip } from './markdown.js'
 
 export interface RepositoryNode { kind: 'repository', state: RepositoryState }
 export interface EnvironmentNode { kind: 'environment', repository: Repository, environment: Environment }
+/** The main checkout of a repository, which wt does not manage, and its Compose project. */
+export interface MainNode { kind: 'main', repository: Repository, main: MainCheckout }
+/** What a service belongs to: an environment, or the main checkout. */
+export type ComposeOwner = EnvironmentNode | MainNode
 /** Why `wt ls` failed for a repository, or `wt info` for an environment. */
 export interface ErrorNode { kind: 'error', id: string, title: string, error: Error }
 /** Why the last create or reset of an environment failed. */
@@ -20,10 +25,10 @@ export interface FailureNode { kind: 'failure', id: string, message: string }
 /** The row below the failure of an environment that resets it. */
 export interface RetryNode { kind: 'retry', id: string, environment: EnvironmentNode }
 /**
- * A container of an environment. `target` is where `docker compose logs` and
+ * A container of an environment or of the main checkout. `target` is where `docker compose logs` and
  * `exec` find it, and undefined for a one-off container of `docker compose run`.
  */
-export interface ServiceNode { kind: 'service', id: string, environment: EnvironmentNode, container: Container, label: string, target: ComposeTarget | undefined }
+export interface ServiceNode { kind: 'service', id: string, environment: ComposeOwner, container: Container, label: string, target: ComposeTarget | undefined }
 export interface UrlNode { kind: 'url', id: string, service: ServiceNode, url: string }
 /** The volumes of an environment, as pairs of the name in the Compose file and the Docker volume. */
 export interface VolumesNode { kind: 'volumes', id: string, volumes: Array<[name: string, volume: string]> }
@@ -31,6 +36,7 @@ export interface VolumeNode { kind: 'volume', id: string, name: string, volume: 
 
 export type Node
   = | RepositoryNode
+    | MainNode
     | EnvironmentNode
     | ErrorNode
     | FailureNode
@@ -44,10 +50,6 @@ export type Node
 export interface EnvironmentFilter {
   /** Whether the view shows an environment in this state. */
   matches: (kind: EnvironmentStateKind) => boolean
-  /** Whether the filter hides any state. */
-  readonly active: boolean
-  /** Whether the view keeps the repositories whose environments the filter hides. */
-  readonly showsEmptyRepositories: boolean
   readonly onDidChange: vscode.Event<unknown>
 }
 
@@ -64,6 +66,17 @@ export interface EnvironmentDescription {
 /** The ID of an environment row. Names never contain `:`, so the IDs of the rows below it stay unique. */
 function environmentId({ repository, environment }: EnvironmentNode) {
   return `${repository.commonDir}::${environment.name}`
+}
+
+/** The ID of the row of the main checkout, which no environment row can have, as theirs continue with `::`. */
+function mainId({ commonDir }: Repository) {
+  return `${commonDir}:main`
+}
+
+function ownerId(owner: ComposeOwner) {
+  return owner.kind === 'main'
+    ? mainId(owner.repository)
+    : environmentId(owner)
 }
 
 function themeIcon({ id, color }: Icon) {
@@ -157,18 +170,24 @@ function volumeItem({ id, name, volume }: VolumeNode) {
   return item
 }
 
-/** The rows below an environment: why its setup failed and the row that retries it, its services, and its volumes. */
-function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[] {
-  const id = environmentId(environment)
-  const volumes = Object.entries(info.volumes)
-  const nodes: Node[] = listContainers(info).map(({ container, label, target }) => ({
+/** The service rows of an environment or of the main checkout. */
+function serviceNodes(owner: ComposeOwner, info: Pick<EnvironmentInfo, 'containers' | 'projectName'>): Node[] {
+  const id = ownerId(owner)
+  return listContainers(info).map(({ container, label, target }) => ({
     kind: 'service',
     id: `${id}::service::${container.name}`,
-    environment,
+    environment: owner,
     container,
     label,
     target,
   }))
+}
+
+/** The rows below an environment: why its setup failed and the row that retries it, its services, and its volumes. */
+function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[] {
+  const id = environmentId(environment)
+  const volumes = Object.entries(info.volumes)
+  const nodes = serviceNodes(environment, info)
   if (info.error !== null) {
     nodes.unshift(
       { kind: 'failure', id: `${id}::failure`, message: info.error },
@@ -180,14 +199,31 @@ function detailNodes(environment: EnvironmentNode, info: EnvironmentInfo): Node[
   return nodes
 }
 
+/** The rows below the main checkout: why wt found no project, and the services of the project. */
+function mainChildren(node: MainNode): Node[] {
+  const { main } = node
+  const nodes = serviceNodes(node, main)
+  if (main.error !== null) {
+    nodes.unshift({
+      kind: 'error',
+      id: `${mainId(node.repository)}::no-project`,
+      title: 'No main Compose project',
+      error: new Error(main.error),
+    })
+  }
+  return nodes
+}
+
 /**
  * The environments of the workspace's repositories, grouped by repository when
- * there are several. Below each environment are its services with their URLs,
+ * there are several. Each repository starts with its main checkout, which
+ * `wt info --main` reports, with the services of its Compose project below
+ * it, and which the filter never hides. Below each environment are its services with their URLs,
  * and its volumes. They come from `wt info`, which runs when the environment
  * is expanded or hovered, and the store keeps its result until the next
  * refresh. While this window runs an operation on an environment, its row
- * shows it as busy. A filter can hide the environments in some states, and,
- * if it says so, the repositories without a matching environment.
+ * shows it as busy. A filter can hide the environments in some states, but
+ * neither the main checkouts nor the repositories.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<undefined>()
@@ -213,17 +249,6 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
   /** Whether the filter lets the view show an environment. */
   shows(node: EnvironmentNode) {
     return this.filter?.matches(shownState(node.environment, this.activity(node)).kind) ?? true
-  }
-
-  /**
-   * Whether the filter hides every environment of the workspace: wt has
-   * listed them all without an error, there is at least one, and the filter
-   * shows none.
-   */
-  filtersAll() {
-    const states = this.store.list()
-    return states.some(({ environments = [] }) => environments.length > 0)
-      && states.every(state => this.hidesAll(state))
   }
 
   /** Every environment of the workspace's repositories, in the order of the view, whether the filter shows it or not. */
@@ -268,6 +293,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
    */
   getParent(node: Node): Node | undefined {
     switch (node.kind) {
+      case 'main':
       case 'environment': {
         const states = this.store.list()
         const state = states.find(candidate => candidate.repository.commonDir === node.repository.commonDir)
@@ -294,11 +320,13 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       const states = this.store.list()
       return states.length === 1
         ? this.childrenOf(states[0])
-        : states.filter(state => this.filter?.showsEmptyRepositories !== false || !this.hidesAll(state)).map(state => ({ kind: 'repository', state }))
+        : states.map(state => ({ kind: 'repository', state }))
     }
     switch (node.kind) {
       case 'repository':
         return this.childrenOf(node.state)
+      case 'main':
+        return mainChildren(node)
       case 'environment':
         return this.environmentChildren(node)
       case 'service':
@@ -328,6 +356,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     switch (node.kind) {
       case 'repository':
         return repositoryItem(node.state.repository)
+      case 'main':
+        return this.mainItem(node)
       case 'environment':
         return this.environmentItem(node)
       case 'error':
@@ -373,7 +403,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     return path !== null && this.folders().some(folder => contains(path, folder))
   }
 
-  private childrenOf({ repository, environments = [], error }: RepositoryState): Node[] {
+  private childrenOf({ repository, environments = [], error, main }: RepositoryState): Node[] {
     if (error !== undefined) {
       return [
         {
@@ -384,17 +414,66 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         },
       ]
     }
-    return environments
-      .map((environment): EnvironmentNode => ({ kind: 'environment', repository, environment }))
-      .filter(node => this.shows(node))
+    return [
+      ...this.mainNodes(repository, main),
+      ...environments
+        .map((environment): EnvironmentNode => ({ kind: 'environment', repository, environment }))
+        .filter(node => this.shows(node)),
+    ]
   }
 
-  /** Whether a filter hides the whole repository: wt has listed its environments without an error, and the filter shows none of them. */
-  private hidesAll({ repository, environments, error }: RepositoryState) {
-    return this.filter?.active === true
-      && error === undefined
-      && environments !== undefined
-      && !environments.some(environment => this.shows({ kind: 'environment', repository, environment }))
+  /** The row of the main checkout, or why `wt info --main` failed, once it has answered. */
+  private mainNodes(repository: Repository, main: RepositoryState['main']): Node[] {
+    if (main === undefined)
+      return []
+    return main instanceof Error
+      ? [
+          {
+            kind: 'error',
+            id: `${mainId(repository)}::failed`,
+            title: 'wt info --main failed',
+            error: main,
+          },
+        ]
+      : [
+          { kind: 'main', repository, main },
+        ]
+  }
+
+  /**
+   * Whether this window has the main checkout open: a workspace folder is
+   * inside it, but not inside a worktree, which can be inside the main
+   * checkout too.
+   */
+  private isMainCurrent({ main }: MainNode) {
+    const worktrees = this.environments().flatMap(({ environment: { path } }) => path === null
+      ? []
+      : [path])
+    return this.folders().some(folder => contains(main.path, folder) && !worktrees.some(path => contains(path, folder)))
+  }
+
+  /**
+   * The row of the main checkout. It starts expanded when this window has it
+   * open, like an environment, and has nothing to expand without containers
+   * or an error. Its tooltip needs no `wt info`, so it comes with the row.
+   */
+  private mainItem(node: MainNode) {
+    const current = this.isMainCurrent(node)
+    const activity = this.operations.activity(node.repository, mainOperationName(node.main))
+    const presentation = presentMain(node.main, current, activity)
+    const collapsibleState = mainChildren(node).length === 0
+      ? vscode.TreeItemCollapsibleState.None
+      : current
+        ? vscode.TreeItemCollapsibleState.Expanded
+        : vscode.TreeItemCollapsibleState.Collapsed
+    const item = new vscode.TreeItem(presentation.label, collapsibleState)
+    item.id = mainId(node.repository)
+    item.description = presentation.description
+    item.accessibilityInformation = { label: presentation.accessibilityLabel }
+    item.iconPath = themeIcon(presentation.icon)
+    item.contextValue = presentation.contextValue
+    item.tooltip = renderTooltip(mainTooltip(node.main, activity))
+    return item
   }
 
   /** An environment that is being set up has nothing below it. */

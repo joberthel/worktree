@@ -2,6 +2,7 @@ import type { Environment, EnvironmentInfo, Wt } from './cli.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeOperations } from '../test/operations.js'
 import { copyButton, folderLink } from '../test/tooltips.js'
+import { noMain } from '../test/tree.js'
 import { fake, MarkdownString, resetFake, StatusBarAlignment } from '../test/vscode.js'
 import { EnvironmentStatus, statusPriority } from './status.js'
 import { EnvironmentStore } from './store.js'
@@ -42,6 +43,7 @@ async function setup(folders: string[] = ['/code/worktrees/feature--login'], det
   const store = new EnvironmentStore({
     list: async () => environments,
     info: details,
+    main: noMain,
   })
   store.setRepositories([
     {

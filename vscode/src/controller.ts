@@ -41,7 +41,6 @@ export class Controller implements vscode.Disposable {
   private cli: CliState = 'checking'
   private watchers: vscode.Disposable[] = []
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly subscription: { dispose: () => void }
   private generation = 0
 
   constructor(
@@ -50,7 +49,7 @@ export class Controller implements vscode.Disposable {
     private readonly git: Exec,
     private readonly log: vscode.LogOutputChannel,
   ) {
-    this.subscription = store.onDidChange(() => void setContext('wt.empty', store.empty))
+    void setContext('wt.cli', this.cli)
   }
 
   /** Checks `wt` again and finds the repositories of the current workspace folders. */
@@ -87,7 +86,6 @@ export class Controller implements vscode.Disposable {
   dispose() {
     this.generation++
     this.stopWatching()
-    this.subscription.dispose()
   }
 
   private async checkCli(cwd: string): Promise<CliState> {

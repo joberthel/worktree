@@ -1,6 +1,6 @@
 import type { Context } from '../../test/manifest.js'
 import { describe, expect, it } from 'vitest'
-import { byPosition, environment, here, holds, macOS, manifest, menus, palette, titleOf } from '../../test/manifest.js'
+import { byPosition, environment, here, holds, macOS, menus, palette, titleOf } from '../../test/manifest.js'
 
 describe('command palette', () => {
   it('offers only Refresh Worktrees while the window has no environment', () => {
@@ -122,10 +122,5 @@ describe('quick pick and filter', () => {
       '1_filter': ['Filter by State...'],
       'navigation': ['Create Environment...', 'Clear Filter', 'Refresh Worktrees'],
     })
-  })
-
-  it('offers Clear Filter in the welcome view when the filter hides every environment', () => {
-    const welcome = manifest.contributes.viewsWelcome.find(({ when }) => when === 'wt.allFiltered')
-    expect(welcome?.contents).toContain('[Clear Filter](command:wt.clearFilter)')
   })
 })

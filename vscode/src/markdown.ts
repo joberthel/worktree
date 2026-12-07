@@ -25,8 +25,18 @@ function linkTarget(opens: 'url' | 'folder', value: string) {
       ])
 }
 
-function appendValue(markdown: vscode.MarkdownString, { text, opens, copy }: TooltipValue) {
-  if (opens === undefined)
+/** Appends text as inline code. A code span shows its text as it is, so only a backtick in it needs a longer fence. */
+function appendCode(markdown: vscode.MarkdownString, text: string) {
+  const fence = text.includes('`')
+    ? '``'
+    : '`'
+  markdown.appendMarkdown(`${fence} ${text} ${fence}`)
+}
+
+function appendValue(markdown: vscode.MarkdownString, { text, opens, copy, code }: TooltipValue) {
+  if (code === true)
+    appendCode(markdown, text)
+  else if (opens === undefined)
     appendPlain(markdown, text)
   else
     appendPlain(markdown.appendMarkdown('['), text).appendMarkdown(`](${linkTarget(opens, text)})`)
@@ -47,7 +57,7 @@ function cssColor(color: string) {
   return `var(--vscode-${color.replaceAll('.', '-')})`
 }
 
-function appendLine(markdown: vscode.MarkdownString, { icon, iconColor, label, values }: TooltipLine) {
+function appendLine(markdown: vscode.MarkdownString, { icon, iconColor, label, values, separator = ' · ' }: TooltipLine) {
   if (icon !== undefined && iconColor !== undefined)
     markdown.appendMarkdown(`<span style="color:${cssColor(iconColor)};">$(${icon})</span> `)
   else if (icon !== undefined)
@@ -55,8 +65,8 @@ function appendLine(markdown: vscode.MarkdownString, { icon, iconColor, label, v
   if (label !== undefined)
     appendPlain(markdown, `${label}: `)
   values.forEach((value, index) => {
-    if (index > 0)
-      markdown.appendText(' · ')
+    if (index > 0 && separator !== '')
+      markdown.appendText(separator)
     appendValue(markdown, value)
   })
   markdown.appendMarkdown('  \n')

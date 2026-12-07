@@ -50,8 +50,15 @@ export interface OperationRequest extends ErrorContext {
   repository: Repository
   /** The environment. This window runs one operation per environment at a time. */
   name: string
-  /** The arguments of wt without `--format json`, such as `['stop', 'feature/login']`. */
+  /** The arguments of wt without `--format json`, such as `['stop', 'feature/login']`, or of `program`. */
   args: readonly string[]
+  /**
+   * The program to run instead of wt, such as `docker` for the project of the
+   * main checkout. It gets the arguments as they are and prints no JSON, so
+   * its exit code tells how it went, and the last line it printed on stderr
+   * is its error.
+   */
+  program?: string
   /** The title of the progress notification, such as "Stopping feature/login". */
   title: string
   /** The state the environment is shown in meanwhile, such as "stopping". */
@@ -98,6 +105,8 @@ export const stderrTail = 65_536
 
 interface RunningOperation {
   request: OperationRequest
+  /** Resolves once the operation has ended and its environment has been refreshed. */
+  done: Promise<void>
   process?: OperationProcess
   /** The end of what wt printed on stderr. */
   stderr: string
@@ -144,8 +153,15 @@ export function progressText(line: string) {
     : text.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * The key of the operations on an environment. A name that starts with `:`,
+ * which no worktree name can, names something that repositories share, such
+ * as the project of a main checkout, so it is the key on its own.
+ */
 function keyOf(repository: Repository, name: string) {
-  return `${repository.commonDir}::${name}`
+  return name.startsWith(':')
+    ? name
+    : `${repository.commonDir}::${name}`
 }
 
 /** Splits a stream's text into lines. `end` passes on a last line without a line break. */
@@ -163,6 +179,18 @@ function lineSplitter(onLine: (line: string) => void) {
       buffer = ''
     },
   }
+}
+
+/** How a run of a program other than wt went, from its exit code and the last line it printed on stderr. */
+function programOutcomeOf<T>(code: number | null, lastLine: string, command: string): OperationOutcome<T> {
+  return code === 0
+    ? { status: 'completed', result: undefined as T }
+    : {
+        status: 'failed',
+        error: new Error(lastLine === ''
+          ? `${command} failed.`
+          : lastLine),
+      }
 }
 
 /** How a run of wt that has ended went, from its exit code and output. */
@@ -183,7 +211,9 @@ function outcomeOf<T>(code: number | null, stdout: string, lastLine: string, com
 }
 
 /**
- * Runs the wt commands that change an environment, such as `wt start`. Each
+ * Runs the wt commands that change an environment, such as `wt start`, and
+ * the `docker compose` commands that change the project of a main checkout,
+ * which wt does not manage. Each
  * one gets a cancellable progress notification that shows the last line wt
  * printed on stderr without the drawing of a progress bar, which the
  * notification's own bar replaces, and every such line goes to the wt output
@@ -226,7 +256,14 @@ export class Operations implements vscode.Disposable {
       void vscode.window.showInformationMessage(`${running.request.title} is still in progress.`)
       return { status: 'busy' }
     }
-    const operation: RunningOperation = { request, stderr: '' }
+    let finish!: () => void
+    const operation: RunningOperation = {
+      request,
+      stderr: '',
+      done: new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+    }
     this.running.set(key, operation)
     this.changed.fire(undefined)
     try {
@@ -251,8 +288,21 @@ export class Operations implements vscode.Disposable {
     }
     finally {
       this.running.delete(key)
+      finish()
       this.changed.fire(undefined)
     }
+  }
+
+  /**
+   * Waits for the operation that this window runs on an environment, if any,
+   * to end. Resolves with whether one ran.
+   */
+  async settled(repository: Repository, name: string) {
+    const running = this.running.get(keyOf(repository, name))
+    if (running === undefined)
+      return false
+    await running.done
+    return true
   }
 
   /**
@@ -281,11 +331,13 @@ export class Operations implements vscode.Disposable {
   }
 
   private async execute<T>(operation: RunningOperation, progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken) {
-    const { args, repository } = operation.request
+    const { args, repository, program } = operation.request
     const cwd = operation.request.cwd ?? repository.cwd
-    const executable = this.executable()
+    const executable = program ?? this.executable()
     const command = [executable, ...args].join(' ')
-    const fullArgs = [...args, '--format', 'json']
+    const fullArgs = program === undefined
+      ? [...args, '--format', 'json']
+      : args
     this.log.info(`${[executable, ...fullArgs].join(' ')} (in ${cwd})`)
     return new Promise<OperationOutcome<T>>((resolve) => {
       let child: OperationProcess
@@ -332,15 +384,18 @@ export class Operations implements vscode.Disposable {
       })
       child.on('error', error => settle({
         status: 'failed',
-        error: error.code === 'ENOENT' || error.code === 'EACCES'
+        error: program === undefined && (error.code === 'ENOENT' || error.code === 'EACCES')
           ? new WtNotFoundError(executable)
           : error,
       }))
       child.on('close', (code) => {
         lines.end()
-        settle(token.isCancellationRequested && code !== 0
-          ? { status: 'cancelled' }
-          : outcomeOf<T>(code, stdout, lastLine, command))
+        if (token.isCancellationRequested && code !== 0)
+          settle({ status: 'cancelled' })
+        else if (program === undefined)
+          settle(outcomeOf<T>(code, stdout, lastLine, command))
+        else
+          settle(programOutcomeOf<T>(code, lastLine, command))
       })
     })
   }

@@ -2,6 +2,7 @@ import type { Exec, Wt } from './cli.js'
 import type { ChooseEnvironment } from './commands.js'
 import type { ErrorContext, OperationOutcome, OperationRequest, Operations } from './operations.js'
 import type { MainWorktree, Repository } from './repositories.js'
+import type { EnvironmentStore } from './store.js'
 import type { EnvironmentTerminals } from './terminals.js'
 import type { EnvironmentNode, Node } from './tree.js'
 import { basename } from 'node:path'
@@ -9,6 +10,7 @@ import * as vscode from 'vscode'
 import { WtError } from './cli.js'
 import { environmentOf, internalCommands, itemCommands } from './commands.js'
 import { contains } from './environments.js'
+import { mainCheckoutOf, mainRequest } from './main-checkout.js'
 import { findCheckoutRoot, findMainWorktree } from './repositories.js'
 
 /*
@@ -33,6 +35,8 @@ export interface DestructiveContext {
   /** Asks for the environment that a command run without a row, such as from the Command Palette, acts on. */
   choose: ChooseEnvironment
   terminals: Pick<EnvironmentTerminals, 'run'>
+  /** What `wt info --main` reported, to start the project of a main checkout as its row does. */
+  store: Pick<EnvironmentStore, 'list'>
 }
 
 /** The confirm buttons of the dialogs. VS Code adds Cancel. */
@@ -254,10 +258,21 @@ async function unlock(context: DestructiveContext, node: EnvironmentNode, cause?
 
 /**
  * Starts the Compose project that wt copies volumes from, for an error
- * `no_compose_project`: runs `docker compose up -d` in a terminal at the top
- * level of the checkout that wt ran in, where wt looks for the project.
+ * `no_compose_project`. When wt ran in the main checkout, it starts its
+ * project as Start of its row does, which pins the project and shows it as
+ * busy meanwhile. Otherwise it runs `docker compose up -d` in a terminal at
+ * the top level of the checkout that wt ran in, where wt looks for the
+ * project.
  */
 async function startSourceProject(context: DestructiveContext, repository: Repository, folder: string) {
+  const state = context.store.list().find(candidate => candidate.repository.commonDir === repository.commonDir)
+  const main = state === undefined
+    ? undefined
+    : mainCheckoutOf(state, folder)
+  if (main !== undefined) {
+    await context.operations.run(mainRequest({ kind: 'main', repository, main }, 'start'))
+    return
+  }
   const cwd = await findCheckoutRoot(folder, context.exec) ?? folder
   context.terminals.run({
     repository,

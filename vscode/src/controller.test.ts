@@ -2,6 +2,7 @@ import type * as vscode from 'vscode'
 import type { Environment, Exec, Wt } from './cli.js'
 import { homedir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { noMain } from '../test/tree.js'
 import { fake, FakeLog, folder, resetFake } from '../test/vscode.js'
 import { WtError, WtNotFoundError } from './cli.js'
 import { Controller, refreshDelay } from './controller.js'
@@ -30,6 +31,7 @@ function setup({ version = async () => '1.6.0', list = async () => [], commonDir
   const store = new EnvironmentStore({
     list: listEnvironments,
     info: async () => Promise.reject(new Error('wt info was not expected')),
+    main: noMain,
   })
   const git = vi.fn(exec)
   const log = new FakeLog()
@@ -75,19 +77,12 @@ describe('controller', () => {
     await controller.reload()
     expect(fake.contexts.get('wt.cli')).toBe('ready')
     expect(fake.contexts.get('wt.repositories')).toBe(1)
-    expect(fake.contexts.get('wt.empty')).toBe(false)
     expect(list).toHaveBeenCalledWith('/code/shop')
     expect(store.list()[0].environments).toEqual([environment])
     expect(controller.folders).toEqual(['/code/shop', '/code/worktrees/feature--login'])
     expect(fake.watchers.map(watcher => [watcher.pattern.base.fsPath, watcher.pattern.pattern])).toEqual([
       ['/code/shop/.git', 'wt/**'],
     ])
-  })
-
-  it('tells the welcome view when the workspace has no environments', async () => {
-    const { controller } = setup()
-    await controller.reload()
-    expect(fake.contexts.get('wt.empty')).toBe(true)
   })
 
   it('reports a wt that cannot be started', async () => {
@@ -193,7 +188,7 @@ describe('controller', () => {
     dispose = () => controller.dispose()
     await controller.reload()
     expect(store.list()).toEqual([])
-    expect(fake.contexts.has('wt.cli')).toBe(false)
+    expect(fake.contexts.get('wt.cli')).toBe('checking')
   })
 
   it('runs wt ls again when wt is ready and starts over when it was not', async () => {

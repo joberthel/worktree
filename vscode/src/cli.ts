@@ -106,6 +106,25 @@ export interface EnvironmentInfo {
   volumes: Record<string, string>
 }
 
+/** The main checkout of a repository and its Compose project, as `wt info --main --format json` reports them. */
+export interface MainCheckout {
+  /** The main checkout, which wt does not manage. */
+  path: string
+  /** Its checked-out branch, or null when it is detached. */
+  branch: string | null
+  /** Where the Compose project runs: the main checkout, or for a nested repository the host checkout. */
+  projectDirectory: string
+  /** The Compose project, or null when it has no containers yet or several projects have. */
+  projectName: string | null
+  /** The Compose files the project was created with, which `docker compose up` needs to start the same project. */
+  configFiles: string[]
+  /** A summary of its containers, as in `wt ls`: `missing` without a project, `unknown` with several. */
+  dockerStatus: string
+  /** Why no project could be picked, such as when several projects have containers in the directory. */
+  error: string | null
+  containers: Container[]
+}
+
 /** The value of a JSON text, or undefined when it is not JSON. */
 export function parseJson(text: string): unknown {
   try {
@@ -182,6 +201,11 @@ export class Wt {
   /** Runs `wt info` for an environment. wt only accepts names that do not start with `-`. */
   async info(name: string, cwd: string) {
     return this.json<EnvironmentInfo>(['info', name], cwd)
+  }
+
+  /** Runs `wt info --main`, which reports the main checkout of the repository of `cwd`. */
+  async main(cwd: string) {
+    return this.json<MainCheckout>(['info', '--main'], cwd)
   }
 
   /** Runs wt and resolves with its stdout, or rejects with the error it reported. */
