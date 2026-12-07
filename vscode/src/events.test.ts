@@ -54,6 +54,7 @@ function event(project: string, action = 'start', workingDir = `/code/worktrees/
 function repository(name: string): Repository {
   return {
     commonDir: `/code/${name}/.git`,
+    realCommonDir: `/code/${name}/.git`,
     name,
     cwd: `/code/${name}`,
     folders: [`/code/${name}`],

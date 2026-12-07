@@ -33,9 +33,11 @@ function appendCode(markdown: vscode.MarkdownString, text: string) {
   markdown.appendMarkdown(`${fence} ${text} ${fence}`)
 }
 
-function appendValue(markdown: vscode.MarkdownString, { text, opens, copy, code }: TooltipValue) {
+function appendValue(markdown: vscode.MarkdownString, { text, opens, command, copy, code }: TooltipValue) {
   if (code === true)
     appendCode(markdown, text)
+  else if (command !== undefined)
+    appendPlain(markdown.appendMarkdown('['), text).appendMarkdown(`](${commandTarget(command.id, command.args)})`)
   else if (opens === undefined)
     appendPlain(markdown, text)
   else
@@ -75,15 +77,21 @@ function appendLine(markdown: vscode.MarkdownString, { icon, iconColor, label, v
 /**
  * Renders a tooltip as Markdown. Links and copy buttons are useful, and they
  * also keep the hover open when the mouse moves onto it: VS Code closes a
- * hover without a link as soon as the mouse leaves the tree item.
+ * hover without a link as soon as the mouse leaves the tree item. Only the
+ * commands of its links and buttons may run from it.
  */
 export function renderTooltip({ title, sections }: Tooltip) {
   const markdown = new vscode.MarkdownString()
   markdown.supportThemeIcons = true
   // Only for the colors of icons: all text goes through `appendPlain`.
   markdown.supportHtml = true
+  const commands = sections.flat().flatMap(({ values }) => values.flatMap(({ command }) => command === undefined
+    ? []
+    : [command.id]))
   markdown.isTrusted = {
-    enabledCommands: [revealFolder, copyToClipboard],
+    enabledCommands: [
+      ...new Set([revealFolder, copyToClipboard, ...commands]),
+    ],
   }
   appendPlain(markdown.appendMarkdown('**'), title).appendMarkdown('**\n\n')
   sections.filter(lines => lines.length > 0).forEach((lines, index) => {

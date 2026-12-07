@@ -53,6 +53,34 @@ export interface Environment {
   dockerStatus: string
   projectName: string | null
   url: string | null
+  /** For a worktree of a nested repository, its host environment. Otherwise null. */
+  host?: HostLink | null
+  /** For a host environment, the worktree of a nested repository that it runs. Otherwise null. */
+  nested?: NestedLink | null
+}
+
+/** The host environment of a worktree of a nested repository, as `wt ls` and `wt info` report it. */
+export interface HostLink {
+  /** The environment name in the host repository. */
+  name: string
+  /** The host worktree, or null when its environment is missing. */
+  path: string | null
+  /** The host repository's main checkout, where wt runs for the host environment. */
+  repository: string
+  /** The host repository's shared Git directory, with symbolic links resolved. */
+  gitCommonDir: string
+}
+
+/** The worktree of a nested repository that a host environment runs, as `wt ls` and `wt info` report it. */
+export interface NestedLink {
+  /** The checkout of the nested repository that `wt create` ran in, where `wt rm` and `wt reset` of the worktree run. */
+  repository: string
+  /** The nested repository's shared Git directory, with symbolic links resolved. */
+  gitCommonDir: string
+  /** The worktree name in the nested repository. */
+  name: string
+  /** The nested checkout inside the host worktree. */
+  path: string
 }
 
 /** A container port that is published on the host, as `wt info --format json` reports it. */
@@ -99,8 +127,6 @@ export interface EnvironmentInfo {
   projectName: string | null
   /** Why the last create or reset failed. */
   error: string | null
-  /** The host worktree of an environment that runs inside another checkout. */
-  host: { name: string, path: string | null } | null
   containers: Container[]
   /** The cloned volumes, from the volume name in the Compose file to the Docker volume. */
   volumes: Record<string, string>

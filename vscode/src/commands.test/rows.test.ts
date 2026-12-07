@@ -8,6 +8,7 @@ const environment: EnvironmentNode = {
   kind: 'environment',
   repository: {
     commonDir: '/code/shop/.git',
+    realCommonDir: '/code/shop/.git',
     name: 'shop',
     cwd: '/code/shop',
     folders: ['/code/shop'],

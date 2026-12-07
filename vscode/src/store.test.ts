@@ -7,6 +7,7 @@ import { EnvironmentStore } from './store.js'
 function repository(name: string): Repository {
   return {
     commonDir: `/code/${name}/.git`,
+    realCommonDir: `/code/${name}/.git`,
     name,
     cwd: `/code/${name}`,
     folders: [`/code/${name}`],
@@ -311,7 +312,6 @@ describe('environmentStore info', () => {
       status: 'ready',
       projectName: `wt-${name}`,
       error: null,
-      host: null,
       containers: [],
       volumes: {},
     }

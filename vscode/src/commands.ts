@@ -67,6 +67,8 @@ export const internalCommands = {
   startSourceProject: 'wt.startSourceProject',
   /** Shows an environment in the Worktrees view. It takes the shared Git directory of the repository and the name, so a link in a notification can run it. */
   showEnvironment: 'wt.showEnvironment',
+  /** Shows the other worktree of a linked pair in the Worktrees view. It takes the link, so a link in a hover can run it. */
+  showLinked: 'wt.showLinked',
 } as const
 
 /** What the commands of an environment need from the rest of the extension. */

@@ -15,6 +15,7 @@ import { MarkdownString } from './vscode.js'
 export function repository(name: string): Repository {
   return {
     commonDir: `/code/${name}/.git`,
+    realCommonDir: `/code/${name}/.git`,
     name,
     cwd: `/code/${name}`,
     folders: [`/code/${name}`, `/code/worktrees/${name}`],
@@ -65,7 +66,6 @@ export function info(overrides: Partial<EnvironmentInfo> = {}): EnvironmentInfo 
     status: 'ready',
     projectName: 'wt-1a2b3c-feature--login',
     error: null,
-    host: null,
     containers: [
       container(),
       container({

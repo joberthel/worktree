@@ -7,6 +7,7 @@ import process from 'node:process'
 import * as vscode from 'vscode'
 import { parseJson, reportedError, WtError, WtNotFoundError } from './cli.js'
 import { internalCommands, itemCommands } from './commands.js'
+import { counterpart } from './linked.js'
 
 /** The parts of a child process the runner uses. */
 export interface OperationProcess {
@@ -223,6 +224,8 @@ function outcomeOf<T>(code: number | null, stdout: string, lastLine: string, com
  * the output, and the environment is refreshed afterwards.
  * Cancelling ends wt, which stops cleanly. While an operation runs on an
  * environment, the views show it as busy, and no other operation on it starts.
+ * wt changes both worktrees of a linked pair at once, so an operation on one
+ * of them counts for the other too.
  */
 export class Operations implements vscode.Disposable {
   private readonly running = new Map<string, RunningOperation>()
@@ -234,28 +237,34 @@ export class Operations implements vscode.Disposable {
   constructor(
     /** The wt executable, read for each operation. */
     private readonly executable: () => string,
-    private readonly store: Pick<EnvironmentStore, 'refreshEnvironments'>,
+    /** Refreshes an environment after an operation, and lists the environments, to find the worktree that is linked to one. */
+    private readonly store: Pick<EnvironmentStore, 'refreshEnvironments' | 'list'>,
     private readonly log: vscode.LogOutputChannel,
     private readonly spawnProcess: SpawnOperation = spawnProgram,
   ) {}
 
-  /** What this window is doing to an environment, such as "stopping", or undefined. */
+  /** What this window is doing to an environment or to the worktree linked to it, such as "stopping", or undefined. */
   activity(repository: Repository, name: string): string | undefined {
-    return this.running.get(keyOf(repository, name))?.request.activity
+    return this.runningFor(repository, name)?.request.activity
   }
 
   /**
    * Runs `wt <args> --format json` for the environment and resolves with how
-   * it ended, once the environment has been refreshed. It shows errors
+   * it ended, once the environment and the worktree linked to it have been
+   * refreshed. It shows errors
    * itself, so callers only handle what they need from the outcome.
    */
   async run<T>(request: OperationRequest): Promise<OperationOutcome<T>> {
     const key = keyOf(request.repository, request.name)
-    const running = this.running.get(key)
+    const running = this.runningFor(request.repository, request.name)
     if (running !== undefined) {
       void vscode.window.showInformationMessage(`${running.request.title} is still in progress.`)
       return { status: 'busy' }
     }
+    // wt changes the worktree linked to the environment too, which may be gone afterwards.
+    const linked = request.name.startsWith(':')
+      ? undefined
+      : counterpart(this.store.list(), request.repository, request.name)
     let finish!: () => void
     const operation: RunningOperation = {
       request,
@@ -276,7 +285,12 @@ export class Operations implements vscode.Disposable {
         const { find } = request
         if (find === undefined)
           this.report(operation, outcome, request)
-        await this.store.refreshEnvironments(request.repository.commonDir, [request.name])
+        await Promise.all([
+          this.store.refreshEnvironments(request.repository.commonDir, [request.name]),
+          linked === undefined
+            ? undefined
+            : this.store.refreshEnvironments(linked.repository.commonDir, [linked.environment.name]),
+        ])
         if (find !== undefined) {
           this.report(operation, outcome, {
             ...request,
@@ -328,6 +342,21 @@ export class Operations implements vscode.Disposable {
     for (const { process } of this.running.values())
       process?.kill()
     this.changed.dispose()
+  }
+
+  /**
+   * The operation that runs on an environment, or else on the worktree that
+   * is linked to it, which wt changes too. The project of a main checkout
+   * has no linked worktree.
+   */
+  private runningFor(repository: Repository, name: string) {
+    const own = this.running.get(keyOf(repository, name))
+    if (own !== undefined || name.startsWith(':'))
+      return own
+    const linked = counterpart(this.store.list(), repository, name)
+    return linked === undefined
+      ? undefined
+      : this.running.get(keyOf(linked.repository, linked.environment.name))
   }
 
   private async execute<T>(operation: RunningOperation, progress: vscode.Progress<{ message?: string }>, token: vscode.CancellationToken) {

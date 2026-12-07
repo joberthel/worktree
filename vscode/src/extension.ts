@@ -1,4 +1,5 @@
 import type { Exec } from './cli.js'
+import type { EnvironmentNode } from './tree.js'
 import { join } from 'node:path'
 import * as vscode from 'vscode'
 import { Claims } from './claims.js'
@@ -12,6 +13,7 @@ import { ExternalOperations } from './external.js'
 import { registerFilterCommands, revealer, StateFilter } from './filter.js'
 import { InfoDocuments } from './info-documents.js'
 import { registerInspectCommands } from './inspect.js'
+import { registerLinkedCommands } from './linked.js'
 import { Operations } from './operations.js'
 import { registerQuickPickCommand } from './quick-pick.js'
 import { EnvironmentStatus } from './status.js'
@@ -41,6 +43,26 @@ function configuredExecutable() {
     : path
 }
 
+/**
+ * Registers Refresh Worktrees, finds the repositories again when the
+ * workspace folders or the `wt.path` setting change, and refreshes when the
+ * window gets the focus.
+ */
+function registerRefresh(controller: Controller, store: EnvironmentStore) {
+  return [
+    vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('wt.path'))
+        void controller.reload()
+    }),
+    vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused)
+        void store.refresh()
+    }),
+  ]
+}
+
 export function activate(context: vscode.ExtensionContext) {
   const log = vscode.window.createOutputChannel('wt', { log: true })
   const exec = loggedExec(log)
@@ -55,6 +77,7 @@ export function activate(context: vscode.ExtensionContext) {
   const documents = new InfoDocuments(wt)
   const terminalRuns = new TerminalRuns(configuredExecutable)
   const reveal = revealer(filter, tree, view)
+  const show = async (node: EnvironmentNode) => reveal(node, { select: true, focus: true })
   context.subscriptions.push(
     log,
     controller,
@@ -75,13 +98,13 @@ export function activate(context: vscode.ExtensionContext) {
       terminals: terminalRuns,
       claims: new Claims(join(context.globalStorageUri.fsPath, 'claims'), log),
       workspace: controller,
-      reveal: async node => reveal(node, { select: true, focus: true }),
+      wt,
+      reveal: show,
     }),
-    vscode.commands.registerCommand('wt.refresh', async () => controller.refresh()),
     ...registerCommands({
       operations,
       choose: async command => chooseEnvironment(tree, command),
-      reveal: async node => reveal(node, { select: true, focus: true }),
+      reveal: show,
     }),
     ...registerInspectCommands({
       choose: async command => chooseEnvironment(tree, command),
@@ -98,21 +121,14 @@ export function activate(context: vscode.ExtensionContext) {
       terminals,
       store,
     }),
+    ...registerLinkedCommands({ store, reveal: show }),
     ...registerCreateCommand({
       operations,
       store,
       exec,
       reveal: async node => reveal(node, { select: true, focus: false }),
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => void controller.reload()),
-    vscode.workspace.onDidChangeConfiguration((event) => {
-      if (event.affectsConfiguration('wt.path'))
-        void controller.reload()
-    }),
-    vscode.window.onDidChangeWindowState((state) => {
-      if (state.focused)
-        void store.refresh()
-    }),
+    ...registerRefresh(controller, store),
   )
   void controller.reload()
 }

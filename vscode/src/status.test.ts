@@ -29,7 +29,6 @@ function info(overrides: Partial<EnvironmentInfo> = {}): EnvironmentInfo {
     status: 'failed',
     projectName: 'wt-1a2b3c-feature--login',
     error: 'worktree.after_create hook failed (1): npm ERR! missing script: seed',
-    host: null,
     containers: [],
     volumes: {},
     ...overrides,
@@ -48,6 +47,7 @@ async function setup(folders: string[] = ['/code/worktrees/feature--login'], det
   store.setRepositories([
     {
       commonDir: '/code/shop/.git',
+      realCommonDir: '/code/shop/.git',
       name: 'shop',
       cwd: '/code/shop',
       folders: ['/code/shop'],
