@@ -24,6 +24,8 @@ updates:
       - dependency-name: typescript
         versions:
           - ~7.0.0
+      # Matches engines.vscode in vscode/package.json; vsce refuses a newer one.
+      - dependency-name: '@types/vscode'
 
   - package-ecosystem: github-actions
     directory: /
