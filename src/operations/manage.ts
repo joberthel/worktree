@@ -110,19 +110,24 @@ export async function dockerStatuses(cwd: string, timeout?: number) {
     '--format',
     '{{.Label "com.docker.compose.project"}}\t{{.State}}\t{{.Status}}',
   ], cwd, { timeout })
-  const rows = output.split('\n').map(row => row.split('\t'))
-  return (projectName: string) => {
-    const statuses = rows.filter(([project]) => project === projectName)
-    const finished = statuses.filter(([, status, detail]) => status === 'exited' && detail?.startsWith('Exited (0)')).length
-    const running = statuses.some(([, status]) => status === 'running')
-    return statuses.length === 0
-      ? 'missing'
-      : finished === statuses.length
-        ? 'finished'
-        : running && finished
-          ? `running (${finished} exited)`
-          : running ? 'running' : 'stopped'
-  }
+  const rows = output.split('\n').map((row) => {
+    const [project, state = '', status = ''] = row.split('\t')
+    return { project, state, status }
+  })
+  return (projectName: string) => summarizeContainers(rows.filter(({ project }) => project === projectName))
+}
+
+/** The `dockerStatus` of a project from the Docker state and status of its containers. */
+export function summarizeContainers(containers: readonly { state: string, status: string }[]) {
+  const finished = containers.filter(({ state, status }) => state === 'exited' && status.startsWith('Exited (0)')).length
+  const running = containers.some(({ state }) => state === 'running')
+  return containers.length === 0
+    ? 'missing'
+    : finished === containers.length
+      ? 'finished'
+      : running && finished
+        ? `running (${finished} exited)`
+        : running ? 'running' : 'stopped'
 }
 
 export async function inspectEnvironment(name: string, cwd: string) {
@@ -135,17 +140,22 @@ export async function inspectEnvironment(name: string, cwd: string) {
 }
 
 export async function inspectState(state: EnvironmentState, cwd: string) {
-  const [containers, network] = await Promise.all([
-    projectContainers(state.projectName, cwd),
-    orbstackNetwork(cwd),
-  ])
-  const addresses = network && containerAddresses(containers, state.projectName, network)
   return {
     ...state,
-    containers: addresses
-      ? containers.map((container, index) => ({ ...container, address: addresses[index] }))
-      : containers,
+    containers: await inspectProject(state.projectName, cwd),
   }
+}
+
+/** The containers of a Compose project in Compose file order, with their OrbStack addresses when Docker runs on OrbStack. */
+export async function inspectProject(projectName: string, cwd: string) {
+  const [containers, network] = await Promise.all([
+    projectContainers(projectName, cwd),
+    orbstackNetwork(cwd),
+  ])
+  const addresses = network && containerAddresses(containers, projectName, network)
+  return addresses
+    ? containers.map((container, index) => ({ ...container, address: addresses[index] }))
+    : containers
 }
 
 export async function resolveEnvironmentName(name: string | undefined, cwd: string) {

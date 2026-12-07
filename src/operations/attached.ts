@@ -35,7 +35,7 @@ function isInside(parent: string, child: string) {
   return path !== '' && path !== '..' && !path.startsWith(`..${sep}`) && !isAbsolute(path)
 }
 
-async function locateHost(root: string, path: string, progress?: ProgressReporter) {
+export async function locateHost(root: string, path: string, progress?: ProgressReporter) {
   const hostPath = resolve(root, path)
   const host = await runStep(progress, `Locating host checkout ${hostPath}`, async () => repositoryInfo(hostPath).catch((error: unknown) => {
     throw new Error(`host.path ${path} does not point to a Git checkout: ${hostPath}`, { cause: error })

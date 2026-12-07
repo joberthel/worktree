@@ -94,6 +94,19 @@ describe.skipIf(!enabled)('attached worktree integration', () => {
     expect(await wt(['path', 'feat/x'])).toBe(pluginWorktree)
     expect(await wt(['path'], pluginWorktree)).toBe(pluginWorktree)
     expect(await wt(['path', 'demo/feat/x'], host)).toBe(hostWorktree)
+    expect(JSON.parse(await wt(['info', '--main', '--format', 'json'], pluginWorktree))).toMatchObject({
+      path: plugin,
+      branch: 'main',
+      projectDirectory: host,
+      projectName: hostProject,
+      configFiles: [
+        join(host, 'compose.yml'),
+      ],
+      dockerStatus: 'running',
+      containers: [
+        expect.objectContaining({ service: 'app', state: 'running' }),
+      ],
+    })
 
     expect(await wt(['ls'])).toMatch(/feat\/x\s+feat\/x\s+\S+ running/)
     expect(await wt(['info', 'feat/x'])).toContain(`Host      demo/feat/x (${hostWorktree})`)

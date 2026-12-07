@@ -95,6 +95,60 @@ One object for the environment:
 | `containers` | The project's containers in [Compose file order](#container-order): the container `name`, the Compose `service`, the container `number` within its service, which `docker compose exec --index` and `docker compose logs --index` take (`null` for a one-off container and for a container without the Compose label), whether `docker compose run` created it as a one-off container (`oneOff`), the Docker `state` (such as `running` or `exited`), the human-readable Docker `status` (such as `Up 2 hours (healthy)`), the [OrbStack](#orbstack-domains) `hostname` (`null` without OrbStack) and `urls` (empty without OrbStack), and the [published `ports`](#published-ports). |
 | `volumes` | The cloned volumes, from the volume name in the Compose file to the Docker volume of this environment. |
 
+## `wt info --main`
+
+The repository's main checkout and the Compose project that runs in it, which [`wt create`](commands.md#the-main-checkout) copies its volumes from when it runs in the main checkout:
+
+```json
+{
+  "path": "/code/shop",
+  "branch": "main",
+  "projectDirectory": "/code/shop",
+  "projectName": "shop",
+  "configFiles": ["/code/shop/compose.yml", "/code/shop/compose.override.yml"],
+  "dockerStatus": "running",
+  "error": null,
+  "containers": [
+    {
+      "name": "shop-app-1",
+      "service": "app",
+      "number": 1,
+      "oneOff": false,
+      "state": "running",
+      "status": "Up 3 days",
+      "hostname": "app.shop.orb.local",
+      "urls": ["https://shop.orb.local"],
+      "ports": [
+        { "hostIp": "0.0.0.0", "hostPort": 8000, "containerPort": 80, "protocol": "tcp", "address": "localhost:8000" }
+      ]
+    }
+  ]
+}
+```
+
+Before the project has any containers, `projectName` is `null`:
+
+```json
+{ "path": "/code/shop", "branch": "main", "projectDirectory": "/code/shop", "projectName": null, "configFiles": [], "dockerStatus": "missing", "error": null, "containers": [] }
+```
+
+When containers of several projects have `projectDirectory` as their project directory, `wt` cannot tell which one is the main project. The command still succeeds, with `projectName` `null`, `dockerStatus` `unknown`, no `containers`, and the reason in `error`:
+
+```json
+{ "path": "/code/shop", "branch": "main", "projectDirectory": "/code/shop", "projectName": null, "configFiles": [], "dockerStatus": "unknown", "error": "Multiple Compose projects have containers in /code/shop: shop, shop-old. Remove the ones you no longer need with docker compose -p <project> down.", "containers": [] }
+```
+
+| Field | Value |
+| --- | --- |
+| `path` | Absolute path to the main checkout. |
+| `branch` | Its checked-out branch, or `null` for a detached checkout. |
+| `projectDirectory` | The directory the project runs in: the main checkout, or for a [nested repository](nested-repositories.md) the host checkout. |
+| `projectName` | The Compose project, or `null` when no container has `projectDirectory` as its project directory, or when containers of several projects do. |
+| `configFiles` | The Compose files the project's containers were created from, as Compose recorded them. Empty when `projectName` is `null`. See [starting the main project](commands.md#the-main-checkout). |
+| `dockerStatus` | A summary of its containers, as in [`wt ls`](#docker-status). `missing` without a project, `unknown` with several. |
+| `error` | Why no project could be picked, or `null`. |
+| `containers` | The project's containers, as in [`wt info`](#wt-info). |
+
 ## Linked worktrees
 
 A worktree of a [nested repository](nested-repositories.md) runs inside an environment of its host repository. Each side links to the other: the nested repository lists its worktree with `host`, and the host repository lists the host environment with `nested`. In the host repository, that environment is named `<directory>/<name>`, where `<directory>` is the name of the nested checkout's directory in lowercase, with each run of characters other than letters, digits, `_` and `-` replaced by `-` (such as `swagexample` for `SwagExample`), and `<name>` is the worktree name in the nested repository.
@@ -295,7 +349,7 @@ React to the `code`. Messages are for people and can change in any release. A us
 | `locked` | Another `wt` command is changing the same worktree or its source, or holds the repository lock for longer than a minute. Retry when it has finished. When `wt` cannot check whether that command still runs, the message suggests [`wt unlock`](troubleshooting.md#removing-a-stale-lock). |
 | `not_locked` | `wt unlock` found no lock to remove. |
 | `changed` | The environment or its lock changed while the command waited. Retry it. |
-| `no_compose_project` | No single running Compose project belongs to the source checkout. Start it with `docker compose up -d` from the checkout root. |
+| `no_compose_project` | No single Compose project belongs to the source checkout. Start it with `docker compose up -d` from the checkout root. `wt info --main` does not fail for this: it reports a missing project as `"projectName": null`, and several projects in [`error`](#wt-info---main). |
 | `invalid_config` | `.wt.yml` is missing, is not valid YAML, or has invalid settings. |
 | `not_a_repository` | The directory is not inside a Git checkout. |
 | `command_failed` | Git or Docker exited with an error. The message has its output. |

@@ -1,3 +1,5 @@
+import type { ContainerInfo } from '../docker/containers.js'
+import type { MainCheckoutInfo } from '../operations/main-checkout.js'
 import type { HostWorktree, NestedWorktree } from '../operations/manage.js'
 import type { EnvironmentInfo } from './environment-info.js'
 import { portAddress } from '../docker/ports.js'
@@ -78,25 +80,43 @@ export function environmentInfoJson(info: EnvironmentInfo) {
     error: missing(info.error),
     host: hostJson(info.host),
     nested: nestedJson(info.nested),
-    containers: info.containers.map(({ name, service, number, oneOff, state, status, address, ports }) => ({
-      name,
-      service,
-      // `--index` cannot reach a one-off container, whatever its labels say.
-      number: oneOff
-        ? null
-        : number ?? null,
-      oneOff,
-      state,
-      status,
-      hostname: address?.hostname ?? null,
-      urls: address?.urls ?? [],
-      ports: ports.map(port => ({
-        ...port,
-        address: portAddress(port),
-      })),
-    })),
+    containers: containersJson(info.containers),
     volumes: info.volumes,
   }
+}
+
+/** `wt info --main`: the main checkout and its Compose project, with the containers in the shape of `wt info`. */
+export function mainCheckoutJson(info: MainCheckoutInfo) {
+  return {
+    path: info.path,
+    branch: missing(info.branch),
+    projectDirectory: info.projectDirectory,
+    projectName: missing(info.projectName),
+    configFiles: info.configFiles,
+    dockerStatus: info.dockerStatus,
+    error: missing(info.error),
+    containers: containersJson(info.containers),
+  }
+}
+
+function containersJson(containers: ContainerInfo[]) {
+  return containers.map(({ name, service, number, oneOff, state, status, address, ports }) => ({
+    name,
+    service,
+    // `--index` cannot reach a one-off container, whatever its labels say.
+    number: oneOff
+      ? null
+      : number ?? null,
+    oneOff,
+    state,
+    status,
+    hostname: address?.hostname ?? null,
+    urls: address?.urls ?? [],
+    ports: ports.map(port => ({
+      ...port,
+      address: portAddress(port),
+    })),
+  }))
 }
 
 export function formatJson(value: unknown) {

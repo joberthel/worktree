@@ -6,7 +6,7 @@ Run `wt --help` or `wt <command> --help` for a short overview. This page explain
 
 By default, the worktree name is also the name of the new Git branch. A slash-separated name such as `feature/login` keeps that exact branch name. Its directory is flat, `feature--login`, under the configured [worktree directory](configuration.md#worktreesdirectory).
 
-Commands with an optional `[name]` (`info`, `path`, `cd`, `start`, `stop`, `restart`, `docker`, `reset`) default to the managed worktree that contains the current directory. `wt rm` always needs a name, and `wt unlock` a name or `--repository`.
+Commands with an optional `[name]` (`info`, `path`, `cd`, `start`, `stop`, `restart`, `docker`, `reset`) default to the managed worktree that contains the current directory. `wt info --main` shows the [main checkout](#the-main-checkout) instead. `wt rm` always needs a name, and `wt unlock` a name or `--repository`.
 
 ## Choosing the branch
 
@@ -99,6 +99,23 @@ wt docker feature/login -- logs -f app
 # from inside the feature/login worktree
 wt docker -- exec app sh
 ```
+
+## The main checkout
+
+`wt` does not manage the main checkout. `wt create` copies the volumes of the Compose project of the checkout it runs in, so when it runs in the main checkout, it copies those of the project that runs there. `wt info --main` shows that checkout, its branch, and the services, OrbStack domains and published ports of its project, from any worktree of the repository:
+
+```sh
+wt info --main
+wt info --main --format json
+```
+
+The project is found like `wt create` finds its source: by the containers, running or stopped, whose Compose project directory is the main checkout. Without such containers there is no project yet. For a [nested repository](nested-repositories.md), the project is the one of the host checkout that `host.path` names, so it runs in that directory instead. If containers of several projects have the directory as their project directory, `wt info --main` reports no project and names them in [`error`](json-output.md#wt-info---main), while `wt create` fails with `no_compose_project`.
+
+`wt` has no command to start, stop or restart this project. Use `docker compose` in `projectDirectory`, the directory that `wt info --main --format json` reports:
+
+- Start an existing project with the project name and the Compose files it was created with, `projectName` and `configFiles`, so that Compose starts the same project and not a second one: `docker compose -p <projectName> -f <file> -f <file> up -d`.
+- Without a project yet (`projectName` is `null`), start it with `docker compose up -d`.
+- Stop or restart it with `docker compose -p <projectName> stop` or `restart`.
 
 ## Confirmations
 

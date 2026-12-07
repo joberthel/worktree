@@ -13,6 +13,7 @@ import { attachedHost, createAttached, removeAttached, resetAttached } from './a
 import { createManagedEnvironment, withCreateContext } from './create.js'
 import * as manage from './manage.js'
 
+export { inspectMainCheckout } from './main-checkout.js'
 export { unlockEnvironment } from './unlock.js'
 
 /*

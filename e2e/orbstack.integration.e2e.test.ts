@@ -223,6 +223,22 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
       startedAt: null,
     }))
     expect(await wt(['path', 'feature'])).toBe(await realpath(featurePath))
+    const main = JSON.parse(await wt(['info', '--main', '--format', 'json'], featurePath)) as { path: string, branch: string, projectDirectory: string, projectName: string, dockerStatus: string, containers: { service: string }[] }
+    expect(main).toMatchObject({
+      path: await realpath(root),
+      branch: 'main',
+      projectDirectory: await realpath(root),
+      projectName: sourceProject,
+      // The files the project was started with, so that docker compose up -d with them starts the same project.
+      configFiles: [
+        expect.stringMatching(/\/compose\.yml$/),
+        expect.stringMatching(/\/compose\.override\.yml$/),
+      ],
+      dockerStatus: expect.stringMatching(/^running/),
+      error: null,
+    })
+    // The order of the Compose files, with admin from the override last.
+    expect(main.containers.map(({ service }) => service)).toEqual(['app', 'built', 'admin'])
     expect(await wt(['path'], join(featurePath, 'integration-data'))).toBe(await realpath(featurePath))
     expect(await readFile(join(featurePath, 'integration-data', 'seed.txt'), 'utf8')).toBe('copied file\n')
     expect(await readFile(join(featurePath, 'runtime', 'before'), 'utf8')).toBe('before')
@@ -302,6 +318,22 @@ describe.skipIf(!enabled)('docker Compose lifecycle integration', () => {
     ], root)).toBe('')
     expect(await compose(['ps', '--status', 'running'])).toContain('app')
   }, 240_000)
+
+  it('reports a main checkout without a Compose project', async () => {
+    const empty = join(base, 'empty')
+    await mkdir(empty)
+    await command('git', ['init', '-b', 'trunk'], empty)
+    expect(JSON.parse(await wt(['info', '--main', '--format', 'json'], empty))).toEqual({
+      path: await realpath(empty),
+      branch: 'trunk',
+      projectDirectory: await realpath(empty),
+      projectName: null,
+      configFiles: [],
+      dockerStatus: 'missing',
+      error: null,
+      containers: [],
+    })
+  })
 
   it('uses flat slugs for slash-separated branch names and can restart and remove them', async () => {
     const worktreePath = join(worktrees, 'feat--foo')

@@ -65,9 +65,11 @@ export const commands = {
     shared: true,
   },
   'info': {
-    usage: '[name]',
+    usage: '[name | --main]',
     summary: 'Show environment details',
-    options: {},
+    options: {
+      main: { type: 'boolean', description: 'Show the main checkout and its Compose project instead' },
+    },
     environment: 'any',
     shared: true,
   },

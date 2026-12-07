@@ -204,6 +204,31 @@ describe('cLI JSON output', () => {
     finally { vi.unstubAllEnvs() }
   })
 
+  it('prints the main checkout without resolving a worktree', async () => {
+    mocks.inspectMainCheckout.mockResolvedValue({
+      path: '/shop',
+      projectDirectory: '/shop',
+      configFiles: [],
+      dockerStatus: 'missing',
+      containers: [],
+    })
+    await cli('info', '--main', '--format=json')
+    expect(mocks.inspectMainCheckout).toHaveBeenCalledWith(process.cwd())
+    expect(mocks.resolveEnvironmentName).not.toHaveBeenCalled()
+    expect(JSON.parse(stdout.mock.calls[0][0] as string)).toEqual({
+      path: '/shop',
+      branch: null,
+      projectDirectory: '/shop',
+      projectName: null,
+      configFiles: [],
+      dockerStatus: 'missing',
+      error: null,
+      containers: [],
+    })
+    await cliAgain('info', '--main')
+    expect(stdout).toHaveBeenLastCalledWith(expect.stringContaining('No Compose project runs in /shop yet.'))
+  })
+
   it('prints a failure as JSON with its code when JSON is asked for', async () => {
     mocks.resolveEnvironmentName.mockRejectedValueOnce(await codedError('not_found', 'No managed worktree named nope.'))
     await cli('info', 'nope', '--format', 'json')
@@ -217,6 +242,10 @@ describe('cLI JSON output', () => {
   it.each([
     [
       ['info', 'a', 'b', '--format=json'],
+      'usage',
+    ],
+    [
+      ['info', 'a', '--main', '--format=json'],
       'usage',
     ],
     [

@@ -48,14 +48,7 @@ export async function discoverComposeSource(worktree: string): Promise<ComposeSo
     ? await new StateStore(repository.gitCommonDir).list()
     : []
   const projects = new Map<string, ComposeSource>()
-  const paths = new Map<string, string>()
-  for (const [project, labeledDirectory, labeledFiles] of await composeContainerLabels(worktree)) {
-    if (!project || !labeledDirectory)
-      continue
-    const canonicalDirectory = paths.get(labeledDirectory) ?? await realpath(labeledDirectory).catch(() => resolve(labeledDirectory))
-    paths.set(labeledDirectory, canonicalDirectory)
-    if (canonicalDirectory !== expectedWorkingDir)
-      continue
+  for (const { project, labeledFiles } of await checkoutContainers(expectedWorkingDir)) {
     const managed = managedStates.find(state => state.projectName === project)
     if (repository !== undefined && managed === undefined && labeledFiles.split(',').some(path => resolve(path).startsWith(`${join(repository.gitCommonDir, 'wt')}${sep}`)))
       throw new Error(`Compose project ${project} uses a wt volume override but its state is unavailable. Restore the source state before cloning.`)
@@ -74,6 +67,39 @@ export async function discoverComposeSource(worktree: string): Promise<ComposeSo
     })
   }
   return singleComposeSource(projects)
+}
+
+/**
+ * The Compose projects whose containers, running or not, have `directory` as
+ * their project directory, sorted by name, each with the Compose files that
+ * its first container was created from.
+ */
+export async function checkoutProjects(directory: string) {
+  const projects = new Map<string, string[]>()
+  for (const { project, labeledFiles } of await checkoutContainers(await realpath(directory).catch(() => resolve(directory)))) {
+    if (!projects.has(project))
+      projects.set(project, labeledFiles.split(',').filter(Boolean))
+  }
+  return [...projects].map(([name, files]) => ({ name, files })).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/**
+ * The Compose project and config files of each container whose project
+ * directory, with symbolic links resolved, is `directory`.
+ */
+async function checkoutContainers(directory: string) {
+  const paths = new Map<string, string>()
+  const containers: { project: string, labeledFiles: string }[] = []
+  for (const [project, labeledDirectory, labeledFiles] of await composeContainerLabels(directory)) {
+    if (!project || !labeledDirectory)
+      continue
+    const canonical = paths.get(labeledDirectory) ?? await realpath(labeledDirectory).catch(() => resolve(labeledDirectory))
+    paths.set(labeledDirectory, canonical)
+    if (canonical !== directory)
+      continue
+    containers.push({ project, labeledFiles })
+  }
+  return containers
 }
 
 async function composeContainerLabels(worktree: string) {

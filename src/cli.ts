@@ -11,14 +11,14 @@ import { errorCode, WtError } from './errors.js'
 import { listBranches, withRepositoryCache } from './git/repository.js'
 import { helpJson, usage, version } from './help.js'
 import { hasListFilter, matchesListFilter, parseListFilter } from './list-filter.js'
-import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames, unlockEnvironment } from './operations/commands.js'
+import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, inspectMainCheckout, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames, unlockEnvironment } from './operations/commands.js'
 import { formatDryRun, preview } from './operations/confirmation.js'
 import { ProcessFailure, withOperationSignal } from './operations/process.js'
 import { shellInitScripts } from './shell-init.js'
-import { formatEnvironmentInfo } from './ui/environment-info.js'
+import { formatEnvironmentInfo, formatMainCheckout } from './ui/environment-info.js'
 import { formatEnvironmentTable } from './ui/environment-table.js'
 import { formatStatus } from './ui/format-status.js'
-import { environmentInfoJson, environmentListJson, formatJson } from './ui/json-output.js'
+import { environmentInfoJson, environmentListJson, formatJson, mainCheckoutJson } from './ui/json-output.js'
 import { showOperation } from './ui/show-operation.js'
 
 /** Commands that print their own output, without the progress view of an operation. */
@@ -237,6 +237,8 @@ function parseCommandArgs(action: OperationCommand | 'path', args: string[]) {
   const format = values.format ?? requestedFormat([]) ?? 'text'
   if (!isFormat(format))
     throw unknownFormat(String(format))
+  if (values.main === true && name !== undefined)
+    throw new UsageError('--main cannot be combined with a worktree name.')
   if (values.force === true && values['dry-run'] === true)
     throw new UsageError('--force and --dry-run cannot be used together.')
   const filter = parseListFilter(Array.isArray(values.filter)
@@ -299,14 +301,9 @@ async function runCommand(
   }
   if (action === 'unlock')
     return unlock(name, values, cwd, confirm)
+  if (action === 'info')
+    return info(name, values, cwd)
   const target = await resolveEnvironmentName(name, cwd)
-  if (action === 'info') {
-    const state = await inspectEnvironment(target, cwd)
-    return {
-      text: formatEnvironmentInfo(state),
-      json: environmentInfoJson(state),
-    }
-  }
   if (action === 'rm' || action === 'reset') {
     const change = action === 'rm'
       ? removeEnvironment
@@ -335,6 +332,22 @@ async function runCommand(
   return {
     text: formatStatus(`${{ start: 'Started', stop: 'Stopped', restart: 'Restarted' }[action]} ${target}`, 'success'),
     json: await describe(target),
+  }
+}
+
+/** Shows environment `name`, the one around the current directory, or with `--main` the main checkout. */
+async function info(name: string | undefined, values: Record<string, unknown>, cwd: string): Promise<CommandResult> {
+  if (values.main === true) {
+    const main = await inspectMainCheckout(cwd)
+    return {
+      text: formatMainCheckout(main),
+      json: mainCheckoutJson(main),
+    }
+  }
+  const state = await inspectEnvironment(await resolveEnvironmentName(name, cwd), cwd)
+  return {
+    text: formatEnvironmentInfo(state),
+    json: environmentInfoJson(state),
   }
 }
 
