@@ -80,31 +80,26 @@ export function presentMain(main: MainCheckout, current: boolean, activity?: str
 }
 
 /** The line that says where volumes come from and what Start runs, with the command as code. */
-function noteLine({ path, projectDirectory }: MainCheckout): TooltipLine {
-  const where = projectDirectory === path
-    ? ' here.'
-    : ' in the project directory.'
+function noteLine(): TooltipLine {
   return {
     separator: '',
     values: [
       { text: 'New worktrees copy their volumes from this project. Start runs ' },
       { text: 'docker compose up -d', code: true },
-      { text: where },
+      { text: ' here.' },
     ],
   }
 }
 
-/** The fields of the main checkout: state, why there is no project, path, project directory, and Compose project. */
+/** The fields of the main checkout: state, why there is no project, path, and Compose project. */
 function mainFields(main: MainCheckout, activity: string | undefined): TooltipLine[] {
-  const { path, projectDirectory, projectName, error } = main
+  const { path, projectName, error } = main
   const lines: TooltipLine[] = [
     field('State', mainState(main, activity).label),
   ]
   if (error !== null)
     lines.push(field('Error', error, { copy: true }))
   lines.push(field('Path', path, { opens: 'folder', copy: true }))
-  if (projectDirectory !== path)
-    lines.push(field('Project directory', projectDirectory, { opens: 'folder', copy: true }))
   if (projectName !== null)
     lines.push(field('Compose project', projectName, { copy: true }))
   else if (error === null)
@@ -125,7 +120,7 @@ export function mainTooltip(main: MainCheckout, activity?: string): Tooltip {
       mainFields(main, activity),
       main.containers.map((container, index) => containerSummary(container, labels[index])),
       [
-        noteLine(main),
+        noteLine(),
       ],
     ],
   }
@@ -225,6 +220,14 @@ export function mainRequest({ repository, main }: MainNode, action: LifecycleAct
         title,
         activity: lifecycleWords[action].activity,
       }
+}
+
+/**
+ * Whether the project of the main checkout runs in it. For a nested
+ * repository it runs in the host checkout, whose repository shows it.
+ */
+export function runsHere(main: MainCheckout) {
+  return main.projectDirectory === main.path
 }
 
 /**
