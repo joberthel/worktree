@@ -15,11 +15,17 @@ export const filterStates = [
 
 export type FilterState = typeof filterStates[number]
 
-/** The context key that is true while a filter hides environments, so the title bar of the view offers Clear Filter. */
+/** The context key that is true while a filter hides rows, so the title bar of the view offers Clear Filter. */
 export const filteredKey = 'wt.filtered'
+
+/** The context key that is true while the filter hides every environment and main checkout, for the welcome view. */
+export const allFilteredKey = 'wt.allFiltered'
 
 /** Where the workspace state keeps the filter. */
 export const filterStorageKey = 'wt.stateFilter'
+
+/** Where the workspace state keeps that the filter hides the repositories without a matching environment or main checkout. */
+export const hideEmptyRepositoriesStorageKey = 'wt.hideEmptyRepositories'
 
 export const filterCommands = {
   filterByState: 'wt.filterByState',
@@ -37,7 +43,7 @@ export interface WorkspaceState {
 }
 
 /**
- * The states whose environments the Worktrees view shows. Without a filter,
+ * The states whose environments and main checkouts the Worktrees view shows. Without a filter,
  * it shows all of them. The workspace state keeps the filter, so each
  * workspace has its own.
  */
@@ -46,12 +52,14 @@ export class StateFilter implements vscode.Disposable {
   /** Fires when the filter changes. */
   readonly onDidChange = this.changed.event
   private shown: readonly FilterState[]
+  private keeps: boolean
 
   constructor(private readonly memento: WorkspaceState) {
     const stored = memento.get(filterStorageKey)
     this.shown = Array.isArray(stored)
       ? filterStates.filter(state => stored.includes(state))
       : []
+    this.keeps = memento.get(hideEmptyRepositoriesStorageKey) !== true
     void this.setContext()
   }
 
@@ -60,20 +68,38 @@ export class StateFilter implements vscode.Disposable {
     return this.shown
   }
 
-  /** Whether the view shows an environment in this state. With a filter, it hides those in a state the filter does not name, such as an unknown one. */
+  /** Whether a filter is set. */
+  get active() {
+    return this.shown.length > 0
+  }
+
+  /** Whether the view keeps the repositories whose environments and main checkout the filter hides, so that environments can be created in them. It does by default. */
+  get showsEmptyRepositories() {
+    return this.keeps
+  }
+
+  /** Whether the view shows an environment or main checkout in this state. With a filter, it hides those in a state the filter does not name, such as an unknown one. */
   matches(kind: EnvironmentStateKind) {
     return this.shown.length === 0 || (isFilterState(kind) && this.shown.includes(kind))
   }
 
-  /** Shows only the environments in these states. None, or all of them, clears the filter. */
-  async set(states: readonly FilterState[]) {
+  /**
+   * Shows only the environments and main checkouts in these states. None, or all of them, clears
+   * the filter. Unless told otherwise, the view keeps showing the
+   * repositories without a matching row, or not, as before.
+   */
+  async set(states: readonly FilterState[], showsEmptyRepositories = this.keeps) {
     const shown = states.length === filterStates.length
       ? []
       : filterStates.filter(state => states.includes(state))
     this.shown = shown
+    this.keeps = showsEmptyRepositories
     await this.memento.update(filterStorageKey, shown.length === 0
       ? undefined
       : shown)
+    await this.memento.update(hideEmptyRepositoriesStorageKey, showsEmptyRepositories
+      ? undefined
+      : true)
     await this.setContext()
     this.changed.fire()
   }
@@ -94,39 +120,67 @@ export class StateFilter implements vscode.Disposable {
   }
 }
 
+/** The label of the item that keeps the repositories without a matching environment or main checkout. */
+export const emptyRepositoriesLabel = '$(repo) Show repositories without matching environments'
+
 interface FilterItem extends vscode.QuickPickItem {
-  state: FilterState
+  state?: FilterState
 }
 
-/** Asks for the states to show, with those of the filter picked, and sets the filter. */
+/**
+ * Asks for the states to show, with those of the filter picked, and whether
+ * to keep the repositories without a matching row, and sets the
+ * filter.
+ */
 async function pickStates(filter: StateFilter) {
-  const items: FilterItem[] = filterStates.map(state => ({
-    label: `$(${stateIcon(state).id}) ${state}`,
-    state,
-    picked: filter.states.includes(state),
-  }))
+  const items: FilterItem[] = [
+    ...filterStates.map(state => ({
+      label: `$(${stateIcon(state).id}) ${state}`,
+      state,
+      picked: filter.states.includes(state),
+    })),
+    { label: 'Repositories', kind: vscode.QuickPickItemKind.Separator },
+    { label: emptyRepositoriesLabel, picked: filter.showsEmptyRepositories },
+  ]
   const picked = await vscode.window.showQuickPick(items, {
     title: 'Filter by State',
-    placeHolder: 'Show the environments in these states',
+    placeHolder: 'Show the environments and main checkouts in these states',
     canPickMany: true,
   })
   if (picked === undefined)
     return
-  await filter.set(picked.map(({ state }) => state))
+  const states = picked.flatMap(({ state }) => state === undefined
+    ? []
+    : [state])
+  await filter.set(states, picked.some(({ label }) => label === emptyRepositoriesLabel))
 }
 
+/** The tree's parts that tell what the filter hides. */
+export type FilteredTree = Pick<EnvironmentTree, 'shows' | 'filtersAll' | 'onDidChangeTreeData'>
+
 /**
- * Registers Filter by State... and Clear Filter, and shows the filter in the
- * view's description. Disposing of what it returns disposes of the filter too.
+ * Registers Filter by State... and Clear Filter, shows the filter in the
+ * view's description, and keeps the context key up to date that tells the
+ * welcome view that the filter hides every environment and main checkout. Disposing of what
+ * it returns disposes of the filter too.
  */
-export function registerFilterCommands(filter: StateFilter, view: Pick<vscode.TreeView<unknown>, 'description'>): vscode.Disposable[] {
+export function registerFilterCommands(filter: StateFilter, view: Pick<vscode.TreeView<unknown>, 'description'>, tree: FilteredTree): vscode.Disposable[] {
   const describe = () => {
     view.description = filter.description
   }
+  let filtersAll: boolean | undefined
+  const update = () => {
+    if (tree.filtersAll() === filtersAll)
+      return
+    filtersAll = tree.filtersAll()
+    void vscode.commands.executeCommand('setContext', allFilteredKey, filtersAll)
+  }
   describe()
+  update()
   return [
     filter,
     filter.onDidChange(describe),
+    tree.onDidChangeTreeData(update),
     vscode.commands.registerCommand(filterCommands.filterByState, async () => pickStates(filter)),
     vscode.commands.registerCommand(filterCommands.clearFilter, async () => filter.set([])),
   ]

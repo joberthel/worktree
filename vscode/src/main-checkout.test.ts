@@ -7,8 +7,8 @@ describe('presentMain', () => {
   it('labels the row with the branch and tells it from the environments, with the state in the icon', () => {
     expect(presentMain(mainCheckout(), false)).toEqual({
       label: 'main',
-      description: 'main checkout',
-      accessibilityLabel: 'main, running, main checkout',
+      description: '',
+      accessibilityLabel: 'main, main checkout, running',
       icon: { id: 'circle-filled', color: 'testing.iconPassed' },
       contextValue: 'main.running.path',
     })
@@ -17,8 +17,8 @@ describe('presentMain', () => {
   it('says that this window has it open, and shows it as busy while this window runs an operation on it', () => {
     expect(presentMain(mainCheckout({ branch: null, dockerStatus: 'stopped' }), true, 'starting')).toEqual({
       label: 'detached HEAD',
-      description: 'main checkout · this window',
-      accessibilityLabel: 'detached HEAD, starting, main checkout, this window',
+      description: 'this window',
+      accessibilityLabel: 'detached HEAD, main checkout, starting, this window',
       icon: { id: 'loading~spin', color: 'charts.blue' },
       contextValue: 'main.busy.path.current.operating',
     })

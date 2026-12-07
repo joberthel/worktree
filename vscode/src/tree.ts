@@ -9,7 +9,7 @@ import * as vscode from 'vscode'
 import { itemCommands } from './commands.js'
 import { firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
 import { contains, environmentTooltip, presentEnvironment, shownState, showsDetails } from './environments.js'
-import { mainOperationName, mainTooltip, presentMain } from './main-checkout.js'
+import { mainOperationName, mainState, mainTooltip, presentMain } from './main-checkout.js'
 import { renderTooltip } from './markdown.js'
 
 export interface RepositoryNode { kind: 'repository', state: RepositoryState }
@@ -50,6 +50,10 @@ export type Node
 export interface EnvironmentFilter {
   /** Whether the view shows an environment in this state. */
   matches: (kind: EnvironmentStateKind) => boolean
+  /** Whether the filter hides any state. */
+  readonly active: boolean
+  /** Whether the view keeps the repositories whose rows the filter hides. */
+  readonly showsEmptyRepositories: boolean
   readonly onDidChange: vscode.Event<unknown>
 }
 
@@ -87,8 +91,12 @@ function themeIcon({ id, color }: Icon) {
 
 const errorIcon: Icon = { id: 'error', color: 'list.errorForeground' }
 
+/**
+ * The row of a repository in a workspace with several. It starts collapsed,
+ * and revealing one of its rows expands it.
+ */
 function repositoryItem(repository: Repository) {
-  const item = new vscode.TreeItem(repository.name, vscode.TreeItemCollapsibleState.Expanded)
+  const item = new vscode.TreeItem(repository.name, vscode.TreeItemCollapsibleState.Collapsed)
   item.id = repository.commonDir
   item.iconPath = new vscode.ThemeIcon('repo')
   item.tooltip = repository.folders.join('\n')
@@ -216,14 +224,14 @@ function mainChildren(node: MainNode): Node[] {
 
 /**
  * The environments of the workspace's repositories, grouped by repository when
- * there are several. Each repository starts with its main checkout, which
+ * there are several, whose rows start collapsed. Each repository starts with its main checkout, which
  * `wt info --main` reports, with the services of its Compose project below
- * it, and which the filter never hides. Below each environment are its services with their URLs,
+ * it. Below each environment are its services with their URLs,
  * and its volumes. They come from `wt info`, which runs when the environment
  * is expanded or hovered, and the store keeps its result until the next
  * refresh. While this window runs an operation on an environment, its row
- * shows it as busy. A filter can hide the environments in some states, but
- * neither the main checkouts nor the repositories.
+ * shows it as busy. A filter can hide the environments and main checkouts in
+ * some states, and, if it says so, the repositories without a matching row.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<undefined>()
@@ -246,9 +254,23 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       this.subscriptions.push(filter.onDidChange(() => this.changed.fire(undefined)))
   }
 
-  /** Whether the filter lets the view show an environment. */
-  shows(node: EnvironmentNode) {
-    return this.filter?.matches(shownState(node.environment, this.activity(node)).kind) ?? true
+  /** Whether the filter lets the view show an environment or a main checkout. */
+  shows(node: EnvironmentNode | MainNode) {
+    const state = node.kind === 'main'
+      ? mainState(node.main, this.mainActivity(node))
+      : shownState(node.environment, this.activity(node))
+    return this.filter?.matches(state.kind) ?? true
+  }
+
+  /**
+   * Whether the filter hides every row of the workspace: wt has listed them
+   * all without an error, there is at least one environment or main
+   * checkout, and the filter shows none.
+   */
+  filtersAll() {
+    const states = this.store.list()
+    return states.some(({ environments = [], main }) => environments.length > 0 || (main !== undefined && !(main instanceof Error)))
+      && states.every(state => this.hidesAll(state))
   }
 
   /** Every environment of the workspace's repositories, in the order of the view, whether the filter shows it or not. */
@@ -286,6 +308,11 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     return this.operations.activity(repository, environment.name)
   }
 
+  /** What this window is doing to the project of a main checkout, such as "starting". */
+  private mainActivity({ repository, main }: MainNode) {
+    return this.operations.activity(repository, mainOperationName(main))
+  }
+
   /**
    * The parent of a row, so that `TreeView.reveal` can show environments and
    * their services and URLs. The other rows below an environment do not know
@@ -320,7 +347,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       const states = this.store.list()
       return states.length === 1
         ? this.childrenOf(states[0])
-        : states.map(state => ({ kind: 'repository', state }))
+        : states.filter(state => this.filter?.showsEmptyRepositories !== false || !this.hidesAll(state)).map(state => ({ kind: 'repository', state }))
     }
     switch (node.kind) {
       case 'repository':
@@ -422,7 +449,21 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     ]
   }
 
-  /** The row of the main checkout, or why `wt info --main` failed, once it has answered. */
+  /**
+   * Whether a filter hides the whole repository: wt has listed its
+   * environments and reported its main checkout without an error, and the
+   * filter shows none of them.
+   */
+  private hidesAll({ repository, environments, error, main }: RepositoryState) {
+    return this.filter?.active === true
+      && error === undefined
+      && environments !== undefined
+      && !(main instanceof Error)
+      && (main === undefined || !this.shows({ kind: 'main', repository, main }))
+      && !environments.some(environment => this.shows({ kind: 'environment', repository, environment }))
+  }
+
+  /** The row of the main checkout when the filter shows it, or why `wt info --main` failed, once it has answered. */
   private mainNodes(repository: Repository, main: RepositoryState['main']): Node[] {
     if (main === undefined)
       return []
@@ -436,8 +477,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
           },
         ]
       : [
-          { kind: 'main', repository, main },
-        ]
+          { kind: 'main', repository, main } satisfies MainNode,
+        ].filter(node => this.shows(node))
   }
 
   /**
@@ -460,7 +501,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
    */
   private mainItem(node: MainNode) {
     const current = this.isMainCurrent(node)
-    const activity = this.operations.activity(node.repository, mainOperationName(node.main))
+    const activity = this.mainActivity(node)
     const presentation = presentMain(node.main, current, activity)
     const collapsibleState = mainChildren(node).length === 0
       ? vscode.TreeItemCollapsibleState.None

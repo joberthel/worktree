@@ -2,8 +2,8 @@ import type { FakeQuickPick } from '../test/vscode.js'
 import type { EnvironmentNode } from './tree.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { environment, treeFor } from '../test/tree.js'
-import { fake, FakeMemento, resetFake } from '../test/vscode.js'
-import { filterCommands, filteredKey, filterStorageKey, registerFilterCommands, revealer, StateFilter } from './filter.js'
+import { commands, EventEmitter, fake, FakeMemento, QuickPickItemKind, resetFake } from '../test/vscode.js'
+import { allFilteredKey, emptyRepositoriesLabel, filterCommands, filteredKey, filterStorageKey, hideEmptyRepositoriesStorageKey, registerFilterCommands, revealer, StateFilter } from './filter.js'
 import { EnvironmentTree } from './tree.js'
 
 let memento: FakeMemento
@@ -17,15 +17,30 @@ describe('stateFilter', () => {
   it('shows every state without a filter', () => {
     const filter = new StateFilter(memento)
     expect(filter.states).toEqual([])
+    expect(filter.active).toBe(false)
     expect(filter.matches('unknown')).toBe(true)
     expect(filter.description).toBeUndefined()
+    expect(filter.showsEmptyRepositories).toBe(true)
     expect(fake.contexts.get(filteredKey)).toBe(false)
+  })
+
+  it('restores that the workspace hides the repositories without a matching environment, and keeps the choice when only the states change', async () => {
+    memento.values.set(hideEmptyRepositoriesStorageKey, true)
+    const filter = new StateFilter(memento)
+    expect(filter.showsEmptyRepositories).toBe(false)
+    await filter.set(['running'])
+    expect(filter.showsEmptyRepositories).toBe(false)
+    expect(memento.values.get(hideEmptyRepositoriesStorageKey)).toBe(true)
+    await filter.set(['running'], true)
+    expect(filter.showsEmptyRepositories).toBe(true)
+    expect(memento.values.has(hideEmptyRepositoriesStorageKey)).toBe(false)
   })
 
   it('restores the filter of the workspace, and leaves out states it does not know', () => {
     memento.values.set(filterStorageKey, ['failed', 'paused', 'running'])
     const filter = new StateFilter(memento)
     expect(filter.states).toEqual(['running', 'failed'])
+    expect(filter.active).toBe(true)
     expect(filter.matches('running')).toBe(true)
     expect(filter.matches('stopped')).toBe(false)
     expect(filter.matches('unknown')).toBe(false)
@@ -69,7 +84,11 @@ describe('filter commands', () => {
   function setup() {
     const filter = new StateFilter(memento)
     const view = { description: undefined as string | undefined }
-    registerFilterCommands(filter, view)
+    registerFilterCommands(filter, view, {
+      shows: () => true,
+      filtersAll: () => false,
+      onDidChangeTreeData: new EventEmitter<undefined>().event,
+    })
     return { filter, view }
   }
 
@@ -87,15 +106,26 @@ describe('filter commands', () => {
         { label: '$(loading~spin) busy', state: 'busy', picked: false },
         { label: '$(error) failed', state: 'failed', picked: true },
         { label: '$(warning) missing', state: 'missing', picked: false },
+        { label: 'Repositories', kind: QuickPickItemKind.Separator },
+        { label: emptyRepositoriesLabel, picked: true },
       ],
       options: {
         title: 'Filter by State',
-        placeHolder: 'Show the environments in these states',
+        placeHolder: 'Show the environments and main checkouts in these states',
         canPickMany: true,
       },
     })
     expect(filter.states).toEqual(['running', 'failed'])
+    expect(filter.showsEmptyRepositories).toBe(false)
     expect(view.description).toBe('Filter: running, failed')
+  })
+
+  it('keeps the repositories without a matching environment when their item stays picked', async () => {
+    const { filter } = setup()
+    fake.pick = ({ items }: FakeQuickPick) => items.filter(({ label }) => label.endsWith('stopped') || label === emptyRepositoriesLabel)
+    await fake.commands.get(filterCommands.filterByState)?.()
+    expect(filter.states).toEqual(['stopped'])
+    expect(filter.showsEmptyRepositories).toBe(true)
   })
 
   it('keeps the filter when the picker is closed', async () => {
@@ -150,7 +180,7 @@ describe('a filtered workspace', () => {
     return { store, filter, tree }
   }
 
-  it('keeps every repository, so that environments can be created in them', async () => {
+  it('keeps the repositories whose environments the filter hides, so that environments can be created in them', async () => {
     const { filter, tree } = await workspace({
       '/code/shop': [login],
       '/code/blog': [cart],
@@ -160,6 +190,53 @@ describe('a filtered workspace', () => {
     const repositories = await tree.getChildren()
     expect(repositories.map(node => node.kind === 'repository' && node.state.repository.name)).toEqual(['shop', 'blog', 'docs'])
     expect(await tree.getChildren(repositories[1])).toEqual([])
+    expect(tree.filtersAll()).toBe(false)
+  })
+
+  it('hides the repositories whose environments the filter hides when the filter says so, unless wt ls failed', async () => {
+    const { filter, tree } = await workspace({
+      '/code/shop': [login],
+      '/code/blog': [cart],
+      '/code/docs': new Error('wt ls failed'),
+    })
+    await filter.set(['running'], false)
+    expect((await tree.getChildren()).map(node => node.kind === 'repository' && node.state.repository.name)).toEqual(['shop', 'docs'])
+    await filter.set([], false)
+    expect(await tree.getChildren()).toHaveLength(3)
+  })
+
+  it('knows when the filter hides every environment, once wt has listed them', async () => {
+    const { store, filter, tree } = await workspace({
+      '/code/shop': [login],
+      '/code/blog': [],
+    })
+    expect(tree.filtersAll()).toBe(false)
+    await filter.set(['failed'])
+    expect(await tree.getChildren()).toHaveLength(2)
+    expect(tree.filtersAll()).toBe(true)
+    store.setRepositories([
+      ...store.list().map(({ repository }) => repository),
+      {
+        ...store.list()[0].repository,
+        commonDir: '/code/new/.git',
+        name: 'new',
+      },
+    ])
+    expect(tree.filtersAll()).toBe(false)
+  })
+
+  it('sets the context key of the welcome view only when it changes', async () => {
+    const { filter, tree } = await workspace({
+      '/code/shop': [login],
+    })
+    const executeCommand = vi.spyOn(commands, 'executeCommand')
+    registerFilterCommands(filter, { description: undefined }, tree)
+    expect(fake.contexts.get(allFilteredKey)).toBe(false)
+    await filter.set(['failed'])
+    expect(fake.contexts.get(allFilteredKey)).toBe(true)
+    await filter.set(['stopped'])
+    expect(executeCommand.mock.calls.filter(([, key]) => key === allFilteredKey)).toHaveLength(2)
+    executeCommand.mockRestore()
   })
 
   it('clears the filter before it reveals an environment that the filter hides', async () => {

@@ -583,6 +583,11 @@
         "view": "wt.environments",
         "contents": "Open a folder that contains a Git repository to see the worktrees wt manages for it.",
         "when": "wt.cli == ready && wt.repositories == 0"
+      },
+      {
+        "view": "wt.environments",
+        "contents": "No worktree or main checkout is in a state that the filter shows.\n[Clear Filter](command:wt.clearFilter)",
+        "when": "wt.allFiltered"
       }
     ],
     "configuration": {

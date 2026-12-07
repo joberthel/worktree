@@ -61,7 +61,7 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 ### The Worktrees view
 
 - A **Worktrees** view in the Source Control side bar. It lists the worktrees that wt manages; worktrees made with plain `git worktree add` do not appear. You can drag the view to another side bar or the panel.
-- The first entry of a repository is its main checkout, which wt does not manage, labeled with its branch and "main checkout". Its icon shows the state of the Docker Compose project that runs there, whose volumes new environments copy, and expanding it shows the services of that project. It starts collapsed, also in the window that has it open. Without a project yet, it shows a warning icon, and **Start** creates the project. When containers of several projects run there, it shows why below it and offers no **Start**. For a [nested repository](https://github.com/joberthel/worktree/blob/main/docs/nested-repositories.md), the project runs in the host checkout.
+- The first entry of a repository is its main checkout, which wt does not manage, labeled with its branch, and its tooltip calls it "main checkout". The one this window has open is marked "this window". Its icon shows the state of the Docker Compose project that runs there, whose volumes new environments copy, and expanding it shows the services of that project. It starts collapsed, also in the window that has it open. Without a project yet, it shows a warning icon, and **Start** creates the project. When containers of several projects run there, it shows why below it and offers no **Start**. For a [nested repository](https://github.com/joberthel/worktree/blob/main/docs/nested-repositories.md), the project runs in the host checkout.
 - One entry per environment. Its icon shows the state: running, stopped, finished, being set up, or failed. Next to the name you see the branch when it differs from the worktree name. The environment of the worktree this window has open is marked "this window".
 - Expand an environment to see its Docker Compose services. Environments start collapsed, also the one this window has open. A service's icon shows its state and health check, and next to its name you see its published ports, such as `localhost:55001`. When a service has several containers, each one is listed, such as `worker-1` and `worker-2`. An environment that is being created, reset, or removed has nothing to expand until wt has finished.
 - Expand a service to see its OrbStack URLs. Click one, or use **Open in Browser** (the globe next to it), to open it in the browser, and use **Copy URL** to copy it. **Open URL**, the globe next to a service, opens its first URL.
@@ -69,7 +69,7 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 - A failed environment shows why its last create or reset failed, and below it **Retry with wt reset**, which resets the environment.
 - **Collapse All** in the title bar of the view collapses every entry.
 - The view refreshes when wt changes an environment, when the window gets the focus, and when you run **wt: Refresh Worktrees**. While the view is visible, it also refreshes an environment or a main checkout when one of its containers starts, stops, or changes its health.
-- A workspace with several repositories shows the environments grouped by repository.
+- A workspace with several repositories shows the environments grouped by repository. The repositories start collapsed. When the extension reveals an environment, such as a new one or one from a notification, it expands its repository. A workspace with one repository lists its main checkout and environments at the top, without a repository row.
 
 ### Hovers
 
@@ -146,7 +146,7 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 
 ### Filter
 
-- **Filter by State...** in the title bar of the view shows only the environments in the states you pick: running, stopped, finished, busy, failed, or missing. The view's title says which, such as `Filter: running, failed`, and **Clear Filter** takes the filter's place in the title bar. To change the filter, choose **Filter by State...** from the view's **...** menu. Each workspace keeps its own filter. The filter never hides the main checkouts, so every repository stays in the view, and you can still create environments in it. When the extension reveals an environment that the filter hides, such as a new one or one from a notification, it clears the filter first.
+- **Filter by State...** in the title bar of the view shows only the environments and main checkouts in the states you pick: running, stopped, finished, busy, failed, or missing. The view's title says which, such as `Filter: running, failed`, and **Clear Filter** takes the filter's place in the title bar. To change the filter, choose **Filter by State...** from the view's **...** menu. Each workspace keeps its own filter. Repositories stay in the view even when the filter hides their main checkout and all their environments, so you can still create environments in them. To hide them instead, unpick **Show repositories without matching environments** in the same picker. When the filter hides every row, the view says so and offers **Clear Filter**. When the extension reveals an environment that the filter hides, such as a new one or one from a notification, it clears the filter first.
 
 ## Commands
 
@@ -156,8 +156,8 @@ The Command Palette offers the commands of an environment only while they can ac
 | --- | --- |
 | **wt: Refresh Worktrees** | Runs `wt ls` again. Always available. |
 | **wt: Pick Action or Environment...** | Opens the quick pick of the status bar item. Available whenever the workspace has a repository. |
-| **wt: Filter by State...** | Asks for the states whose environments the view shows. |
-| **wt: Clear Filter** | Shows all environments again. Only while a filter is set. |
+| **wt: Filter by State...** | Asks for the states whose environments and main checkouts the view shows. |
+| **wt: Clear Filter** | Shows all environments and main checkouts again. Only while a filter is set. |
 | **wt: Create Environment...** | Asks for the name and the start point of a new environment, and for the repository when the workspace has several, then runs `wt create`. Available whenever the workspace has a repository. |
 | **wt: Start** | Runs `wt start`. |
 | **wt: Stop** | Runs `wt stop`. |

@@ -27,7 +27,7 @@ export function mainOperationName({ projectDirectory }: MainCheckout) {
   return `:main:${projectDirectory}`
 }
 
-/** The description of the row, which tells it from the environments. */
+/** What the main checkout is called in its tooltip and in what a screen reader says, which tell it from the environments. */
 export const mainDescription = 'main checkout'
 
 /** The label of the row: the branch, as the main checkout has no name of its own. */
@@ -44,7 +44,8 @@ export function mainState(main: MainCheckout, activity?: string): EnvironmentSta
 
 /**
  * The row of the main checkout. Like an environment row, its icon shows the
- * state. Its context value is `main.<state kind>.path`, followed by
+ * state, and its description says only whether this window has it open. Its
+ * context value is `main.<state kind>.path`, followed by
  * `.current` when this window has it open and `.operating` while this window
  * runs an operation on it, so the menus that fit a worktree with a path can
  * match both with `^(environment|main)\.`.
@@ -53,8 +54,8 @@ export function presentMain(main: MainCheckout, current: boolean, activity?: str
   const state = mainState(main, activity)
   const label = mainLabel(main)
   const details = current
-    ? [mainDescription, 'this window']
-    : [mainDescription]
+    ? ['this window']
+    : []
   const flags: Array<[flag: string, applies: boolean]> = [
     ['current', current],
     ['operating', activity !== undefined],
@@ -62,7 +63,12 @@ export function presentMain(main: MainCheckout, current: boolean, activity?: str
   return {
     label,
     description: details.join(' · '),
-    accessibilityLabel: [label, state.label, ...details].join(', '),
+    accessibilityLabel: [
+      label,
+      mainDescription,
+      state.label,
+      ...details,
+    ].join(', '),
     icon: stateIcon(state.kind),
     contextValue: [
       'main',

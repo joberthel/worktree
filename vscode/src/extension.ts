@@ -66,7 +66,7 @@ export function activate(context: vscode.ExtensionContext) {
     new ContainerEvents(store, view, log),
     new EnvironmentStatus(tree, store),
     new ApplicableCommands(tree),
-    ...registerFilterCommands(filter, view),
+    ...registerFilterCommands(filter, view, tree),
     registerQuickPickCommand({ tree, store }),
     terminalRuns,
     new ExternalOperations({
