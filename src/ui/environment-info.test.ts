@@ -65,7 +65,12 @@ describe('formatEnvironmentInfo', () => {
       branch: '',
       status: 'failed',
       path: '/plugin',
-      host: { name: 'main', path: '/main' },
+      host: {
+        name: 'main',
+        path: '/main',
+        repository: '/main-checkout',
+        gitCommonDir: '/main-checkout/.git',
+      },
       projectName: '-',
       error: 'copy failed',
       containers: [],

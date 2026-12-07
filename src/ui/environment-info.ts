@@ -1,4 +1,5 @@
 import type { ContainerInfo } from '../docker/containers.js'
+import type { HostWorktree, NestedWorktree } from '../operations/manage.js'
 import { portAddress } from '../docker/ports.js'
 import { colorize } from './format-status.js'
 
@@ -15,7 +16,8 @@ export interface EnvironmentInfo {
   startedAt?: string
   projectName: string
   error?: string
-  host?: { name: string, path: string }
+  host?: HostWorktree
+  nested?: NestedWorktree
   containers: ContainerInfo[]
   volumes: Record<string, string>
 }

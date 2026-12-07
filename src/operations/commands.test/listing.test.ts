@@ -1,152 +1,28 @@
-import type { AttachedState, EnvironmentState } from '../state/store.js'
+import type { AttachedState } from '../../state/store.js'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { composeOperation, createEnvironment, environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, removeEnvironment, resetEnvironment, resolveEnvironmentName, runningEnvironmentNames } from './commands.js'
+import { environmentPath, inspectEnvironment, listEnvironmentNames, listEnvironments, resolveEnvironmentName, runningEnvironmentNames } from '../commands.js'
+import { attachedState, cwd, environment, gitCommonDir, hostLink, setupMocks } from './harness.js'
 
-const mocks = vi.hoisted(() => ({
-  repositoryInfo: vi.fn(),
-  attached: {
-    find: vi.fn(),
-    list: vi.fn(),
-  },
-  store: {
-    list: vi.fn(),
-    lockWorktree: vi.fn(),
-    get: vi.fn(),
-  },
-  storeDirectories: [] as string[],
-  projectUrls: vi.fn(),
-  attachedHost: vi.fn(),
-  createAttached: vi.fn(),
-  removeAttached: vi.fn(),
-  resetAttached: vi.fn(),
-  createManagedEnvironment: vi.fn(),
-  withCreateContext: vi.fn(),
-  manage: {
-    composeOperation: vi.fn(),
-    dockerStatuses: vi.fn(),
-    inspectEnvironment: vi.fn(),
-    inspectState: vi.fn(),
-    listEnvironments: vi.fn(),
-    removeEnvironment: vi.fn(),
-    resetEnvironment: vi.fn(),
-    resolveEnvironmentName: vi.fn(),
-    runManagedCompose: vi.fn(),
-  },
-}))
-vi.mock('../git/repository.js', () => ({ repositoryInfo: mocks.repositoryInfo }))
-vi.mock('../docker/orbstack.js', () => ({ projectUrls: mocks.projectUrls }))
-vi.mock('../state/store.js', () => ({
-  AttachedStore: class {
-    find = mocks.attached.find
-    list = mocks.attached.list
-  },
-  StateStore: class {
-    list = mocks.store.list
-    lockWorktree = mocks.store.lockWorktree
-    get = mocks.store.get
-
-    constructor(gitCommonDir: string) {
-      mocks.storeDirectories.push(gitCommonDir)
-    }
-  },
-}))
-vi.mock('./attached.js', () => ({
+const mocks = await vi.hoisted(async () => (await import('./harness.js')).commandsMocks())
+vi.mock('../../git/repository.js', () => ({ repositoryInfo: mocks.repositoryInfo }))
+vi.mock('../../docker/orbstack.js', () => ({ projectUrls: mocks.projectUrls }))
+vi.mock('../../state/store.js', async () => (await import('./harness.js')).storeModule(mocks))
+vi.mock('../attached.js', () => ({
   attachedHost: mocks.attachedHost,
   createAttached: mocks.createAttached,
   removeAttached: mocks.removeAttached,
   resetAttached: mocks.resetAttached,
 }))
-vi.mock('./create.js', () => ({
+vi.mock('../create.js', () => ({
   createManagedEnvironment: mocks.createManagedEnvironment,
   withCreateContext: mocks.withCreateContext,
 }))
-vi.mock('./manage.js', () => mocks.manage)
+vi.mock('../manage.js', () => mocks.manage)
 
-const cwd = '/repo/main'
-const gitCommonDir = '/repo/main/.git'
-
-function environment(name: string, overrides: Partial<EnvironmentState> = {}): EnvironmentState {
-  return {
-    schemaVersion: 1,
-    repositoryId: 'repo',
-    name,
-    path: `/repo/${name}`,
-    branch: name,
-    sourceWorktreePath: cwd,
-    sourceProject: 'main',
-    composeFiles: ['compose.yml'],
-    overridePath: `/repo/main/.git/wt/${name}.compose.yml`,
-    projectName: `wt-repo-${name}`,
-    volumes: {},
-    status: 'ready',
-    ...overrides,
-  }
-}
-
-function attachedState(name: string, overrides: Partial<AttachedState> = {}): AttachedState {
-  return {
-    schemaVersion: 1,
-    name,
-    path: `/plugin/${name}`,
-    branch: name,
-    sourceWorktreePath: '/plugin/main',
-    configurationPath: null,
-    mountPath: 'plugins/plugin',
-    host: { gitCommonDir: '/host/.git', repositoryRoot: '/host', name: `host-${name}` },
-    status: 'ready',
-    ...overrides,
-  }
-}
-
-beforeEach(() => {
-  vi.resetAllMocks()
-  mocks.storeDirectories.length = 0
-  mocks.repositoryInfo.mockResolvedValue({ root: cwd, gitCommonDir, repositoryRoot: cwd })
-  mocks.attached.list.mockResolvedValue([])
-  mocks.store.list.mockResolvedValue([])
-  mocks.projectUrls.mockResolvedValue(async () => undefined)
-})
-
-describe('createEnvironment', () => {
-  const repository = { root: cwd, gitCommonDir, repositoryRoot: cwd }
-  const store = { kind: 'store' }
-  const progress = vi.fn()
-
-  function withContext(config: { host?: unknown }) {
-    mocks.withCreateContext.mockImplementation(async (_name, _options, _cwd, _progress, create) => create(repository, store, { config, configurationPath: '/repo/main/.wt.yml' }))
-  }
-
-  it('creates an environment of the current repository when it has no host', async () => {
-    withContext({})
-    mocks.createManagedEnvironment.mockResolvedValue('created')
-    await expect(createEnvironment('feature', { branch: 'topic' }, cwd, progress)).resolves.toBe('created')
-    expect(mocks.withCreateContext).toHaveBeenCalledWith('feature', { branch: 'topic' }, cwd, progress, expect.any(Function))
-    expect(mocks.createManagedEnvironment).toHaveBeenCalledWith('feature', { branch: 'topic' }, repository, store, {
-      config: {},
-      configurationPath: '/repo/main/.wt.yml',
-      progress,
-    })
-    expect(mocks.createAttached).not.toHaveBeenCalled()
-  })
-
-  it('attaches the worktree to a host environment when the configuration names a host', async () => {
-    const config = {
-      host: { path: '../host' },
-    }
-    withContext(config)
-    mocks.createAttached.mockResolvedValue('attached')
-    await expect(createEnvironment('feature', {}, cwd, progress)).resolves.toBe('attached')
-    expect(mocks.createAttached).toHaveBeenCalledWith('feature', {}, {
-      repository,
-      config,
-      configurationPath: '/repo/main/.wt.yml',
-    }, progress)
-    expect(mocks.createManagedEnvironment).not.toHaveBeenCalled()
-  })
-})
+setupMocks(mocks)
 
 describe('resolveEnvironmentName', () => {
   let base: string
@@ -240,6 +116,7 @@ describe('listEnvironments', () => {
         status: 'failed',
         projectName: '-',
         dockerStatus: 'missing',
+        host: hostLink('host-a-failed', '-'),
       },
       { name: 'b-own', status: 'ready' },
       {
@@ -251,6 +128,7 @@ describe('listEnvironments', () => {
         startedAt: '2026-12-04T11:00:00.000Z',
         projectName: 'wt-repo-host',
         dockerStatus: 'running (wt-repo-host)',
+        host: hostLink('host-c-ready', '/repo/host'),
       },
       {
         name: 'd-orphaned',
@@ -258,6 +136,7 @@ describe('listEnvironments', () => {
         path: '/plugin/d-orphaned',
         projectName: '-',
         dockerStatus: 'missing',
+        host: hostLink('host-d-orphaned', '-'),
       },
       {
         name: 'e-creating',
@@ -268,6 +147,7 @@ describe('listEnvironments', () => {
         startedAt: '2026-12-04T10:00:00.000Z',
         projectName: 'wt-repo-host',
         dockerStatus: 'running (wt-repo-host)',
+        host: hostLink('host-e-creating', '/repo/host'),
       },
     ])
     expect(mocks.manage.dockerStatuses).toHaveBeenCalledOnce()
@@ -379,7 +259,7 @@ describe('inspectEnvironment', () => {
       ],
       status: 'resetting',
       error: 'host failed',
-      host: { name: 'host-plugin', path: '/host/worktree' },
+      host: hostLink('host-plugin', '/host/worktree'),
     })
     expect(mocks.manage.inspectState).toHaveBeenCalledWith(host, cwd)
   })
@@ -396,90 +276,8 @@ describe('inspectEnvironment', () => {
       containers: [],
       status: 'failed',
       error: 'setup failed',
-      host: { name: 'host-plugin', path: '-' },
+      host: hostLink('host-plugin', '-'),
     })
     expect(mocks.manage.inspectState).not.toHaveBeenCalled()
-  })
-})
-
-describe('composeOperation', () => {
-  const host = environment('host')
-
-  it('runs Compose for an own environment directly', async () => {
-    const progress = vi.fn()
-    mocks.attached.find.mockResolvedValue(undefined)
-    mocks.manage.composeOperation.mockResolvedValue('done')
-    await expect(composeOperation('feature', 'stop', [], cwd, progress)).resolves.toBe('done')
-    expect(mocks.manage.composeOperation).toHaveBeenCalledWith('feature', 'stop', [], cwd, progress)
-  })
-
-  it('runs Compose for the host environment under the lock of the host worktree', async () => {
-    const unlock = vi.fn()
-    mocks.attached.find.mockResolvedValue(attachedState('plugin'))
-    mocks.store.lockWorktree.mockResolvedValue(unlock)
-    mocks.store.get.mockResolvedValue(host)
-    mocks.manage.runManagedCompose.mockResolvedValue('started')
-    await expect(composeOperation('plugin', 'start', ['db'], cwd)).resolves.toBe('started')
-    expect(mocks.storeDirectories).toContain('/host/.git')
-    expect(mocks.store.lockWorktree).toHaveBeenCalledWith('host-plugin')
-    expect(mocks.store.get).toHaveBeenCalledWith('host-plugin')
-    expect(mocks.manage.runManagedCompose).toHaveBeenCalledWith(host, 'start', ['db'], undefined)
-    expect(unlock).toHaveBeenCalledOnce()
-  })
-
-  it('releases the host lock when Compose fails', async () => {
-    const unlock = vi.fn()
-    mocks.attached.find.mockResolvedValue(attachedState('plugin'))
-    mocks.store.lockWorktree.mockResolvedValue(unlock)
-    mocks.store.get.mockResolvedValue(host)
-    mocks.manage.runManagedCompose.mockRejectedValue(new Error('compose failed'))
-    await expect(composeOperation('plugin', 'restart', [], cwd)).rejects.toThrow('compose failed')
-    expect(unlock).toHaveBeenCalledOnce()
-  })
-
-  it('refuses lifecycle actions for an attached worktree that is not ready', async () => {
-    mocks.attached.find.mockResolvedValue(attachedState('plugin', { status: 'failed' }))
-    await expect(composeOperation('plugin', 'start', [], cwd)).rejects.toThrow('Worktree plugin is failed. Run wt reset plugin to retry setup or wt rm plugin to remove it.')
-    expect(mocks.store.lockWorktree).not.toHaveBeenCalled()
-  })
-
-  it('passes Docker commands through without a lock, even when the worktree is not ready', async () => {
-    mocks.attached.find.mockResolvedValue(attachedState('plugin', { status: 'creating' }))
-    mocks.store.get.mockResolvedValue(host)
-    mocks.manage.runManagedCompose.mockResolvedValue('logs')
-    await expect(composeOperation('plugin', 'docker', ['logs'], cwd)).resolves.toBe('logs')
-    expect(mocks.store.lockWorktree).not.toHaveBeenCalled()
-  })
-})
-
-describe('removeEnvironment and resetEnvironment', () => {
-  const confirm = vi.fn()
-  const progress = vi.fn()
-
-  it('route own environments to the environment operations', async () => {
-    mocks.attached.find.mockResolvedValue(undefined)
-    await removeEnvironment('feature', cwd)
-    expect(mocks.manage.removeEnvironment).toHaveBeenCalledWith('feature', cwd, false, undefined, undefined)
-    await resetEnvironment('feature', cwd)
-    expect(mocks.manage.resetEnvironment).toHaveBeenCalledWith('feature', cwd, false, undefined, undefined)
-    expect(mocks.removeAttached).not.toHaveBeenCalled()
-    expect(mocks.resetAttached).not.toHaveBeenCalled()
-  })
-
-  it('route attached worktrees to the attached operations with their stores', async () => {
-    const state = attachedState('plugin')
-    mocks.attached.find.mockResolvedValue(state)
-    const target = {
-      state,
-      attached: expect.objectContaining({ find: mocks.attached.find }),
-      store: expect.objectContaining({ lockWorktree: mocks.store.lockWorktree }),
-    }
-    await removeEnvironment('plugin', cwd, true, confirm, progress)
-    expect(mocks.removeAttached).toHaveBeenCalledWith(target, cwd, true, confirm, progress)
-    await resetEnvironment('plugin', cwd, true, confirm, progress)
-    expect(mocks.resetAttached).toHaveBeenCalledWith(target, true, confirm, progress)
-    expect(mocks.storeDirectories).toEqual([gitCommonDir, gitCommonDir])
-    expect(mocks.manage.removeEnvironment).not.toHaveBeenCalled()
-    expect(mocks.manage.resetEnvironment).not.toHaveBeenCalled()
   })
 })

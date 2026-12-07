@@ -22,6 +22,8 @@ describe('json output', () => {
         dockerStatus: 'missing',
         projectName: null,
         url: null,
+        host: null,
+        nested: null,
       },
     ])
   })
@@ -144,6 +146,7 @@ describe('json output', () => {
       projectName: 'wt-topic',
       error: 'copy failed',
       host: null,
+      nested: null,
       containers: [
         {
           name: 'wt-topic-app-1',
@@ -206,14 +209,83 @@ describe('json output', () => {
       path: '/nested',
       status: 'ready',
       projectName: '-',
-      host: { name: 'main', path: '-' },
+      host: {
+        name: 'main',
+        path: '-',
+        repository: '/main',
+        gitCommonDir: '/main/.git',
+      },
       containers: [],
       volumes: {},
     })).toMatchObject({
       projectName: null,
       error: null,
-      host: { name: 'main', path: null },
+      host: {
+        name: 'main',
+        path: null,
+        repository: '/main',
+        gitCommonDir: '/main/.git',
+      },
+      nested: null,
     })
+  })
+
+  it('reports the host of a listed attached worktree', () => {
+    expect(environmentListJson([
+      {
+        name: 'topic',
+        branch: 'topic',
+        dockerStatus: 'missing',
+        projectName: '-',
+        host: {
+          name: 'demo/topic',
+          path: '-',
+          repository: '/shop',
+          gitCommonDir: '/shop/.git',
+          extra: 'internal',
+        } as never,
+      },
+    ])).toEqual([
+      expect.objectContaining({
+        host: {
+          name: 'demo/topic',
+          path: null,
+          repository: '/shop',
+          gitCommonDir: '/shop/.git',
+        },
+        nested: null,
+      }),
+    ])
+  })
+
+  it('reports the nested worktree that a host environment runs', () => {
+    const nested = {
+      repository: '/plugin',
+      gitCommonDir: '/plugin/.git',
+      name: 'topic',
+      path: '/worktrees/plugin--topic/custom/plugins/plugin',
+    }
+    const expected = { ...nested }
+    expect(environmentListJson([
+      {
+        name: 'plugin/topic',
+        branch: 'topic',
+        dockerStatus: 'running',
+        projectName: 'wt-plugin--topic',
+        nested: { ...nested, extra: 'internal' } as never,
+      },
+    ])).toEqual([
+      expect.objectContaining({ nested: expected }),
+    ])
+    expect(environmentInfoJson({
+      name: 'plugin/topic',
+      branch: 'topic',
+      path: '/worktrees/plugin--topic',
+      projectName: 'wt-plugin--topic',
+      nested,
+      containers: [],
+      volumes: {},
+    })).toMatchObject({ host: null, nested: expected })
   })
 })
 

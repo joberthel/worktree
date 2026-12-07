@@ -72,6 +72,16 @@ function setupState(state: AttachedState, host: { status?: string, step?: string
   return { status, step, startedAt }
 }
 
+/** The host environment of an attached worktree as `wt ls` and `wt info` report it. */
+function hostWorktree(state: AttachedState, host: { path: string } | undefined): manage.HostWorktree {
+  return {
+    name: state.host.name,
+    path: host?.path ?? '-',
+    repository: state.host.repositoryRoot,
+    gitCommonDir: state.host.gitCommonDir,
+  }
+}
+
 async function listedEnvironments(cwd: string) {
   const { gitCommonDir } = await repositoryInfo(cwd)
   const states = await new AttachedStore(gitCommonDir).list()
@@ -91,6 +101,7 @@ async function listedEnvironments(cwd: string) {
       dockerStatus: host === undefined
         ? 'missing'
         : dockerStatus(host.projectName),
+      host: hostWorktree(state, host),
     }
   }))
   return [
@@ -169,7 +180,7 @@ export async function inspectEnvironment(name: string, cwd: string) {
     path: state.path,
     ...setupState(state, details),
     error: state.error ?? details.error,
-    host: { name: state.host.name, path: host?.path ?? '-' },
+    host: hostWorktree(state, host),
   }
 }
 
