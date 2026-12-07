@@ -1,4 +1,4 @@
-import type { Environment, EnvironmentInfo, Wt } from './cli.js'
+import type { Environment, EnvironmentInfo, MainCheckout, Wt } from './cli.js'
 import type { Repository } from './repositories.js'
 
 /** What is known about one repository. */
@@ -8,7 +8,12 @@ export interface RepositoryState {
   environments?: Environment[]
   /** Why the last `wt ls` failed. */
   error?: Error
+  /** What `wt info --main` reported with the last `wt ls`, or why it failed. Undefined until it has answered. */
+  main?: MainResult
 }
+
+/** What `wt info --main` reported about the main checkout, or why it failed. */
+export type MainResult = MainCheckout | Error
 
 /** What `wt info` reported for an environment, or why it failed. */
 export type InfoResult = EnvironmentInfo | Error
@@ -31,7 +36,7 @@ export class EnvironmentStore {
   /** `wt info` by repository and environment name, kept until a refresh forgets it. */
   private readonly details = new Map<string, Map<string, Promise<InfoResult>>>()
 
-  constructor(private readonly wt: Pick<Wt, 'list' | 'info'>) {}
+  constructor(private readonly wt: Pick<Wt, 'list' | 'info' | 'main'>) {}
 
   onDidChange(listener: Listener) {
     this.listeners.add(listener)
@@ -65,11 +70,6 @@ export class EnvironmentStore {
     return this.repositories.map(repository => this.states.get(repository.commonDir) ?? { repository })
   }
 
-  /** Whether every repository has answered without an environment and without an error. */
-  get empty() {
-    return this.list().every(state => state.environments?.length === 0)
-  }
-
   /**
    * What `wt info` reports for an environment. It runs once, and its result is
    * kept until a refresh of the environment or its repository. For a
@@ -87,7 +87,7 @@ export class EnvironmentStore {
     return result
   }
 
-  /** Runs `wt ls` for one repository, or for all of them, and forgets what `wt info` reported for them. */
+  /** Runs `wt ls` and `wt info --main` for one repository, or for all of them, and forgets what `wt info` reported for them. */
   async refresh(commonDir?: string) {
     const targets = this.repositories.filter(repository => commonDir === undefined || repository.commonDir === commonDir)
     for (const repository of targets)
@@ -96,8 +96,10 @@ export class EnvironmentStore {
   }
 
   /**
-   * Runs `wt ls` for a repository and forgets what `wt info` reported for the
-   * given environments only, for example after their containers changed.
+   * Runs `wt ls` and `wt info --main` for a repository and forgets what
+   * `wt info` reported for the given environments only, for example after
+   * their containers changed. With none, it keeps all of it, for example
+   * after the containers of the main checkout changed.
    */
   async refreshEnvironments(commonDir: string, names: Iterable<string>) {
     const details = this.details.get(commonDir)
@@ -137,11 +139,16 @@ export class EnvironmentStore {
     return task
   }
 
+  /** Runs `wt ls` and `wt info --main` together, so the view shows the environments and the main checkout at once. */
   private async load(repository: Repository) {
-    const state: RepositoryState = await this.wt.list(repository.cwd).then(
-      environments => ({ repository, environments }),
-      (error: unknown) => ({ repository, error: error as Error }),
-    )
+    const [listed, main] = await Promise.all([
+      this.wt.list(repository.cwd).then(
+        environments => ({ environments }),
+        (error: unknown) => ({ error: error as Error }),
+      ),
+      this.wt.main(repository.cwd).catch((error: unknown) => error as Error),
+    ])
+    const state: RepositoryState = { repository, ...listed, main }
     if (!this.repositories.includes(repository))
       return
     this.states.set(repository.commonDir, state)

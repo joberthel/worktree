@@ -96,6 +96,7 @@ export function activate(context: vscode.ExtensionContext) {
       exec,
       choose: async command => chooseEnvironment(tree, command),
       terminals,
+      store,
     }),
     ...registerCreateCommand({
       operations,
@@ -113,7 +114,6 @@ export function activate(context: vscode.ExtensionContext) {
         void store.refresh()
     }),
   )
-  void vscode.commands.executeCommand('setContext', 'wt.cli', 'checking')
   void controller.reload()
 }
 

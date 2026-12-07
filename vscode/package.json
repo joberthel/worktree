@@ -379,57 +379,57 @@
         },
         {
           "command": "wt.openInIntegratedTerminal",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing)\\.path\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.(running|stopped|finished|missing)\\.path\\b/",
           "group": "inline@3"
         },
         {
           "command": "wt.openInNewWindow",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing)\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.(running|stopped|finished|missing)\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
           "group": "inline@2"
         },
         {
           "command": "wt.stop",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.running\\b/",
           "group": "inline@4"
         },
         {
           "command": "wt.start",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing)\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.(stopped|finished|missing)\\b/",
           "group": "inline@4"
         },
         {
           "command": "wt.openInNewWindow",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
           "group": "1_open@1"
         },
         {
           "command": "wt.openInCurrentWindow",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/ && !(viewItem =~ /\\.current\\b/)",
           "group": "1_open@2"
         },
         {
           "command": "wt.openInIntegratedTerminal",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/",
           "group": "1_open@3"
         },
         {
           "command": "wt.revealInFinder",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isMac",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/ && remoteName == '' && isMac",
           "group": "1_open@4"
         },
         {
           "command": "wt.revealInFileExplorer",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isWindows",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/ && remoteName == '' && isWindows",
           "group": "1_open@4"
         },
         {
           "command": "wt.openContainingFolder",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/ && remoteName == '' && isLinux",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/ && remoteName == '' && isLinux",
           "group": "1_open@4"
         },
         {
           "command": "wt.copyPath",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.\\w+\\.path\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.\\w+\\.path\\b/",
           "group": "1_open@5"
         },
         {
@@ -439,32 +439,32 @@
         },
         {
           "command": "wt.start",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(stopped|finished|missing)\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.(stopped|finished|missing)\\b/",
           "group": "2_lifecycle@1"
         },
         {
           "command": "wt.stop",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.running\\b/",
           "group": "2_lifecycle@1"
         },
         {
           "command": "wt.restart",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.running\\b/",
           "group": "2_lifecycle@2"
         },
         {
           "command": "wt.showLogs",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|failed)\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.(running|stopped|finished|failed)\\b/",
           "group": "3_inspect@1"
         },
         {
           "command": "wt.openShell",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.running\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.running\\b/",
           "group": "3_inspect@2"
         },
         {
           "command": "wt.runComposeCommand",
-          "when": "view == wt.environments && viewItem =~ /^environment\\.(running|stopped|finished|missing|failed)\\b/",
+          "when": "view == wt.environments && viewItem =~ /^(environment|main)\\.(running|stopped|finished|missing|failed)\\b/",
           "group": "3_inspect@3"
         },
         {
@@ -586,12 +586,7 @@
       },
       {
         "view": "wt.environments",
-        "contents": "wt manages no worktrees in this repository yet.\n[Create Environment](command:wt.createEnvironment)",
-        "when": "wt.cli == ready && wt.repositories > 0 && wt.empty"
-      },
-      {
-        "view": "wt.environments",
-        "contents": "No worktree is in a state that the filter shows.\n[Clear Filter](command:wt.clearFilter)",
+        "contents": "No worktree or main checkout is in a state that the filter shows.\n[Clear Filter](command:wt.clearFilter)",
         "when": "wt.allFiltered"
       }
     ],

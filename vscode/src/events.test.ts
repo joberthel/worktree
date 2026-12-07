@@ -1,9 +1,10 @@
 import type * as vscode from 'vscode'
-import type { Environment, Wt } from './cli.js'
+import type { Environment, MainCheckout, Wt } from './cli.js'
 import type { EventsProcess } from './events.js'
 import type { Repository } from './repositories.js'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mainCheckout } from '../test/tree.js'
 import { FakeLog, FakeTreeView } from '../test/vscode.js'
 import { ContainerEvents, eventDelay, eventsArguments, maxRestartDelay, replayMargin, restartDelay, workingRun } from './events.js'
 import { EnvironmentStore } from './store.js'
@@ -35,13 +36,17 @@ class FakeProcess extends EventEmitter {
   }
 }
 
-function event(project: string, action = 'start') {
+function event(project: string, action = 'start', workingDir = `/code/worktrees/${project}`) {
   return `${JSON.stringify({
     Type: 'container',
     Action: action,
     Actor: {
       ID: 'abc',
-      Attributes: { 'com.docker.compose.project': project, 'name': `${project}-app-1` },
+      Attributes: {
+        'com.docker.compose.project': project,
+        'com.docker.compose.project.working_dir': workingDir,
+        'name': `${project}-app-1`,
+      },
     },
   })}\n`
 }
@@ -71,6 +76,9 @@ function environment(name: string, overrides: Partial<Environment> = {}): Enviro
 /** What `wt ls` reports for each repository folder: its environments, or the error it fails with. */
 let environments: Record<string, Environment[] | Error>
 
+/** What `wt info --main` reports for each repository folder. Without an answer, the repository has no main checkout row. */
+let mains: Record<string, MainCheckout | Error>
+
 async function setup({ visible = true } = {}) {
   const list = vi.fn<Wt['list']>(async (cwd) => {
     const result = environments[cwd] ?? []
@@ -81,6 +89,12 @@ async function setup({ visible = true } = {}) {
   const store = new EnvironmentStore({
     list,
     info: async () => Promise.reject(new Error('wt info was not expected')),
+    main: async (cwd) => {
+      const result = mains[cwd]
+      if (result instanceof Error)
+        throw result
+      return result ?? undefined as unknown as MainCheckout
+    },
   })
   store.setRepositories(Object.keys(environments).map(cwd => repository(cwd.split('/').at(-1) as string)))
   await store.refresh()
@@ -110,6 +124,7 @@ async function setup({ visible = true } = {}) {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  mains = {}
   environments = {
     '/code/shop': [
       environment('feature/login'),
@@ -205,6 +220,56 @@ describe('containerEvents', () => {
         new Set(['feature/checkout']),
       ],
     ])
+    events.dispose()
+  })
+
+  it('refreshes a repository whose main checkout has the Compose project, or before it has one, runs it in its project directory', async () => {
+    environments = {
+      '/code/shop': [
+        environment('feature/login'),
+      ],
+      '/code/api': [],
+      '/code/docs': [],
+    }
+    mains = {
+      '/code/shop': mainCheckout(),
+      '/code/api': mainCheckout({
+        path: '/code/api',
+        projectDirectory: '/code/api',
+        projectName: null,
+        dockerStatus: 'missing',
+        containers: [],
+      }),
+      '/code/docs': new Error('Cannot connect to the Docker daemon.'),
+    }
+    const { processes, refreshEnvironments, events } = await setup()
+    processes[0].print(event('shop', 'die', '/code/shop'))
+    processes[0].print(event('wt-feature--login'))
+    await vi.advanceTimersByTimeAsync(eventDelay)
+    expect(refreshEnvironments.mock.calls).toEqual([
+      [
+        '/code/shop/.git',
+        new Set(['feature/login']),
+      ],
+    ])
+    processes[0].print(event('api', 'create', '/code/api'))
+    processes[0].print(event('other', 'create', '/code/other'))
+    await vi.advanceTimersByTimeAsync(eventDelay)
+    expect(refreshEnvironments.mock.calls.at(-1)).toEqual([
+      '/code/api/.git',
+      new Set(),
+    ])
+    expect(refreshEnvironments).toHaveBeenCalledTimes(2)
+    events.dispose()
+  })
+
+  it('watches a repository that has only its main checkout', async () => {
+    environments = { '/code/shop': [] }
+    mains = {
+      '/code/shop': mainCheckout(),
+    }
+    const { spawn, events } = await setup()
+    expect(spawn).toHaveBeenCalledTimes(1)
     events.dispose()
   })
 

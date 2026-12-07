@@ -1,11 +1,14 @@
 import type { Readable } from 'node:stream'
 import type * as vscode from 'vscode'
-import type { EnvironmentStore } from './store.js'
+import type { EnvironmentStore, MainResult } from './store.js'
 import { spawn } from 'node:child_process'
 import { showsDetails } from './environments.js'
 
 /** The label that names a container's Compose project. */
 const projectLabel = 'com.docker.compose.project'
+
+/** The label that names the project directory of a container's Compose project. */
+const workingDirLabel = 'com.docker.compose.project.working_dir'
 
 /**
  * The container events that change what the view shows. Health checks cause
@@ -78,18 +81,32 @@ function spawnDocker(args: readonly string[]): EventsProcess {
   })
 }
 
-/** The Compose project of a line of `docker events`, if it names one. */
-function projectOf(line: string) {
+/** A label of the container of an event, if it is a string. */
+function label(attributes: Record<string, unknown> | undefined, name: string) {
+  const value = attributes?.[name]
+  return typeof value === 'string'
+    ? value
+    : undefined
+}
+
+/** The Compose project of a line of `docker events` and its project directory, as far as it names them. */
+function projectOf(line: string): { project?: string, workingDir?: string } {
   try {
     const event = JSON.parse(line) as { Actor?: { Attributes?: Record<string, unknown> } }
-    const project = event.Actor?.Attributes?.[projectLabel]
-    return typeof project === 'string'
-      ? project
-      : undefined
+    const attributes = event.Actor?.Attributes
+    return {
+      project: label(attributes, projectLabel),
+      workingDir: label(attributes, workingDirLabel),
+    }
   }
   catch {
-    return undefined
+    return {}
   }
+}
+
+/** Whether an event of a container of `project`, which runs in `workingDir`, changes the main checkout. */
+function isMainProject(main: MainResult | undefined, project: string, workingDir: string | undefined) {
+  return main !== undefined && !(main instanceof Error) && (main.projectName === project || main.projectDirectory === workingDir)
 }
 
 /** Why a run of `docker events` ended, from its exit and the end of its error output. */
@@ -105,9 +122,10 @@ function exitReason(code: number | null, signal: NodeJS.Signals | null, stderr: 
 
 /**
  * Runs `docker events` while the Worktrees view is visible and lists
- * environments, or shows why `wt ls` failed, and refreshes the environments
- * whose containers change: their repository's `wt ls`, and their own
- * `wt info`. When `docker events` ends, it starts again after a wait that
+ * environments or a main checkout, or shows why `wt ls` failed, and
+ * refreshes the environments whose containers change: their repository's
+ * `wt ls` and `wt info --main`, and their own `wt info`. A change of the
+ * containers of a main checkout refreshes its repository. When `docker events` ends, it starts again after a wait that
  * grows with each failure in a row, and Docker replays what it missed.
  */
 export class ContainerEvents implements vscode.Disposable {
@@ -154,7 +172,7 @@ export class ContainerEvents implements vscode.Disposable {
    * watch, it refreshes once, because changes went unnoticed.
    */
   private update() {
-    const watched = this.store.list().some(({ environments = [], error }) => environments.length > 0 || error !== undefined)
+    const watched = this.store.list().some(({ environments = [], error, main }) => environments.length > 0 || error !== undefined || main !== undefined)
     if (watched && !this.view.visible)
       this.missed = true
     const active = watched && this.view.visible
@@ -261,17 +279,32 @@ export class ContainerEvents implements vscode.Disposable {
    * Notes the environments of the event's Compose project. Several
    * repositories can list the same project, such as a nested repository and
    * its host. Environments that are being set up are left out: wt refreshes
-   * them through their state files.
+   * them through their state files. It notes the repositories whose main
+   * checkout has the project, or before it has one, whose project directory
+   * the project runs in, with no environment.
    */
   private received(line: string) {
-    const project = projectOf(line)
-    const affected = this.store.list().flatMap(({ repository, environments = [] }) => environments
-      .filter(environment => environment.projectName === project && showsDetails(environment))
-      .map(({ name }) => ({ commonDir: repository.commonDir, name })))
+    const { project, workingDir } = projectOf(line)
+    if (project === undefined)
+      return
+    const affected = this.store.list().flatMap(({ repository, environments = [], main }) => [
+      ...environments
+        .filter(environment => environment.projectName === project && showsDetails(environment))
+        .map(({ name }): { commonDir: string, name?: string } => ({ commonDir: repository.commonDir, name })),
+      ...isMainProject(main, project, workingDir)
+        ? [
+            { commonDir: repository.commonDir },
+          ]
+        : [],
+    ])
     if (affected.length === 0)
       return
-    for (const { commonDir, name } of affected)
-      this.pending.set(commonDir, (this.pending.get(commonDir) ?? new Set<string>()).add(name))
+    for (const { commonDir, name } of affected) {
+      const names = this.pending.get(commonDir) ?? new Set<string>()
+      this.pending.set(commonDir, name === undefined
+        ? names
+        : names.add(name))
+    }
     clearTimeout(this.flushTimer)
     this.flushTimer = setTimeout(() => this.flush(), eventDelay)
   }

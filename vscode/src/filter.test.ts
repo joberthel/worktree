@@ -111,7 +111,7 @@ describe('filter commands', () => {
       ],
       options: {
         title: 'Filter by State',
-        placeHolder: 'Show the environments in these states',
+        placeHolder: 'Show the environments and main checkouts in these states',
         canPickMany: true,
       },
     })

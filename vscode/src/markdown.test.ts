@@ -161,4 +161,24 @@ describe('renderTooltip', () => {
     expect(value).toContain(`](${folderLink('/code/worktrees/login (copy)').replaceAll('(', '%28').replaceAll(')', '%29')})`)
     expect(value).toContain('](https://login.orb.local/%28start%29)')
   })
+
+  it('shows code as a code span, with a longer fence around a backtick, and joins the values of a sentence without a separator', () => {
+    const { value } = renderTooltip({
+      title: 'main',
+      sections: [
+        [
+          {
+            separator: '',
+            values: [
+              { text: 'Start runs ' },
+              { text: 'docker compose up -d', code: true },
+              { text: ' or ' },
+              { text: 'echo `date`', code: true },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(value).toBe('**main**\n\nStart&nbsp;runs&nbsp;` docker compose up -d `&nbsp;or&nbsp;`` echo `date` ``  \n')
+  })
 })

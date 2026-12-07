@@ -2,9 +2,10 @@ import type { Context } from '../../test/manifest.js'
 import type { Environment } from '../cli.js'
 import { describe, expect, it } from 'vitest'
 import { byPosition, commands, environment, here, holds, macOS, manifest, menus, palette, rowMenu, titleOf } from '../../test/manifest.js'
-import { container } from '../../test/tree.js'
+import { container, mainCheckout } from '../../test/tree.js'
 import { presentContainer } from '../details.js'
 import { presentEnvironment } from '../environments.js'
+import { presentMain } from '../main-checkout.js'
 
 /* The menus of package.json, checked against the context values that the rows get from presentEnvironment. */
 
@@ -223,6 +224,51 @@ describe('inspect commands of an environment', () => {
   })
 })
 
+describe('menus of the main checkout', () => {
+  /** The menu of the row of the main checkout, from the context value that presentMain gives it. */
+  function mainMenu(dockerStatus: string, current = false, activity?: string) {
+    return rowMenu(presentMain(mainCheckout({ dockerStatus }), current, activity).contextValue)
+  }
+
+  it('offers the actions of a running environment, without Open URL, Show Details, Reset, and Remove', () => {
+    expect(mainMenu('running')).toEqual({
+      'inline': ['Open in New Window', 'Open in Integrated Terminal', 'Stop'],
+      '1_open': [
+        'Open in New Window',
+        'Open in Current Window',
+        'Open in Integrated Terminal',
+        'Reveal in Finder',
+        'Copy Path',
+      ],
+      '2_lifecycle': ['Stop', 'Restart'],
+      '3_inspect': ['Show Logs...', 'Open Shell in Service...', 'Run Compose Command...'],
+    })
+  })
+
+  it('offers Start for a stopped project and for none yet, and no window actions when this window has it open', () => {
+    expect(mainMenu('stopped', true)).toEqual({
+      'inline': ['Open in Integrated Terminal', 'Start'],
+      '1_open': ['Open in Integrated Terminal', 'Reveal in Finder', 'Copy Path'],
+      '2_lifecycle': ['Start'],
+      '3_inspect': ['Show Logs...', 'Run Compose Command...'],
+    })
+    expect(mainMenu('missing').inline).toEqual(['Open in New Window', 'Open in Integrated Terminal', 'Start'])
+    expect(mainMenu('missing')['3_inspect']).toEqual(['Run Compose Command...'])
+  })
+
+  it('offers no Start when wt found several projects, and only the open actions while this window runs an operation on it', () => {
+    for (const menu of [
+      mainMenu('unknown'),
+      mainMenu('running', false, 'starting'),
+    ]) {
+      expect(menu.inline).toBeUndefined()
+      expect(menu['2_lifecycle']).toBeUndefined()
+      expect(menu['3_inspect']).toBeUndefined()
+      expect(menu['1_open']).toContain('Copy Path')
+    }
+  })
+})
+
 describe('actions of a service', () => {
   /** The menu of a service row, from the context value that presentContainer gives it. */
   function serviceMenu(overrides: Parameters<typeof container>[0], untargeted = false) {
@@ -314,11 +360,6 @@ describe('create environment', () => {
       'inline': ['Create Environment...'],
       '1_create': ['Create Environment...'],
     })
-  })
-
-  it('is offered by the welcome view of a repository without environments', () => {
-    const welcome = manifest.contributes.viewsWelcome.find(({ when }) => when.includes('wt.empty'))
-    expect(welcome?.contents).toContain('[Create Environment](command:wt.createEnvironment)')
   })
 })
 

@@ -3,7 +3,7 @@
  * Worktrees view.
  */
 
-import type { Container, Environment, EnvironmentInfo } from '../src/cli.js'
+import type { Container, Environment, EnvironmentInfo, MainCheckout } from '../src/cli.js'
 import type { Repository } from '../src/repositories.js'
 import type { EnvironmentNode } from '../src/tree.js'
 import { expect, vi } from 'vitest'
@@ -83,11 +83,44 @@ export function info(overrides: Partial<EnvironmentInfo> = {}): EnvironmentInfo 
   }
 }
 
+/** What `wt info --main` reports about the main checkout of the shop, with its project running. */
+export function mainCheckout(overrides: Partial<MainCheckout> = {}): MainCheckout {
+  return {
+    path: '/code/shop',
+    branch: 'main',
+    projectDirectory: '/code/shop',
+    projectName: 'shop',
+    configFiles: ['/code/shop/compose.yml'],
+    dockerStatus: 'running',
+    error: null,
+    containers: [
+      container({
+        name: 'shop-app-1',
+        hostname: 'app.shop.orb.local',
+        urls: ['https://shop.orb.local'],
+        status: 'Up 3 days',
+      }),
+    ],
+    ...overrides,
+  }
+}
+
+/**
+ * A `wt info --main` that leaves the main checkout out, as the store does
+ * until `wt info --main` has answered, for the tests that are about the
+ * environments only.
+ */
+export async function noMain(): Promise<MainCheckout> {
+  return undefined as unknown as MainCheckout
+}
+
 /**
  * A tree over a store whose `wt ls` answers from `results`, by repository
- * folder, and whose `wt info` answers from `infos`, by environment name.
+ * folder, whose `wt info` answers from `infos`, by environment name, and
+ * whose `wt info --main` answers from `mains`, by repository folder. A
+ * repository without an answer in `mains` has no row of its main checkout.
  */
-export async function treeFor(results: Record<string, Environment[] | Error>, folders: string[] = [], infos: Record<string, EnvironmentInfo | Error> = {}) {
+export async function treeFor(results: Record<string, Environment[] | Error>, folders: string[] = [], infos: Record<string, EnvironmentInfo | Error> = {}, mains: Record<string, MainCheckout | Error> = {}) {
   const details = vi.fn(async (name: string) => {
     const result = infos[name]
     if (result instanceof Error)
@@ -102,6 +135,12 @@ export async function treeFor(results: Record<string, Environment[] | Error>, fo
       return result
     },
     info: details,
+    main: async (cwd) => {
+      const result = mains[cwd]
+      if (result instanceof Error)
+        throw result
+      return result ?? noMain()
+    },
   })
   store.setRepositories(Object.keys(results).map(cwd => repository(cwd.split('/').at(-1) as string)))
   await store.refresh()

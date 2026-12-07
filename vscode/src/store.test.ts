@@ -1,4 +1,4 @@
-import type { Environment, EnvironmentInfo, Wt } from './cli.js'
+import type { Environment, EnvironmentInfo, MainCheckout, Wt } from './cli.js'
 import type { Repository } from './repositories.js'
 import { describe, expect, it, vi } from 'vitest'
 import { WtError } from './cli.js'
@@ -25,6 +25,24 @@ function environment(name: string): Environment {
   }
 }
 
+/** What `wt info --main` reports in a repository folder. */
+function main(cwd: string): MainCheckout {
+  return {
+    path: cwd,
+    branch: 'main',
+    projectDirectory: cwd,
+    projectName: null,
+    configFiles: [],
+    dockerStatus: 'missing',
+    error: null,
+    containers: [],
+  }
+}
+
+async function mainOf(cwd: string) {
+  return main(cwd)
+}
+
 /** A `wt info` for tests that do not expect it to run. */
 async function noInfo(): Promise<EnvironmentInfo> {
   throw new Error('wt info was not expected')
@@ -44,20 +62,20 @@ describe('environmentStore', () => {
     const store = new EnvironmentStore({
       list: async () => [],
       info: noInfo,
+      main: mainOf,
     })
     const shop = repository('shop')
     store.setRepositories([shop])
     expect(store.list()).toEqual([
       { repository: shop },
     ])
-    expect(store.empty).toBe(false)
   })
 
   it('keeps what wt ls reports and tells its listeners', async () => {
     const list = vi.fn<Wt['list']>(async () => [
       environment('feature/login'),
     ])
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     const listener = vi.fn()
     store.onDidChange(listener)
     const shop = repository('shop')
@@ -70,23 +88,10 @@ describe('environmentStore', () => {
         environments: [
           environment('feature/login'),
         ],
+        main: main('/code/shop'),
       },
     ])
-    expect(store.empty).toBe(false)
     expect(listener).toHaveBeenCalledTimes(2)
-  })
-
-  it('is empty once every repository has answered without an environment', async () => {
-    const store = new EnvironmentStore({
-      list: async () => [],
-      info: noInfo,
-    })
-    store.setRepositories([
-      repository('shop'),
-      repository('api'),
-    ])
-    await store.refresh()
-    expect(store.empty).toBe(true)
   })
 
   it('keeps the error when wt ls fails', async () => {
@@ -94,19 +99,38 @@ describe('environmentStore', () => {
     const store = new EnvironmentStore({
       list: async () => Promise.reject(error),
       info: noInfo,
+      main: mainOf,
     })
     const shop = repository('shop')
     store.setRepositories([shop])
     await store.refresh()
     expect(store.list()).toEqual([
-      { repository: shop, error },
+      {
+        repository: shop,
+        error,
+        main: main('/code/shop'),
+      },
     ])
-    expect(store.empty).toBe(false)
+  })
+
+  it('keeps why wt info --main failed next to what wt ls reports', async () => {
+    const error = new WtError('error', 'Cannot connect to the Docker daemon.')
+    const store = new EnvironmentStore({
+      list: async () => [],
+      info: noInfo,
+      main: async () => Promise.reject(error),
+    })
+    const shop = repository('shop')
+    store.setRepositories([shop])
+    await store.refresh()
+    expect(store.list()).toEqual([
+      { repository: shop, environments: [], main: error },
+    ])
   })
 
   it('refreshes only the repository it is asked for', async () => {
     const list = vi.fn<Wt['list']>(async () => [])
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     store.setRepositories([
       repository('shop'),
       repository('api'),
@@ -119,7 +143,7 @@ describe('environmentStore', () => {
 
   it('runs wt ls once more when a refresh was asked for while one ran, and resolves once that run has answered', async () => {
     const { list, calls } = deferredList()
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     store.setRepositories([
       repository('shop'),
     ])
@@ -150,7 +174,7 @@ describe('environmentStore', () => {
 
   it('runs the waiting refresh even when the running one failed, and keeps refreshing', async () => {
     const { list, calls } = deferredList()
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     store.setRepositories([
       repository('shop'),
     ])
@@ -181,7 +205,7 @@ describe('environmentStore', () => {
 
   it('runs the waiting refresh with the repository as the workspace has it after a reload', async () => {
     const { list, calls } = deferredList()
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     store.setRepositories([
       repository('shop'),
     ])
@@ -202,6 +226,7 @@ describe('environmentStore', () => {
         environments: [
           environment('feature/login'),
         ],
+        main: main('/code/shop'),
       },
     ])
     expect(store.list()[0].repository).toBe(reloaded)
@@ -209,7 +234,7 @@ describe('environmentStore', () => {
 
   it('leaves out the waiting refresh of a repository that left the workspace', async () => {
     const { list, calls } = deferredList()
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     store.setRepositories([
       repository('shop'),
     ])
@@ -227,6 +252,7 @@ describe('environmentStore', () => {
         environment(cwd),
       ],
       info: noInfo,
+      main: mainOf,
     })
     const shop = repository('shop')
     const api = repository('api')
@@ -239,6 +265,7 @@ describe('environmentStore', () => {
         environments: [
           environment('/code/api'),
         ],
+        main: main('/code/api'),
       },
     ])
     store.setRepositories([shop, api])
@@ -247,7 +274,7 @@ describe('environmentStore', () => {
 
   it('ignores an answer that arrives after its repository was removed', async () => {
     const { list, calls } = deferredList()
-    const store = new EnvironmentStore({ list, info: noInfo })
+    const store = new EnvironmentStore({ list, info: noInfo, main: mainOf })
     const shop = repository('shop')
     store.setRepositories([shop])
     const refreshed = store.refresh()
@@ -266,6 +293,7 @@ describe('environmentStore', () => {
     const store = new EnvironmentStore({
       list: async () => [],
       info: noInfo,
+      main: mainOf,
     })
     const listener = vi.fn()
     store.onDidChange(listener).dispose()
@@ -292,7 +320,7 @@ describe('environmentStore info', () => {
   function setup() {
     const list = vi.fn<Wt['list']>(async () => [])
     const details = vi.fn<Wt['info']>(async name => info(name))
-    const store = new EnvironmentStore({ list, info: details })
+    const store = new EnvironmentStore({ list, info: details, main: mainOf })
     const shop = repository('shop')
     const api = repository('api')
     store.setRepositories([shop, api])
@@ -319,6 +347,7 @@ describe('environmentStore info', () => {
     const store = new EnvironmentStore({
       list: async () => [],
       info: details,
+      main: mainOf,
     })
     const shop = repository('shop')
     store.setRepositories([shop])

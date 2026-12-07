@@ -56,6 +56,10 @@ export const world = {
   states: [] as RepositoryState[],
   /** The world.states world.after `wt create` has run. */
   after: undefined as RepositoryState[] | undefined,
+  /** The world.states once Create Environment has refreshed the repository, to see whether its main project runs. */
+  refreshed: undefined as RepositoryState[] | undefined,
+  /** Whether an operation on the main project was running, for each time Create Environment asks, which it then waits for. */
+  settled: [] as boolean[],
   outcome: { status: 'completed', result: {} } as OperationOutcome<unknown>,
   git: {} as Record<string, string | Error>,
 }
@@ -67,9 +71,16 @@ export function setup() {
     return world.outcome
   })
   const context: CreateContext = {
-    operations: { run },
+    operations: {
+      run,
+      settled: vi.fn(async () => world.settled.shift() ?? false),
+    },
     store: {
       list: () => world.states,
+      refreshEnvironments: vi.fn(async () => {
+        if (world.refreshed !== undefined)
+          world.states = world.refreshed
+      }),
     },
     exec: vi.fn(async (_file: string, args: readonly string[], cwd: string) => {
       const answer = world.git[`${cwd} ${args[0]}`]
@@ -125,6 +136,8 @@ export function resetWorld() {
     },
   ]
   world.after = undefined
+  world.refreshed = undefined
+  world.settled = []
   world.outcome = { status: 'completed', result: {} }
   world.git = {
     '/code/shop symbolic-ref': 'main\n',

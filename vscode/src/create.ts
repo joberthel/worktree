@@ -1,5 +1,5 @@
 import type { Exec } from './cli.js'
-import type { OperationOutcome, OperationRequest } from './operations.js'
+import type { OperationOutcome, OperationRequest, Operations } from './operations.js'
 import type { StepResult } from './quick-input.js'
 import type { Repository } from './repositories.js'
 import type { EnvironmentStore } from './store.js'
@@ -7,20 +7,23 @@ import type { EnvironmentNode, Node } from './tree.js'
 import * as vscode from 'vscode'
 import { itemCommands } from './commands.js'
 import { contains } from './environments.js'
+import { mainCheckoutOf, mainOperationName, mainRequest } from './main-checkout.js'
 import { nextStepTitles } from './operations.js'
 import { askPick, askText, back, fuzzyMatches } from './quick-input.js'
 
 /*
  * Create Environment: asks for the repository when the workspace has
  * several, then for the name and the start point of the new worktree, and
- * runs `wt create` through the operation runner. Once the environment is
- * ready, it reveals its row and offers to open it.
+ * runs `wt create` through the operation runner. When it runs in the main
+ * checkout and the Compose project there, whose volumes it copies, is not
+ * running, it offers to start that first. Once the environment is ready, it
+ * reveals its row and offers to open it.
  */
 
 /** What Create Environment needs from the rest of the extension. */
 export interface CreateContext {
-  operations: { run: (request: OperationRequest) => Promise<OperationOutcome<unknown>> }
-  store: Pick<EnvironmentStore, 'list'>
+  operations: Pick<Operations, 'settled'> & { run: (request: OperationRequest) => Promise<OperationOutcome<unknown>> }
+  store: Pick<EnvironmentStore, 'list' | 'refreshEnvironments'>
   /** Runs Git, to list the branches and tags. */
   exec: Exec
   /** Shows an environment in the Worktrees view and selects it. */
@@ -34,6 +37,9 @@ export const readyTitles = {
   openInNewWindow: 'Open in New Window',
   openUrl: 'Open URL',
 } as const
+
+/** The confirm button of the dialog that offers to start the main Compose project first. VS Code adds Cancel. */
+export const startAndCreateTitle = 'Start and Create'
 
 /** wt's rules for a name, from `validateCreateInput` of the CLI. */
 const namePattern = /^\w[\w.-]*(?:\/\w[\w.-]*)*$/
@@ -410,6 +416,41 @@ async function announceCancelled(node: EnvironmentNode | undefined, name: string
     await vscode.commands.executeCommand(itemCommands.remove, node)
 }
 
+/**
+ * Makes sure that the Compose project whose volumes `wt create` copies runs,
+ * and resolves with whether to go on. wt copies the volumes of the checkout
+ * it runs in, so this only matters when that is the main checkout, not a
+ * worktree. The state comes fresh from `wt info --main`. While this window
+ * runs an operation on the project, such as Start, it waits for it to end
+ * and looks again. When the project is missing or not running, a dialog
+ * offers to start it, and the progress of `docker compose up -d` names the
+ * environment that follows. When wt found several projects, Start cannot
+ * help, so `wt create` runs and says why it fails.
+ */
+async function startMainFirst(context: CreateContext, repository: Repository, name: string) {
+  const mainCheckout = async () => {
+    await context.store.refreshEnvironments(repository.commonDir, [])
+    const state = context.store.list().find(candidate => candidate.repository.commonDir === repository.commonDir)
+    return state === undefined
+      ? undefined
+      : mainCheckoutOf(state, repository.cwd)
+  }
+  let main = await mainCheckout()
+  if (main !== undefined && await context.operations.settled(repository, mainOperationName(main)))
+    main = await mainCheckout()
+  if (main === undefined || main.error !== null || main.dockerStatus.startsWith('running'))
+    return true
+  const choice = await vscode.window.showWarningMessage(`The main Compose project of ${repository.name} is not running`, {
+    modal: true,
+    detail: `wt create copies the volumes of the main checkout. Start its project in ${main.projectDirectory} first?`,
+  }, startAndCreateTitle)
+  if (choice !== startAndCreateTitle)
+    return false
+  const request = mainRequest({ kind: 'main', repository, main }, 'start', `Starting ${repository.name}: docker compose up -d. Then creating ${name}.`)
+  const outcome = await context.operations.run(request)
+  return outcome.status === 'completed'
+}
+
 /** Asks for the new environment and creates it. `node` is the repository row it was run from, if any. */
 async function create(context: CreateContext, node?: Node) {
   const input = await askCreateInput(context, node?.kind === 'repository'
@@ -418,6 +459,8 @@ async function create(context: CreateContext, node?: Node) {
   if (input === undefined)
     return
   const { repository, name, start } = input
+  if (!await startMainFirst(context, repository, name))
+    return
   const outcome = await context.operations.run({
     repository,
     name,

@@ -1,8 +1,9 @@
 import type { Mock } from 'vitest'
 import type { Environment } from '../cli.js'
 import type { OperationRequest } from '../operations.js'
-import type { EnvironmentNode, Node } from '../tree.js'
+import type { EnvironmentNode, MainNode, Node } from '../tree.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { mainCheckout } from '../../test/tree.js'
 import { fake, resetFake, Uri } from '../../test/vscode.js'
 import { copiedMessageTimeout, registerCommands } from '../commands.js'
 
@@ -113,6 +114,74 @@ describe('lifecycle commands', () => {
       volume: 'wt-1a2b3c-feature--login-0f8e2c1a',
     })
     expect(operations.run).not.toHaveBeenCalled()
+  })
+})
+
+describe('lifecycle commands of the main checkout', () => {
+  const main: MainNode = {
+    kind: 'main',
+    repository: login.repository,
+    main: mainCheckout(),
+  }
+
+  it.each([
+    [
+      'wt.start',
+      [
+        'compose',
+        '--project-directory',
+        '/code/shop',
+        '-p',
+        'shop',
+        '-f',
+        '/code/shop/compose.yml',
+        'up',
+        '-d',
+      ],
+      'Starting shop: docker compose up -d',
+      'starting',
+    ],
+    [
+      'wt.stop',
+      ['compose', '-p', 'shop', 'stop'],
+      'Stopping shop: docker compose stop',
+      'stopping',
+    ],
+    [
+      'wt.restart',
+      ['compose', '-p', 'shop', 'restart'],
+      'Restarting shop: docker compose restart',
+      'restarting',
+    ],
+  ])('%s runs docker compose for its project in its project directory', async (command, args, title, activity) => {
+    await run(command, main)
+    expect(operations.run).toHaveBeenCalledWith({
+      repository: login.repository,
+      name: ':main:/code/shop',
+      program: 'docker',
+      args,
+      cwd: '/code/shop',
+      title,
+      activity,
+    })
+    expect(choose).not.toHaveBeenCalled()
+  })
+
+  it('has nothing to stop without a project', async () => {
+    await run('wt.stop', {
+      ...main,
+      main: mainCheckout({ projectName: null }),
+    })
+    expect(operations.run).not.toHaveBeenCalled()
+  })
+
+  it('opens and copies the path of the main checkout', async () => {
+    await run('wt.openInIntegratedTerminal', main)
+    await run('wt.copyPath', main)
+    expect(fake.terminals.map(terminal => terminal.options)).toEqual([
+      { cwd: '/code/shop' },
+    ])
+    expect(fake.clipboard).toBe('/code/shop')
   })
 })
 

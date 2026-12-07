@@ -1,14 +1,14 @@
 import type { Mock } from 'vitest'
-import type { Environment, Exec } from './cli.js'
-import type { Plan } from './destructive.js'
-import type { ErrorContext, OperationOutcome, OperationRequest } from './operations.js'
-import type { Repository } from './repositories.js'
-import type { TerminalCommand } from './terminals.js'
-import type { EnvironmentNode, Node } from './tree.js'
+import type { Environment, Exec } from '../cli.js'
+import type { Plan } from '../destructive.js'
+import type { ErrorContext, OperationOutcome, OperationRequest } from '../operations.js'
+import type { Repository } from '../repositories.js'
+import type { TerminalCommand } from '../terminals.js'
+import type { EnvironmentNode, Node } from '../tree.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fake, folder, ProgressLocation, resetFake, Uri } from '../test/vscode.js'
-import { WtError } from './cli.js'
-import { confirmTitles, registerDestructiveCommands } from './destructive.js'
+import { fake, folder, ProgressLocation, resetFake, Uri } from '../../test/vscode.js'
+import { WtError } from '../cli.js'
+import { confirmTitles, registerDestructiveCommands } from '../destructive.js'
 
 function environment(name: string, overrides: Partial<Environment> = {}): EnvironmentNode {
   return {
@@ -143,6 +143,9 @@ beforeEach(() => {
     exec,
     choose: async () => chosen,
     terminals,
+    store: {
+      list: () => [],
+    },
   })
 })
 
@@ -460,31 +463,5 @@ describe('unlock', () => {
     fake.answer = () => undefined
     await run('wt.unlock', login)
     expect(operations.run).not.toHaveBeenCalled()
-  })
-})
-
-describe('start the source project', () => {
-  it('runs docker compose up -d in a terminal at the top level of the checkout that wt ran in', async () => {
-    toplevel = '/code/worktrees/feature--login\n'
-    await fake.commands.get('wt.startSourceProject')?.(login.repository, '/code/worktrees/feature--login/apps/web')
-    expect(exec).toHaveBeenCalledWith('git', ['rev-parse', '--show-toplevel'], '/code/worktrees/feature--login/apps/web')
-    expect(terminals.run).toHaveBeenCalledWith({
-      repository: login.repository,
-      program: 'docker',
-      cwd: '/code/worktrees/feature--login',
-      args: ['compose', 'up', '-d'],
-      name: 'Compose: up -d (feature--login)',
-      icon: 'terminal',
-      focus: false,
-      shell: false,
-    })
-  })
-
-  it('runs in the folder itself when Git cannot tell its checkout, or prints nothing', async () => {
-    toplevel = new Error('fatal: this operation must be run in a work tree')
-    await fake.commands.get('wt.startSourceProject')?.(login.repository, '/code/shop.git')
-    toplevel = ''
-    await fake.commands.get('wt.startSourceProject')?.(login.repository, '/code/shop')
-    expect(terminals.run.mock.calls.map(([command]) => command.cwd)).toEqual(['/code/shop.git', '/code/shop'])
   })
 })

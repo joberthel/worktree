@@ -10,6 +10,8 @@ export interface TooltipValue {
   opens?: 'url' | 'folder'
   /** Adds a button titled "Copy <name>" that copies `value`, or the text when `value` is not given. */
   copy?: { name: string, value?: string }
+  /** Shows the text as code, such as a command. */
+  code?: boolean
 }
 
 /** A line of a tooltip: an optional label and its values. */
@@ -20,6 +22,8 @@ export interface TooltipLine {
   iconColor?: string
   label?: string
   values: TooltipValue[]
+  /** What goes between the values: ` · ` unless given, or an empty string for values that form a sentence. */
+  separator?: string
 }
 
 /** A tooltip with a bold title. */
