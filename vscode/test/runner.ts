@@ -6,6 +6,7 @@
 import type * as vscode from 'vscode'
 import type { OperationProcess, OperationRequest } from '../src/operations.js'
 import type { Repository } from '../src/repositories.js'
+import type { RepositoryState } from '../src/store.js'
 import { EventEmitter } from 'node:events'
 import { vi } from 'vitest'
 import { Operations } from '../src/operations.js'
@@ -49,6 +50,7 @@ export class FakeProcess extends EventEmitter {
 
 export const shop: Repository = {
   commonDir: '/code/shop/.git',
+  realCommonDir: '/code/shop/.git',
   name: 'shop',
   cwd: '/code/shop',
   folders: ['/code/shop'],
@@ -91,6 +93,9 @@ export function setup({ spawn = undefined as ((file: string, args: readonly stri
   }))
   const store = {
     refreshEnvironments: vi.fn(async (_commonDir: string, _names: Iterable<string>) => {}),
+    /** What the store lists, which tests of linked worktrees set. */
+    states: [] as RepositoryState[],
+    list: () => store.states,
   }
   const log = new FakeLog()
   const operations = new Operations(() => '/usr/local/bin/wt', store, log as unknown as vscode.LogOutputChannel, spawnProcess)

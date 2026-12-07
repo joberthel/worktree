@@ -5,6 +5,7 @@
  */
 
 import type { Environment, EnvironmentInfo } from '../src/cli.js'
+import type { OperationProcess } from '../src/operations.js'
 import type { RepositoryState } from '../src/store.js'
 import type { EnvironmentNode } from '../src/tree.js'
 import { afterEach, beforeEach } from 'vitest'
@@ -14,6 +15,7 @@ import { commandTarget } from '../src/markdown.js'
 import { Operations } from '../src/operations.js'
 import { TerminalRuns } from '../src/terminal-runs.js'
 import { EventEmitter } from './events.js'
+import { FakeProcess } from './runner.js'
 import { environment, info, repository } from './tree.js'
 import { fake, FakeLog, resetFake } from './vscode.js'
 
@@ -37,31 +39,58 @@ function createWorld() {
     gate: undefined as Promise<void> | undefined,
     folders: ['/code/shop'],
     revealed: [] as EnvironmentNode[],
+    /** What `wt ls` lists in a checkout of a repository that the window does not follow, by its folder. */
+    listed: new Map<string, Environment[]>(),
+    /** The folders that `wt ls` ran in. */
+    listedIn: [] as string[],
+    /** The processes that the operation runner of the window started, which stay running until a test ends them. */
+    processes: [] as FakeProcess[],
     external: undefined as unknown as ExternalOperations,
     terminals: undefined as unknown as TerminalRuns,
+    operations: undefined as unknown as Operations,
   }
 }
 
 /** What the tests set up and look at. Each test starts with a new one. */
 export const world = createWorld()
 
-/** Opens a window whose own operations are `running`, by environment name. */
-export function setup(running = world.activities) {
+/**
+ * Opens a window whose own operations are `running`, by environment name,
+ * and those that its operation runner runs. It follows the repositories that
+ * `follows` takes, by default all that the test lists.
+ */
+export function setup(running = world.activities, follows = (_state: RepositoryState) => true) {
+  const states = () => world.states.filter(follows)
   const operations = new Operations(() => 'wt', {
     refreshEnvironments: async () => {},
-  }, new FakeLog() as never)
+    list: states,
+  }, new FakeLog() as never, () => {
+    const child = new FakeProcess()
+    world.processes.push(child)
+    return child as unknown as OperationProcess
+  })
+  world.operations = operations
   world.terminals = new TerminalRuns(() => 'wt', () => world.time)
   world.external = new ExternalOperations({
     store: {
-      list: () => world.states,
+      list: states,
       onDidChange: world.changed.event,
       info: async (_repository, name) => world.infos.get(name) ?? info({ name }),
     },
     operations: {
-      activity: (_repository, name) => running.get(name),
+      activity: (repository, name) => running.get(name) ?? operations.activity(repository, name),
       reportError: (title, error, context) => operations.reportError(title, error, context),
     },
     terminals: world.terminals,
+    wt: {
+      list: async (cwd) => {
+        world.listedIn.push(cwd)
+        const listed = world.listed.get(cwd)
+        if (listed === undefined)
+          throw new Error('wt ls failed')
+        return listed
+      },
+    },
     claims: {
       claim: async (id) => {
         await world.gate

@@ -2,6 +2,7 @@ import type { Container, Environment, EnvironmentInfo } from './cli.js'
 import { describe, expect, it } from 'vitest'
 import { WtError } from './cli.js'
 import { contains, environmentTooltip, presentEnvironment, presentStatus, shownState, showsDetails, statusTextLimit } from './environments.js'
+import { field } from './tooltip.js'
 
 function environment(overrides: Partial<Environment> = {}): Environment {
   return {
@@ -45,7 +46,6 @@ function info(overrides: Partial<EnvironmentInfo> = {}): EnvironmentInfo {
     status: 'ready',
     projectName: 'wt-1a2b3c-feature--login',
     error: null,
-    host: null,
     containers: [],
     volumes: {},
     ...overrides,
@@ -353,18 +353,20 @@ describe('environmentTooltip', () => {
     ])
   })
 
-  it('shows why the setup failed after the state, and the host after the path', () => {
+  it('shows why the setup failed after the state, and the other worktree of a linked pair after the path', () => {
+    const links = [
+      field('Linked path', '/code/worktrees/swagexample--feature--checkout', { opens: 'folder', copy: true }),
+    ]
     const tooltip = environmentTooltip(environment({ status: 'failed', dockerStatus: 'missing', url: null }), info({
       status: 'failed',
       error: 'worktree.after_create hook failed (1): npm ERR!\nnpm ERR! missing script: seed',
-      host: { name: 'swagexample/feature/checkout', path: '/code/worktrees/swagexample--feature--checkout' },
-    }))
+    }), undefined, links)
     expect(tooltip.sections[0].map(line => line.label)).toEqual([
       'Branch',
       'State',
       'Error',
       'Path',
-      'Host',
+      'Linked path',
       'Compose project',
     ])
     expect(tooltip.sections[0][2]).toEqual({
@@ -376,30 +378,23 @@ describe('environmentTooltip', () => {
         },
       ],
     })
-    expect(tooltip.sections[0][4]).toEqual({
-      label: 'Host',
-      values: [
-        { text: 'swagexample/feature/checkout' },
-        {
-          text: '/code/worktrees/swagexample--feature--checkout',
-          opens: 'folder',
-          copy: { name: 'Host path' },
-        },
-      ],
-    })
+    expect(tooltip.sections[0][4]).toBe(links[0])
     expect(tooltip.sections[1]).toEqual([])
   })
 
-  it('names a host whose worktree is gone', () => {
-    const tooltip = environmentTooltip(environment(), info({
-      host: { name: 'swagexample/feature/checkout', path: null },
-    }))
-    expect(tooltip.sections[0].find(line => line.label === 'Host')).toEqual({
-      label: 'Host',
-      values: [
-        { text: 'swagexample/feature/checkout' },
-      ],
-    })
+  it('shows the other worktree of a linked pair also when wt info failed', () => {
+    const links = [
+      field('Hosted by', 'swagexample/feature/checkout'),
+    ]
+    const tooltip = environmentTooltip(environment(), new Error('docker ps failed'), undefined, links)
+    expect(tooltip.sections[0].map(line => line.label)).toEqual([
+      'Branch',
+      'State',
+      'Path',
+      'Hosted by',
+      'Compose project',
+      'URL',
+    ])
   })
 
   it('says why wt info failed in place of the services', () => {

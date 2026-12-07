@@ -12,6 +12,7 @@ function environment(name: string, overrides: Partial<Environment> = {}): Enviro
     kind: 'environment',
     repository: {
       commonDir: '/code/shop/.git',
+      realCommonDir: '/code/shop/.git',
       name: 'shop',
       cwd: '/code/shop',
       folders: ['/code/shop'],

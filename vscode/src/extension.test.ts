@@ -169,7 +169,6 @@ describe('activate', () => {
       status: 'ready',
       projectName: 'wt-1a2b3c-feature--login',
       error: null,
-      host: null,
       containers: [
         {
           name: 'wt-1a2b3c-feature--login-app-1',
@@ -260,7 +259,7 @@ describe('activate', () => {
     ])
   })
 
-  it('registers every command that package.json declares, the copy button of the tooltips, and the commands of buttons and links in notifications', async () => {
+  it('registers every command that package.json declares, the copy button of the tooltips, the commands of buttons and links in notifications, and the one of the link rows', async () => {
     const manifest = JSON.parse(await readFile(join(__dirname, '../package.json'), 'utf8')) as { contributes: { commands: Array<{ command: string }> } }
     fake.configuration.set('wt.path', await fakeWt([]))
     start()
@@ -271,6 +270,7 @@ describe('activate', () => {
       'wt.copyToClipboard',
       'wt.startSourceProject',
       'wt.showEnvironment',
+      'wt.showLinked',
     ].sort())
   })
 
@@ -386,7 +386,6 @@ describe('activate', () => {
       status: 'ready',
       projectName: 'wt-1a2b3c-feature--login',
       error: null,
-      host: null,
       containers: [
         {
           name: 'wt-1a2b3c-feature--login-app-1',

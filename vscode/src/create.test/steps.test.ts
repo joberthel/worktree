@@ -319,6 +319,7 @@ describe('create environment in a workspace with several repositories', () => {
     setup()
     const plugin = {
       commonDir: '/code/shop/custom/plugins/cart/.git',
+      realCommonDir: '/code/shop/custom/plugins/cart/.git',
       name: 'cart',
       cwd: '/code/shop/custom/plugins/cart',
       folders: ['/code/shop/custom/plugins/cart'],

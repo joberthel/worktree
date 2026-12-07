@@ -81,17 +81,20 @@ export function showsDetails(environment: Environment) {
  * `current` is whether this window has the environment's worktree open, and
  * `activity` what this window is doing to it, such as `stopping`. The icon
  * shows the state, and the tooltip names it. The description shows the
- * branch when it differs from the name, and that this window has it open.
+ * branch when it differs from the name, `link` for a worktree of a linked
+ * pair, such as "hosts demo", and that this window has it open.
  * It leaves out the URL, which the tooltip and the services show, so that
  * the row keeps its room for the name.
  */
-export function presentEnvironment(environment: Environment, current: boolean, activity?: string): EnvironmentPresentation {
+export function presentEnvironment(environment: Environment, current: boolean, activity?: string, link?: string): EnvironmentPresentation {
   const state = shownState(environment, activity)
   const details: string[] = []
   if (environment.branch === null)
     details.push('detached')
   else if (environment.branch !== environment.name)
     details.push(environment.branch)
+  if (link !== undefined)
+    details.push(link)
   if (current)
     details.push('this window')
   const flags: Array<[flag: string, applies: boolean]> = [
@@ -161,23 +164,8 @@ function volumesLine(volumes: EnvironmentInfo['volumes']): TooltipLine[] {
       ]
 }
 
-/** The host worktree of an environment that runs inside another checkout, with a link to its folder. */
-function hostLine({ name, path }: NonNullable<EnvironmentInfo['host']>): TooltipLine {
-  const values: TooltipValue[] = [
-    { text: name },
-  ]
-  if (path !== null) {
-    values.push({
-      text: path,
-      opens: 'folder',
-      copy: { name: 'Host path' },
-    })
-  }
-  return { label: 'Host', values }
-}
-
-/** The fields of `wt ls`, with what `wt info` adds: the error after the state, the host after the path, and the volumes. */
-function fieldLines(environment: Environment, info: EnvironmentInfo | undefined, activity: string | undefined): TooltipLine[] {
+/** The fields of `wt ls`, with the other worktree of a linked pair after the path, and what `wt info` adds: the error after the state, and the volumes. */
+function fieldLines(environment: Environment, info: EnvironmentInfo | undefined, activity: string | undefined, links: readonly TooltipLine[]): TooltipLine[] {
   const { branch, path, projectName, url } = environment
   const lines: TooltipLine[] = [
     branch === null
@@ -199,8 +187,7 @@ function fieldLines(environment: Environment, info: EnvironmentInfo | undefined,
   }
   if (path !== null)
     lines.push(field('Path', path, { opens: 'folder', copy: true }))
-  if (info?.host != null)
-    lines.push(hostLine(info.host))
+  lines.push(...links)
   if (projectName !== null)
     lines.push(field('Compose project', projectName, { copy: true }))
   if (url !== null)
@@ -212,18 +199,19 @@ function fieldLines(environment: Environment, info: EnvironmentInfo | undefined,
 
 /**
  * The tooltip of an environment row and of the status bar item. `wt ls` gives
- * branch, state, path, Compose project and URL. `info`, from `wt info`, adds
- * the error of a failed setup, the host, the volumes, and one line per
+ * branch, state, path, Compose project and URL, and `links` are the lines
+ * about the other worktree of a linked pair. `info`, from `wt info`, adds
+ * the error of a failed setup, the volumes, and one line per
  * service; when `wt info` failed, its message takes the place of the
  * services. While this window runs an operation on the environment, the
  * state is that `activity`, such as `stopping`.
  */
-export function environmentTooltip(environment: Environment, info?: InfoResult, activity?: string): Tooltip {
+export function environmentTooltip(environment: Environment, info?: InfoResult, activity?: string, links: readonly TooltipLine[] = []): Tooltip {
   if (info instanceof Error) {
     return {
       title: environment.name,
       sections: [
-        fieldLines(environment, undefined, activity),
+        fieldLines(environment, undefined, activity, links),
         [
           {
             icon: 'warning',
@@ -238,7 +226,7 @@ export function environmentTooltip(environment: Environment, info?: InfoResult, 
   return {
     title: environment.name,
     sections: [
-      fieldLines(environment, info, activity),
+      fieldLines(environment, info, activity, links),
       containers.map((container, index) => containerSummary(container, labels[index])),
     ],
   }

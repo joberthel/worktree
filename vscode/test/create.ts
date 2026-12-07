@@ -17,12 +17,14 @@ import { fake, resetFake } from './vscode.js'
 
 export const shop: Repository = {
   commonDir: '/code/shop/.git',
+  realCommonDir: '/code/shop/.git',
   name: 'shop',
   cwd: '/code/shop',
   folders: ['/code/shop'],
 }
 export const api: Repository = {
   commonDir: '/code/api/.git',
+  realCommonDir: '/code/api/.git',
   name: 'api',
   cwd: '/code/api',
   folders: ['/code/api'],

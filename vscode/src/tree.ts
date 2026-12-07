@@ -2,13 +2,16 @@ import type { EnvironmentState, EnvironmentStateKind } from '../../src/environme
 import type { Container, Environment, EnvironmentInfo, MainCheckout } from './cli.js'
 import type { ComposeTarget } from './details.js'
 import type { EnvironmentPresentation, Icon } from './environments.js'
+import type { Link } from './linked.js'
 import type { Operations } from './operations.js'
 import type { Repository } from './repositories.js'
-import type { EnvironmentStore, RepositoryState } from './store.js'
+import type { EnvironmentStore, InfoResult, RepositoryState } from './store.js'
+import type { Tooltip } from './tooltip.js'
 import * as vscode from 'vscode'
 import { itemCommands } from './commands.js'
 import { firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
 import { contains, environmentTooltip, presentEnvironment, shownState, showsDetails } from './environments.js'
+import { linkDescription, linkItem, linkLines, linkOf } from './linked.js'
 import { mainOperationName, mainTooltip, presentMain } from './main-checkout.js'
 import { renderTooltip } from './markdown.js'
 
@@ -22,6 +25,8 @@ export type ComposeOwner = EnvironmentNode | MainNode
 export interface ErrorNode { kind: 'error', id: string, title: string, error: Error }
 /** Why the last create or reset of an environment failed. */
 export interface FailureNode { kind: 'failure', id: string, message: string }
+/** The first row below a worktree of a linked pair, which leads to the other worktree. */
+export interface LinkNode { kind: 'link', id: string, environment: EnvironmentNode, link: Link }
 /** The row below the failure of an environment that resets it. */
 export interface RetryNode { kind: 'retry', id: string, environment: EnvironmentNode }
 /**
@@ -38,6 +43,7 @@ export type Node
   = | RepositoryNode
     | MainNode
     | EnvironmentNode
+    | LinkNode
     | ErrorNode
     | FailureNode
     | RetryNode
@@ -223,7 +229,9 @@ function mainChildren(node: MainNode): Node[] {
  * is expanded or hovered, and the store keeps its result until the next
  * refresh. While this window runs an operation on an environment, its row
  * shows it as busy. A filter can hide the environments in some states, but
- * neither the main checkouts nor the repositories.
+ * neither the main checkouts nor the repositories. A worktree of a linked
+ * pair names the other repository, and its first row leads to the other
+ * worktree.
  */
 export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<undefined>()
@@ -260,9 +268,12 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
   describe(node: EnvironmentNode): EnvironmentDescription {
     const current = this.isCurrent(node.environment)
     const activity = this.activity(node)
+    const link = linkOf(node.environment)
     return {
       node,
-      presentation: presentEnvironment(node.environment, current, activity),
+      presentation: presentEnvironment(node.environment, current, activity, link === undefined
+        ? undefined
+        : linkDescription(this.store.list(), link)),
       state: shownState(node.environment, activity),
       current,
     }
@@ -281,9 +292,20 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     return undefined
   }
 
-  /** What this window is doing to an environment, such as "stopping". */
+  /** What this window is doing to an environment, or to the worktree linked to it, such as "stopping". */
   activity({ repository, environment }: EnvironmentNode) {
     return this.operations.activity(repository, environment.name)
+  }
+
+  /**
+   * The tooltip of an environment, for its row and the status bar item, with
+   * the other worktree of a linked pair and what `wt info` reported, if given.
+   */
+  tooltip(node: EnvironmentNode, info?: InfoResult): Tooltip {
+    const link = linkOf(node.environment)
+    return environmentTooltip(node.environment, info, this.activity(node), link === undefined
+      ? []
+      : linkLines(this.store.list(), link))
   }
 
   /**
@@ -306,6 +328,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       case 'url':
         return node.service
       case 'repository':
+      case 'link':
       case 'error':
       case 'failure':
       case 'retry':
@@ -343,6 +366,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
           name,
           volume,
         }))
+      case 'link':
       case 'error':
       case 'failure':
       case 'retry':
@@ -360,6 +384,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         return this.mainItem(node)
       case 'environment':
         return this.environmentItem(node)
+      case 'link':
+        return linkItem(this.store.list(), node)
       case 'error':
         return messageItem(node.id, node.title, node.error.message, 'error')
       case 'failure':
@@ -387,7 +413,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       const info = showsDetails(node.environment)
         ? await this.store.info(node.repository, node.environment.name)
         : undefined
-      item.tooltip = renderTooltip(environmentTooltip(node.environment, info, this.activity(node)))
+      item.tooltip = renderTooltip(this.tooltip(node, info))
     }
     return item
   }
@@ -476,30 +502,53 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     return item
   }
 
-  /** An environment that is being set up has nothing below it. */
-  private async environmentChildren(node: EnvironmentNode): Promise<Node[]> {
-    if (!showsDetails(node.environment))
-      return []
-    const info = await this.store.info(node.repository, node.environment.name)
-    return info instanceof Error
-      ? [
+  /** The row that leads to the other worktree of a linked pair, or none. */
+  private linkNodes(node: EnvironmentNode): Node[] {
+    const link = linkOf(node.environment)
+    return link === undefined
+      ? []
+      : [
           {
-            kind: 'error',
-            id: `${environmentId(node)}::error`,
-            title: 'wt info failed',
-            error: info,
+            kind: 'link',
+            id: `${environmentId(node)}::link`,
+            environment: node,
+            link,
           },
         ]
-      : detailNodes(node, info)
+  }
+
+  /**
+   * The row of the other worktree of a linked pair comes first. An
+   * environment that is being set up has nothing else below it.
+   */
+  private async environmentChildren(node: EnvironmentNode): Promise<Node[]> {
+    const links = this.linkNodes(node)
+    if (!showsDetails(node.environment))
+      return links
+    const info = await this.store.info(node.repository, node.environment.name)
+    return [
+      ...links,
+      ...info instanceof Error
+        ? [
+            {
+              kind: 'error',
+              id: `${environmentId(node)}::error`,
+              title: 'wt info failed',
+              error: info,
+            } satisfies ErrorNode,
+          ]
+        : detailNodes(node, info),
+    ]
   }
 
   /**
    * The environment this window has open starts expanded, and one that is
-   * being set up cannot be expanded. Its tooltip comes from `resolveTreeItem`.
+   * being set up cannot be expanded, unless it is linked to another
+   * worktree. Its tooltip comes from `resolveTreeItem`.
    */
   private environmentItem(node: EnvironmentNode) {
     const { current, presentation } = this.describe(node)
-    const collapsibleState = !showsDetails(node.environment)
+    const collapsibleState = !showsDetails(node.environment) && linkOf(node.environment) === undefined
       ? vscode.TreeItemCollapsibleState.None
       : current
         ? vscode.TreeItemCollapsibleState.Expanded

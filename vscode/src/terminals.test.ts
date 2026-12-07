@@ -11,6 +11,7 @@ import { EnvironmentTerminals, isOwnDirectory } from './terminals.js'
 
 const shop: Repository = {
   commonDir: '/code/shop/.git',
+  realCommonDir: '/code/shop/.git',
   name: 'shop',
   cwd: '/code/shop',
   folders: ['/code/shop'],

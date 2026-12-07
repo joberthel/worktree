@@ -1,5 +1,6 @@
 import type { Claims } from './claims.js'
-import type { Environment } from './cli.js'
+import type { Environment, Wt } from './cli.js'
+import type { Link } from './linked.js'
 import type { Operations } from './operations.js'
 import type { Repository } from './repositories.js'
 import type { EnvironmentStore } from './store.js'
@@ -12,6 +13,7 @@ import { WtError } from './cli.js'
 import { internalCommands } from './commands.js'
 import { announceReady } from './create.js'
 import { contains } from './environments.js'
+import { linkedCheckout, linkedNode, linkOf } from './linked.js'
 import { commandTarget } from './markdown.js'
 import { shownStep } from './operations.js'
 
@@ -34,7 +36,16 @@ import { shownStep } from './operations.js'
  *   shows only the result, because the terminal shows the progress.
  * - A window that has the worktree of a reset or removal open shows its own
  *   notice of it, whatever its claim of the progress gives. When its folder
- *   is gone, `wt ls` can fail there, so it takes that as the removal.
+ *   is gone, `wt ls` can fail there, so it takes that as the removal. For a
+ *   worktree of a nested repository, that includes the host worktree.
+ * - wt creates, resets and removes a worktree of a nested repository together
+ *   with its host environment, and the nested worktree shows a run whenever
+ *   the host shows one. The windows claim the notifications of the host run
+ *   under the name of the nested run, so that one window announces the pair.
+ *   A window that follows the nested repository announces only the nested
+ *   run. A window that follows only the host repository runs `wt ls` in the
+ *   nested repository to name the claims, and announces the host run when it
+ *   wins them.
  * A notification that no window has shown expires 30 minutes after the
  * window last saw progress, that is the start or a new step, or the result.
  */
@@ -60,6 +71,11 @@ function isActivity(status: string | null): status is Activity {
   return status !== null && Object.hasOwn(verbs, status)
 }
 
+/** Whether the environment shows a create, reset or removal, with its start. */
+function isRun({ status, startedAt }: Environment) {
+  return isActivity(status) && typeof startedAt === 'string'
+}
+
 /**
  * How a run ended. `gone` has nothing to say, such as a create whose worktree
  * is gone again or a run that another one replaced.
@@ -80,10 +96,16 @@ interface Run {
   progressAt: number
   /** A terminal of this window runs it, and shows the progress itself. */
   ownTerminal: boolean
-  /** This window has the worktree open. */
-  affected: boolean
+  /**
+   * The name of the worktree that this window has open and that the run
+   * changes: the environment's, or for a worktree of a nested repository,
+   * its host environment's. Undefined when the window has neither open.
+   */
+  affected: string | undefined
   /** The worktree, or null when it has none yet. */
   path: string | null
+  /** What the claims of the run are named by, which can take a run of `wt ls`. */
+  claimKey: Promise<ClaimKey>
   progressClaim: Claim
   resultClaim: Claim
   /** The progress notification this window shows. */
@@ -105,6 +127,8 @@ export interface ExternalContext {
   operations: Pick<Operations, 'activity' | 'reportError'>
   terminals: Pick<TerminalRuns, 'ran'>
   claims: Pick<Claims, 'claim'>
+  /** Runs `wt ls` in a checkout of a repository, to find the run of a nested worktree whose repository the workspace does not have. */
+  wt: Pick<Wt, 'list'>
   /** Has the paths of the workspace folders, to recognize the worktree this window has open. */
   workspace: { readonly folders: readonly string[] }
   /** Shows an environment in the Worktrees view. */
@@ -112,8 +136,20 @@ export interface ExternalContext {
   now?: () => number
 }
 
+/**
+ * What the claims of a run are named by: the shared Git directory of its
+ * repository with symbolic links resolved, as wt reports it in links, the
+ * environment, and the start of the run. A run of a host environment uses
+ * the run of the nested worktree, so that all windows claim the pair alike.
+ */
+interface ClaimKey {
+  commonDir: string
+  name: string
+  startedAt: string
+}
+
 /** How a claim of a notification of a run is named. */
-function claimId(kind: 'progress' | 'result', commonDir: string, name: string, startedAt: string) {
+function claimId(kind: 'progress' | 'result', { commonDir, name, startedAt }: ClaimKey) {
   return JSON.stringify([kind, commonDir, name, startedAt])
 }
 
@@ -200,7 +236,7 @@ export class ExternalOperations implements vscode.Disposable {
    */
   private observeFailure(repository: Repository, now: number) {
     for (const run of this.runs.values()) {
-      if (run.repository.commonDir === repository.commonDir && run.outcome === undefined && run.affected && run.activity === 'removing' && !existsSync(run.path as string))
+      if (run.repository.commonDir === repository.commonDir && run.outcome === undefined && run.affected !== undefined && run.activity === 'removing' && !existsSync(run.path as string))
         this.end(run, 'removed', now)
     }
   }
@@ -208,8 +244,10 @@ export class ExternalOperations implements vscode.Disposable {
   private observeEnvironment(repository: Repository, environment: Environment, environments: readonly Environment[], now: number) {
     const key = keyOf(repository.commonDir, environment.name)
     const run = this.runs.get(key)
-    const external = this.isExternal(repository, environment)
-    this.claimOwn(key, repository, environment)
+    const owned = this.isOwned(repository, environment)
+    const external = isRun(environment) && !owned && !this.followsNested(environment)
+    if (owned)
+      this.claimOwn(key, repository, environment)
     if (run !== undefined && run.outcome === undefined && run.startedAt === environment.startedAt && external) {
       this.progressed(run, repository, environment.step ?? null, now)
       return
@@ -224,17 +262,54 @@ export class ExternalOperations implements vscode.Disposable {
    * Claims the notifications of an operation that this window runs itself,
    * so that no other window announces it as one started outside.
    */
-  private claimOwn(key: string, repository: Repository, { name, status, startedAt }: Environment) {
-    if (!isActivity(status) || typeof startedAt !== 'string' || this.context.operations.activity(repository, name) === undefined || this.own.get(key) === startedAt)
+  private claimOwn(key: string, repository: Repository, environment: Environment) {
+    if (this.own.get(key) === environment.startedAt)
       return
-    this.own.set(key, startedAt)
-    for (const kind of ['progress', 'result'] as const)
-      void this.context.claims.claim(claimId(kind, repository.commonDir, name, startedAt))
+    this.own.set(key, environment.startedAt as string)
+    void this.claimKeyOf(repository, environment).then((claimKey) => {
+      for (const kind of ['progress', 'result'] as const)
+        void this.context.claims.claim(claimId(kind, claimKey))
+    })
   }
 
-  /** Whether the environment shows a run that this window does not run itself. */
-  private isExternal(repository: Repository, { name, status, startedAt }: Environment) {
-    return isActivity(status) && typeof startedAt === 'string' && this.context.operations.activity(repository, name) === undefined
+  /** Whether the environment shows a run that this window runs itself, also through the worktree linked to it. */
+  private isOwned(repository: Repository, environment: Environment) {
+    return isRun(environment) && this.context.operations.activity(repository, environment.name) !== undefined
+  }
+
+  /**
+   * Whether the environment is a host environment whose nested repository
+   * this window follows. Its run is left to the run of the nested worktree,
+   * which shares its claims.
+   */
+  private followsNested({ nested }: Environment) {
+    return nested != null && this.context.store.list().some(({ repository }) => repository.realCommonDir === nested.gitCommonDir)
+  }
+
+  /**
+   * What the claims of a run are named by. For a host environment, that is
+   * the run that the nested worktree shows, from the view when it lists the
+   * worktree, or else from `wt ls` in the nested repository. When neither
+   * shows a run, the host run names them itself.
+   */
+  private async claimKeyOf(repository: Repository, environment: Environment): Promise<ClaimKey> {
+    const own = { commonDir: repository.realCommonDir, name: environment.name, startedAt: environment.startedAt as string }
+    const link = linkOf(environment)
+    if (link?.role !== 'hosts')
+      return own
+    const nested = linkedNode(this.context.store.list(), link)?.environment ?? await this.listNested(link)
+    return nested !== undefined && isRun(nested)
+      ? { commonDir: link.gitCommonDir, name: link.name, startedAt: nested.startedAt as string }
+      : own
+  }
+
+  /** The nested worktree as `wt ls` lists it in the nested repository, or undefined when wt fails. */
+  private async listNested(link: Link) {
+    const cwd = linkedCheckout(link)
+    if (cwd === undefined)
+      return undefined
+    const environments = await this.context.wt.list(cwd).catch(() => [])
+    return environments.find(({ name }) => name === link.name)
   }
 
   /** Takes the step of a run that goes on. */
@@ -263,7 +338,8 @@ export class ExternalOperations implements vscode.Disposable {
   private start(key: string, repository: Repository, environment: Environment, environments: readonly Environment[], now: number): Run {
     const activity = environment.status as Activity
     const startedAt = environment.startedAt as string
-    const { name, path, step = null } = environment
+    const { name, path, host, step = null } = environment
+    const opens = (worktree: string | null) => worktree !== null && this.context.workspace.folders.some(folder => contains(worktree, folder))
     const started = Date.parse(startedAt)
     const main = basename(repository.commonDir) === '.git'
       ? [
@@ -294,8 +370,15 @@ export class ExternalOperations implements vscode.Disposable {
         startedAt: started,
         folders,
       }),
-      affected: activity !== 'creating' && path !== null && this.context.workspace.folders.some(folder => contains(path, folder)),
+      affected: activity === 'creating'
+        ? undefined
+        : opens(path)
+          ? name
+          : host != null && opens(host.path)
+            ? host.name
+            : undefined,
       path,
+      claimKey: this.claimKeyOf(repository, environment),
       progressClaim: undefined,
       resultClaim: undefined,
     }
@@ -352,14 +435,14 @@ export class ExternalOperations implements vscode.Disposable {
       return
     }
     // The window that has the worktree open shows its notice anyway, and claims the progress so that no window that gets the focus later shows it too.
-    if (!run.affected && !vscode.window.state.focused)
+    if (run.affected === undefined && !vscode.window.state.focused)
       return
     run.progressClaim = 'pending'
-    if (run.affected)
+    if (run.affected !== undefined)
       this.showProgress(run)
     void this.claim(run, 'progress').then((claimed) => {
       run.progressClaim = claimed
-      if (claimed && !run.affected && run.outcome === undefined && this.tracked(run))
+      if (claimed && run.affected === undefined && run.outcome === undefined && this.tracked(run))
         this.showProgress(run)
       this.settleClaimed(run)
     })
@@ -374,7 +457,7 @@ export class ExternalOperations implements vscode.Disposable {
   private settleResult(run: Run) {
     if (run.progressClaim === 'pending' || run.resultClaim === 'pending')
       return
-    if (run.outcome === 'removed' && run.affected) {
+    if (run.outcome === 'removed' && run.affected !== undefined) {
       this.forget(run)
       void this.announceRemoved(run)
       return
@@ -398,7 +481,7 @@ export class ExternalOperations implements vscode.Disposable {
   }
 
   private async claim(run: Run, kind: 'progress' | 'result') {
-    return this.context.claims.claim(claimId(kind, run.repository.commonDir, run.name, run.startedAt))
+    return this.context.claims.claim(claimId(kind, await run.claimKey))
   }
 
   private nodeOf(commonDir: string, name: string): EnvironmentNode | undefined {
@@ -414,9 +497,11 @@ export class ExternalOperations implements vscode.Disposable {
 
   /** What the progress notification says, with the current step and a link that shows the environment. */
   private progressMessage({ activity, name, affected, step, repository }: Run) {
-    const what = affected
-      ? `${verbs[activity]} ${name}, the worktree of this window, started outside this window`
-      : `${verbs[activity]} ${name}, started outside this window`
+    const what = affected === undefined
+      ? `${verbs[activity]} ${name}, started outside this window`
+      : affected === name
+        ? `${verbs[activity]} ${name}, the worktree of this window, started outside this window`
+        : `${verbs[activity]} ${name} and ${affected}, the worktree of this window, started outside this window`
     const link = commandTarget(internalCommands.showEnvironment, [repository.commonDir, name])
     return `${what}${step === null
       ? '.'
@@ -461,9 +546,9 @@ export class ExternalOperations implements vscode.Disposable {
     }
   }
 
-  /** Tells this window that the worktree it has open was removed. */
-  private async announceRemoved({ name }: Run) {
-    const choice = await vscode.window.showWarningMessage(`${name}, the worktree of this window, was removed.`, externalTitles.closeWindow)
+  /** Tells this window that the worktree it has open was removed, by its name. */
+  private async announceRemoved({ affected }: Run) {
+    const choice = await vscode.window.showWarningMessage(`${affected}, the worktree of this window, was removed.`, externalTitles.closeWindow)
     if (choice === externalTitles.closeWindow)
       await vscode.commands.executeCommand('workbench.action.closeWindow')
   }

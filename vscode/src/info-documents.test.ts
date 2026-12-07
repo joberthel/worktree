@@ -6,6 +6,7 @@ import { InfoDocuments, infoScheme } from './info-documents.js'
 
 const shop: Repository = {
   commonDir: '/code/shop/.git',
+  realCommonDir: '/code/shop/.git',
   name: 'shop',
   cwd: '/code/shop',
   folders: ['/code/shop'],

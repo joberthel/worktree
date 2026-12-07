@@ -8,6 +8,8 @@ export interface TooltipValue {
   text: string
   /** Shows the text as a link that opens it as a URL or reveals it as a folder. */
   opens?: 'url' | 'folder'
+  /** Shows the text as a link that runs a command of the extension with these arguments. */
+  command?: { id: string, args: unknown[] }
   /** Adds a button titled "Copy <name>" that copies `value`, or the text when `value` is not given. */
   copy?: { name: string, value?: string }
   /** Shows the text as code, such as a command. */

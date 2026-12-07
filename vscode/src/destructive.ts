@@ -1,5 +1,6 @@
 import type { Exec, Wt } from './cli.js'
 import type { ChooseEnvironment } from './commands.js'
+import type { Link } from './linked.js'
 import type { ErrorContext, OperationOutcome, OperationRequest, Operations } from './operations.js'
 import type { MainWorktree, Repository } from './repositories.js'
 import type { EnvironmentStore } from './store.js'
@@ -10,13 +11,17 @@ import * as vscode from 'vscode'
 import { WtError } from './cli.js'
 import { environmentOf, internalCommands, itemCommands } from './commands.js'
 import { contains } from './environments.js'
+import { linkedCheckout, linkedRepositoryName, linkOf } from './linked.js'
 import { mainCheckoutOf, mainRequest } from './main-checkout.js'
 import { findCheckoutRoot, findMainWorktree } from './repositories.js'
 
 /*
  * The commands of the context menu group `4_destructive`: Reset, Remove and
  * Unlock. Each one asks first with the plan that wt prints with `--dry-run`,
- * then runs the command with `--force` through the operation runner.
+ * then runs the command with `--force` through the operation runner. wt
+ * resets and removes a host environment together with the worktree of the
+ * nested repository that it runs, and only from the nested repository, so
+ * Reset and Remove of a host environment run there.
  */
 
 /** What `wt reset`, `wt rm` and `wt unlock` print with `--dry-run`: what their confirmation shows. */
@@ -35,7 +40,7 @@ export interface DestructiveContext {
   /** Asks for the environment that a command run without a row, such as from the Command Palette, acts on. */
   choose: ChooseEnvironment
   terminals: Pick<EnvironmentTerminals, 'run'>
-  /** What `wt info --main` reported, to start the project of a main checkout as its row does. */
+  /** What `wt info --main` reported, to start the project of a main checkout as its row does, and the repositories, to name the nested one. */
   store: Pick<EnvironmentStore, 'list'>
 }
 
@@ -43,6 +48,8 @@ export interface DestructiveContext {
 export const confirmTitles = {
   reset: 'Reset',
   remove: 'Remove',
+  /** Removes a host environment and the worktree of the nested repository that it runs. */
+  removeBoth: 'Remove Both',
   unlock: 'Unlock',
 } as const
 
@@ -85,6 +92,40 @@ function retryOf(command: string, node: EnvironmentNode) {
   return async () => vscode.commands.executeCommand(command, node)
 }
 
+/**
+ * Where wt runs to reset or remove an environment, and the name it gets
+ * there. For a host environment, that is the worktree of the nested
+ * repository that it runs, in the checkout of the nested repository that
+ * created it, and `both` names the pair, such as "demo/feature/x and the demo
+ * worktree feature/x". Throws when no checkout of the nested repository is
+ * left.
+ */
+function targetOf(context: DestructiveContext, { environment }: EnvironmentNode, cwd: string) {
+  const link = linkOf(environment)
+  if (link?.role !== 'hosts')
+    return { name: environment.name, cwd, both: undefined }
+  const nested = linkedRepositoryName(context.store.list(), link)
+  const checkout = linkedCheckout(link)
+  if (checkout === undefined)
+    throw new WtError('error', `wt changes ${environment.name} only from ${nested}, but neither ${link.checkout} nor the main checkout of ${nested} exists.`)
+  return { name: link.name, cwd: checkout, both: `${environment.name} and the ${nested} worktree ${link.name}` }
+}
+
+/** The plan of a dry run, and the target of a reset or removal, or undefined after the error has been reported. */
+async function planFor(context: DestructiveContext, action: 'reset' | 'rm', node: EnvironmentNode, cwd: string, errorContext: ErrorContext) {
+  try {
+    const target = targetOf(context, node, cwd)
+    const plan = await planOf(context, [action, target.name], target.cwd)
+    return { target, plan }
+  }
+  catch (error) {
+    context.operations.reportError(`${action === 'rm'
+      ? 'Remove'
+      : 'Reset'} ${node.environment.name}`, error as Error, errorContext)
+    return undefined
+  }
+}
+
 async function reset(context: DestructiveContext, node: EnvironmentNode) {
   const { repository, environment: { name } } = node
   const errorContext: ErrorContext = {
@@ -93,23 +134,25 @@ async function reset(context: DestructiveContext, node: EnvironmentNode) {
   }
   if (isBusy(context, node))
     return
-  let plan: Plan
-  try {
-    plan = await planOf(context, ['reset', name], repository.cwd)
-  }
-  catch (error) {
-    context.operations.reportError(`Reset ${name}`, error as Error, errorContext)
+  const planned = await planFor(context, 'reset', node, repository.cwd, errorContext)
+  if (planned === undefined)
     return
-  }
-  if (!await confirm(plan, confirmTitles.reset))
+  const { target, plan } = planned
+  const title = target.both === undefined
+    ? plan.title
+    : `Reset ${target.both}?`
+  if (!await confirm({ ...plan, title }, confirmTitles.reset))
     return
   await context.operations.run({
     repository,
     name,
-    args: ['reset', name, '--force'],
-    title: `Resetting ${name}`,
+    args: ['reset', target.name, '--force'],
+    title: `Resetting ${target.both ?? name}`,
     activity: 'resetting',
     ...errorContext,
+    ...target.both === undefined
+      ? {}
+      : { cwd: target.cwd },
   })
 }
 
@@ -152,19 +195,33 @@ async function leaveWorktree(path: string | null, main: MainWorktree | undefined
 }
 
 /**
+ * The worktree that a removal deletes: the environment's, or for the worktree
+ * of a nested repository, the host worktree that contains it, which wt
+ * removes too.
+ */
+function removedPath(link: Link | undefined, path: string | null) {
+  return link?.role === 'hostedBy'
+    ? link.path ?? path
+    : path
+}
+
+/**
  * Removes an environment. wt refuses to remove the worktree it runs in, so
  * when the repository's folder is inside it, wt runs in the main worktree.
  * When this window has the worktree open, the dialog says what happens to
- * the window, which leaves the worktree once it is gone.
+ * the window, which leaves the worktree once it is gone. A host environment
+ * is removed with the worktree of the nested repository that it runs, by
+ * `wt rm` in the nested repository, after one dialog that names both.
  */
 async function remove(context: DestructiveContext, node: EnvironmentNode) {
-  const { repository, environment: { name, path } } = node
+  const { repository, environment: { name } } = node
   const errorContext: ErrorContext = {
     node,
     retry: retryOf(itemCommands.remove, node),
   }
   if (isBusy(context, node))
     return
+  const path = removedPath(linkOf(node.environment), node.environment.path)
   const { inside, others } = windowFolders(path)
   const runsInside = path !== null && contains(path, repository.cwd)
   const main = inside.length > 0 || runsInside
@@ -173,26 +230,25 @@ async function remove(context: DestructiveContext, node: EnvironmentNode) {
   const cwd = runsInside
     ? main?.path ?? repository.cwd
     : repository.cwd
-  let plan: Plan
-  try {
-    plan = await planOf(context, ['rm', name], cwd)
-  }
-  catch (error) {
-    context.operations.reportError(`Remove ${name}`, error as Error, errorContext)
+  const planned = await planFor(context, 'rm', node, cwd, errorContext)
+  if (planned === undefined)
     return
-  }
+  const { target, plan } = planned
   const notice = inside.length > 0
     ? windowNotice(others.length, main)
     : undefined
-  if (!await confirm(plan, confirmTitles.remove, notice))
+  const confirmed = target.both === undefined
+    ? await confirm(plan, confirmTitles.remove, notice)
+    : await confirm({ ...plan, title: `Remove ${target.both}?` }, confirmTitles.removeBoth, notice)
+  if (!confirmed)
     return
   const outcome = await context.operations.run({
     repository,
     name,
-    args: ['rm', name, '--force'],
-    title: `Removing ${name}`,
+    args: ['rm', target.name, '--force'],
+    title: `Removing ${target.both ?? name}`,
     activity: 'removing',
-    cwd,
+    cwd: target.cwd,
     ...errorContext,
   })
   if (outcome.status === 'completed')

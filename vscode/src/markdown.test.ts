@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { copyButton, folderLink } from '../test/tooltips.js'
 import { MarkdownString } from '../test/vscode.js'
-import { renderTooltip } from './markdown.js'
+import { commandTarget, renderTooltip } from './markdown.js'
 
 describe('renderTooltip', () => {
   it('shows the title and a line per field, with links and copy buttons', () => {
@@ -50,6 +50,43 @@ describe('renderTooltip', () => {
       isTrusted: {
         enabledCommands: ['revealFileInOS', 'wt.copyToClipboard'],
       },
+    })
+  })
+
+  it('links a value to a command of the extension, which only that tooltip may run', () => {
+    const markdown = renderTooltip({
+      title: 'demo/feature/x',
+      sections: [
+        [
+          {
+            label: 'Hosts',
+            values: [
+              {
+                text: 'feature/x',
+                command: {
+                  id: 'wt.showLinked',
+                  args: [
+                    { name: 'feature/x' },
+                  ],
+                },
+              },
+              {
+                text: 'other',
+                command: { id: 'wt.showLinked', args: [] },
+              },
+            ],
+          },
+        ],
+      ],
+    }) as unknown as MarkdownString
+    expect(markdown.value).toBe([
+      '**demo/feature/x**\n\n',
+      `Hosts:&nbsp;[feature/x](${commandTarget('wt.showLinked', [
+        { name: 'feature/x' },
+      ])})&nbsp;·&nbsp;[other](command:wt.showLinked?%5B%5D)  \n`,
+    ].join(''))
+    expect(markdown.isTrusted).toEqual({
+      enabledCommands: ['revealFileInOS', 'wt.copyToClipboard', 'wt.showLinked'],
     })
   })
 

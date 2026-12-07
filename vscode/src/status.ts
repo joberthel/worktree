@@ -1,7 +1,7 @@
 import type { EnvironmentStore } from './store.js'
 import type { EnvironmentTree } from './tree.js'
 import * as vscode from 'vscode'
-import { environmentTooltip, presentStatus, shownState } from './environments.js'
+import { presentStatus, shownState } from './environments.js'
 import { renderTooltip } from './markdown.js'
 import { quickPickCommand } from './quick-pick.js'
 
@@ -22,7 +22,7 @@ export class EnvironmentStatus implements vscode.Disposable {
   private generation = 0
 
   constructor(
-    private readonly tree: Pick<EnvironmentTree, 'current' | 'activity' | 'onDidChangeTreeData'>,
+    private readonly tree: Pick<EnvironmentTree, 'current' | 'activity' | 'tooltip' | 'onDidChangeTreeData'>,
     private readonly store: Pick<EnvironmentStore, 'info'>,
   ) {
     this.item = vscode.window.createStatusBarItem('wt.environment', vscode.StatusBarAlignment.Left, statusPriority)
@@ -56,13 +56,13 @@ export class EnvironmentStatus implements vscode.Disposable {
     const presentation = presentStatus(environment, activity)
     this.item.text = presentation.text
     this.item.accessibilityInformation = { label: presentation.accessibilityLabel }
-    this.item.tooltip = renderTooltip(environmentTooltip(environment, undefined, activity))
+    this.item.tooltip = renderTooltip(this.tree.tooltip(node))
     this.item.show()
     if (shownState(environment, activity).kind !== 'failed')
       return
     void this.store.info(repository, environment.name).then((info) => {
       if (generation === this.generation)
-        this.item.tooltip = renderTooltip(environmentTooltip(environment, info, activity))
+        this.item.tooltip = renderTooltip(this.tree.tooltip(node, info))
     })
   }
 }

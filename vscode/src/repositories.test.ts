@@ -1,4 +1,7 @@
 import type { Exec } from './cli.js'
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { findMainWorktree, findRepositories } from './repositories.js'
 
@@ -21,12 +24,14 @@ describe('findRepositories', () => {
     await expect(findRepositories(['/code/worktrees/feature--login', '/code/api', '/code/shop'], git)).resolves.toEqual([
       {
         commonDir: '/code/shop/.git',
+        realCommonDir: '/code/shop/.git',
         name: 'shop',
         cwd: '/code/worktrees/feature--login',
         folders: ['/code/worktrees/feature--login', '/code/shop'],
       },
       {
         commonDir: '/code/api/.git',
+        realCommonDir: '/code/api/.git',
         name: 'api',
         cwd: '/code/api',
         folders: ['/code/api'],
@@ -40,11 +45,28 @@ describe('findRepositories', () => {
     await expect(findRepositories(['/code/worktrees/review'], git)).resolves.toEqual([
       {
         commonDir: '/repos/shop.git',
+        realCommonDir: '/repos/shop.git',
         name: 'review',
         cwd: '/code/worktrees/review',
         folders: ['/code/worktrees/review'],
       },
     ])
+  })
+
+  it('resolves the symbolic links of the Git directory, as wt reports it for linked worktrees', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wt-repositories-'))
+    try {
+      await mkdir(join(root, 'real', '.git'), { recursive: true })
+      await symlink(join(root, 'real'), join(root, 'link'))
+      const [found] = await findRepositories(['/code/plugin'], gitFor({
+        '/code/plugin': join(root, 'link', '.git'),
+      }))
+      expect(found.commonDir).toBe(join(root, 'link', '.git'))
+      expect(found.realCommonDir).toBe(await realpath(join(root, 'real', '.git')))
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 
   it('leaves out folders outside Git and answers without a directory', async () => {
@@ -56,6 +78,7 @@ describe('findRepositories', () => {
 describe('findMainWorktree', () => {
   const shop = {
     commonDir: '/code/shop/.git',
+    realCommonDir: '/code/shop/.git',
     name: 'shop',
     cwd: '/code/worktrees/feature--login',
     folders: ['/code/worktrees/feature--login'],
