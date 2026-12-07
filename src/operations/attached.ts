@@ -18,6 +18,7 @@ import { validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkUnchanged, exists, prepareReset, removeLocked, requestConfirmation, resetLocked, validateCopyAndHooks } from './manage.js'
 import { runStep } from './progress.js'
+import { removeGitWorktree } from './remove-worktree.js'
 
 type RepositoryInfo = Awaited<ReturnType<typeof repositoryInfo>>
 
@@ -180,17 +181,6 @@ async function uncommittedChanges(path: string) {
   return (await git(['status', '--porcelain'], path)).split('\n').filter(Boolean).length
 }
 
-async function isRegistered(path: string, cwd: string) {
-  const target = await realpath(path).catch(() => resolve(path))
-  const listed = await git([
-    'worktree',
-    'list',
-    '--porcelain',
-    '-z',
-  ], cwd)
-  return listed.split('\0').includes(`worktree ${target}`)
-}
-
 /**
  * Removes the attached worktree, then its host worktree and Docker
  * environment. The attached branch is kept.
@@ -237,19 +227,7 @@ export async function removeAttached({ state, attached, store }: AttachedTarget,
   ], async () => {
     await checkUnchanged(attached, state)
     await attached.save({ ...state, status: 'removing' })
-    await store.withRepositoryLock(async () => {
-      if (await isRegistered(state.path, state.sourceWorktreePath)) {
-        await runStep(progress, `Removing Git worktree ${name}`, async () => git([
-          'worktree',
-          'remove',
-          '--force',
-          state.path,
-        ], state.sourceWorktreePath))
-      }
-      else if (await exists(state.path)) {
-        throw new Error(`Unregistered directory still exists at ${state.path}. Move it out of the way and retry wt rm ${name}.`)
-      }
-    })
+    await removeGitWorktree(store, state.path, state.sourceWorktreePath, { label: `Removing Git worktree ${name}`, retryName: name, progress })
     const current = await hostStore.find(state.host.name)
     if (current !== undefined)
       await removeLocked(current, hostStore, state.host.repositoryRoot, progress, name)

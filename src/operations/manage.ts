@@ -14,7 +14,7 @@ import { cloneNamedVolumes, composeFilesForWorktree, docker, prepareVolumeCopy, 
 import { projectContainers } from '../docker/containers.js'
 import { containerAddresses, orbstackNetwork } from '../docker/orbstack.js'
 import { WtError } from '../errors.js'
-import { git, repositoryInfo } from '../git/repository.js'
+import { repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
 import { copyConfiguredPaths } from './copy-paths.js'
@@ -22,6 +22,7 @@ import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './ho
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, currentSignal } from './process.js'
 import { cloneLabel, outputReporter, runStep } from './progress.js'
+import { removeGitWorktree } from './remove-worktree.js'
 
 async function context(cwd: string) {
   const info = await repositoryInfo(cwd)
@@ -246,32 +247,14 @@ export async function removeEnvironment(name: string, cwd: string, force = false
 /**
  * Removes the environment's containers, cloned volumes, Git worktree, and
  * state while the worktree's lock is held. It takes the repository lock only
- * to remove the Git worktree. `cwd` must be inside the environment's
+ * to unregister the Git worktree. `cwd` must be inside the environment's
  * repository. `retryName` is shown when the directory remains.
  */
 export async function removeLocked(state: EnvironmentState, store: StateStore, cwd: string, progress?: ProgressReporter, retryName = state.name) {
-  const target = await realpath(state.path).catch(() => resolve(state.path))
   await store.save({ ...state, status: 'removing' })
   await runStep(progress, 'Stopping and removing Compose containers', async () => downEnvironment(state, cwd, true))
   await runStep(progress, 'Removing cloned Docker volumes', async () => removeClonedVolumes(state, cwd))
-  await store.withRepositoryLock(async () => {
-    const registeredWorktrees = await git([
-      'worktree',
-      'list',
-      '--porcelain',
-      '-z',
-    ], cwd)
-    if (registeredWorktrees.split('\0').includes(`worktree ${target}`)) {
-      await runStep(progress, 'Removing Git worktree', async () => git([
-        'worktree',
-        'remove',
-        '--force',
-        state.path,
-      ], cwd))
-    }
-  })
-  if (await exists(target))
-    throw new Error(`Unregistered worktree directory still exists at ${target}. Move it out of the way and retry wt rm ${retryName}.`)
+  await removeGitWorktree(store, state.path, cwd, { label: 'Removing Git worktree', retryName, progress })
   if (await exists(state.overridePath))
     await unlink(state.overridePath)
   await store.remove(state.name)

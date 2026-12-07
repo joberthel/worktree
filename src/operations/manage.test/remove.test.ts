@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachedStore } from '../../state/store.js'
 import { removeEnvironment } from '../manage.js'
+import { discardedPath } from '../remove-worktree.js'
 import { createFixture, removeFixture, withTTY } from './fixture.js'
 
 const mocks = vi.hoisted(() => ({
@@ -57,10 +58,14 @@ describe('removing Docker resources and the Git worktree', () => {
   it('removes the registered Git worktree and the project networks, volumes and built images', async () => {
     const { source, state, store } = fixture
     await writeFile(state.overridePath, 'volumes: {}\n')
+    let pruned = false
     mocks.git.mockImplementation(async (args: string[]) => {
-      if (args[1] === 'list')
-        return `worktree ${source}\0branch refs/heads/main\0\0worktree ${state.path}\0branch refs/heads/feature\0`
-      await rm(state.path, { recursive: true })
+      if (args[1] === 'list') {
+        return `worktree ${source}\0branch refs/heads/main\0\0${pruned
+          ? ''
+          : `worktree ${state.path}\0branch refs/heads/feature\0\0`}`
+      }
+      pruned = true
       return ''
     })
     mocks.docker.mockImplementation(async (args: string[]) => {
@@ -76,12 +81,9 @@ describe('removing Docker resources and the Git worktree', () => {
     })
     const events: string[] = []
     await expect(removeEnvironment('feature', source, true, undefined, event => events.push(`${event.status} ${event.label}`))).resolves.toBe(true)
-    expect(mocks.git).toHaveBeenCalledWith([
-      'worktree',
-      'remove',
-      '--force',
-      state.path,
-    ], source)
+    expect(mocks.git).toHaveBeenCalledWith(['worktree', 'prune'], source)
+    await expect(access(state.path)).rejects.toThrow('ENOENT')
+    await expect(access(discardedPath(state.path))).rejects.toThrow('ENOENT')
     expect(mocks.docker).toHaveBeenCalledWith(['network', 'rm', 'wt-repo-feature_default'], source)
     expect(mocks.docker).toHaveBeenCalledWith(['volume', 'rm', 'wt-repo-feature_cache'], source)
     expect(mocks.docker).toHaveBeenCalledWith(['image', 'rm', `${state.projectName}-web:latest`], source)
@@ -229,11 +231,15 @@ describe('locking while removing', () => {
   it('removes a worktree while another one is busy and holds the repository lock only for Git', async () => {
     const { source, state, store } = fixture
     const busy = await store.lockWorktree('other')
+    let pruned = false
     mocks.git.mockImplementation(async (args: string[]) => {
       await expect(store.lockRepository(0)).rejects.toMatchObject({ code: 'locked' })
-      if (args[1] === 'list')
-        return `worktree ${state.path}\0`
-      await rm(state.path, { recursive: true })
+      if (args[1] === 'list') {
+        return pruned
+          ? ''
+          : `worktree ${state.path}\0\0`
+      }
+      pruned = true
       return ''
     })
     mocks.docker.mockImplementation(async (args: string[]) => {
@@ -245,12 +251,7 @@ describe('locking while removing', () => {
       return ''
     })
     await expect(removeEnvironment('feature', source, true)).resolves.toBe(true)
-    expect(mocks.git).toHaveBeenCalledWith([
-      'worktree',
-      'remove',
-      '--force',
-      state.path,
-    ], source)
+    expect(mocks.git).toHaveBeenCalledWith(['worktree', 'prune'], source)
     await busy()
   })
 
