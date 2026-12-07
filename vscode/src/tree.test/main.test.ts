@@ -209,3 +209,27 @@ describe('the row of the main checkout in a filtered view', () => {
     expect(tree.filtersAll()).toBe(false)
   })
 })
+
+describe('the main checkout of a nested repository', () => {
+  const plugin = mainCheckout({ path: '/code/shop/custom/plugins/SwagExample', projectDirectory: '/code/shop' })
+
+  it('has no row, because its project runs in the host checkout, whose repository shows it', async () => {
+    const { tree } = await treeFor({
+      '/code/shop': [
+        environment(),
+      ],
+    }, [], {}, { '/code/shop': plugin })
+    expect((await tree.getChildren()).map(({ kind }) => kind)).toEqual(['environment'])
+  })
+
+  it('counts neither for a repository nor for the whole view in a filtered view', async () => {
+    const { store, operations } = await treeFor({ '/code/shop': [] }, [], {}, {
+      '/code/shop': mainCheckout({ ...plugin, dockerStatus: 'stopped' }),
+    })
+    const filter = new StateFilter(new FakeMemento())
+    await filter.set(['running'], false)
+    const tree = new EnvironmentTree(store, () => [], operations, filter)
+    expect(await tree.getChildren()).toEqual([])
+    expect(tree.filtersAll()).toBe(false)
+  })
+})

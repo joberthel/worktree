@@ -151,21 +151,6 @@ describe('mainTooltip', () => {
       },
     ])
   })
-
-  it('shows the host checkout that the project of a nested repository runs in', () => {
-    const { sections } = mainTooltip(mainCheckout({ path: '/code/shop/custom/plugins/SwagExample', projectDirectory: '/code/shop' }))
-    expect(sections[0][2]).toEqual({
-      label: 'Project directory',
-      values: [
-        {
-          text: '/code/shop',
-          opens: 'folder',
-          copy: { name: 'Project directory' },
-        },
-      ],
-    })
-    expect(sections[2][0].values.at(-1)).toEqual({ text: ' in the project directory.' })
-  })
 })
 
 describe('mainArguments', () => {

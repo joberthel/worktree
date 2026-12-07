@@ -12,7 +12,7 @@ import { itemCommands } from './commands.js'
 import { firstLine, listContainers, messageTooltip, presentContainer, urlTooltip, volumeTooltip } from './details.js'
 import { contains, environmentTooltip, presentEnvironment, shownState, showsDetails } from './environments.js'
 import { linkDescription, linkItem, linkLines, linkNodes, linkOf } from './linked.js'
-import { mainOperationName, mainState, mainTooltip, presentMain } from './main-checkout.js'
+import { mainOperationName, mainState, mainTooltip, presentMain, runsHere } from './main-checkout.js'
 import { renderTooltip } from './markdown.js'
 
 export interface RepositoryNode { kind: 'repository', state: RepositoryState }
@@ -273,7 +273,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
   /** Whether the filter hides every row: wt listed all without an error, and the filter shows none of at least one. */
   filtersAll() {
     const states = this.store.list()
-    return states.some(({ environments = [], main }) => environments.length > 0 || (main !== undefined && !(main instanceof Error)))
+    return states.some(({ environments = [], main }) => environments.length > 0 || (main !== undefined && !(main instanceof Error) && runsHere(main)))
       && states.every(state => this.hidesAll(state))
   }
 
@@ -477,11 +477,14 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       && error === undefined
       && environments !== undefined
       && !(main instanceof Error)
-      && (main === undefined || !this.shows({ kind: 'main', repository, main }))
+      && (main === undefined || !runsHere(main) || !this.shows({ kind: 'main', repository, main }))
       && !environments.some(environment => this.shows({ kind: 'environment', repository, environment }))
   }
 
-  /** The row of the main checkout when the filter shows it, or why `wt info --main` failed, once it has answered. */
+  /**
+   * The row of the main checkout when its project runs there and the filter
+   * shows it, or why `wt info --main` failed, once it has answered.
+   */
   private mainNodes(repository: Repository, main: RepositoryState['main']): Node[] {
     if (main === undefined)
       return []
@@ -496,7 +499,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
         ]
       : [
           { kind: 'main', repository, main } satisfies MainNode,
-        ].filter(node => this.shows(node))
+        ].filter(node => runsHere(main) && this.shows(node))
   }
 
   /**
