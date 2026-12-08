@@ -58,7 +58,7 @@ Relative files and directories copied from the source checkout into each new wor
 
 ## `hooks`
 
-Hooks run while `wt create` sets up an environment and again when `wt reset` rebuilds it. They do not run for `wt start`, `wt stop`, or `wt restart`.
+Hooks run while `wt create` sets up an environment. `wt reset` runs the worktree hooks again when it rebuilds the environment, but not the source hooks. Hooks do not run for `wt start`, `wt stop`, or `wt restart`.
 
 There are two events:
 
@@ -68,7 +68,7 @@ There are two events:
 Hooks are grouped by where they run:
 
 - `hooks.worktree` runs in the new worktree directory. Use it for per-worktree setup.
-- `hooks.source` runs in the source checkout, the checkout `wt create` was run from and the same directory as `SOURCE_WORKTREE_PATH`. Use it for work that belongs to the originating repository, such as dumping data or registering the new environment in a shared proxy config.
+- `hooks.source` runs in the source checkout, the checkout `wt create` was run from and the same directory as `SOURCE_WORKTREE_PATH`. Use it for work that belongs to the originating repository, such as dumping data or registering the new environment in a shared proxy config. `wt reset` does not run them, because it rebuilds only the worktree's environment and leaves the source checkout as it is.
 
 A hook is an executable path or an inline shell script:
 
@@ -85,7 +85,7 @@ hooks:
         echo "$WORKTREE_NAME is up at $WORKTREE_PATH" >> .wt-environments.log
 ```
 
-Executable paths are relative to the directory the hook runs in. Executable source hooks are checked before anything is created or reset. Inline scripts run with `/bin/sh` and need `set -e` if they should stop at the first failure.
+Executable paths are relative to the directory the hook runs in. Executable source hooks are checked before anything is created. Inline scripts run with `/bin/sh` and need `set -e` if they should stop at the first failure.
 
 Hooks run with stdin closed and no terminal. If a hook starts background jobs, redirect their output to a file to keep their logs. Hooks execute repository commands during create and reset, so use them only with repositories you trust.
 
@@ -99,7 +99,8 @@ Source hooks wrap the worktree hooks:
 4. `worktree.after_create`
 5. `source.after_create`
 
-Because `wt reset` runs every hook again, keep them safe to repeat.
+`wt reset` runs only steps 2 to 4 again, so keep the worktree hooks safe to repeat.
+If `wt create` failed in a source hook, `wt reset` does not run it; run its commands by hand in the source checkout.
 
 ### Variables
 

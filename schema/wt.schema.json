@@ -92,7 +92,7 @@
           "type": "object",
           "properties": {
             "worktree": {
-              "description": "Hooks that run in the new worktree.",
+              "description": "Hooks that run in the new worktree, on `wt create` and again on `wt reset`.",
               "anyOf": [
                 {
                   "type": "object",
@@ -152,7 +152,7 @@
               ]
             },
             "source": {
-              "description": "Hooks that run in the source checkout.",
+              "description": "Hooks that run in the source checkout, only on `wt create`.",
               "anyOf": [
                 {
                   "type": "object",

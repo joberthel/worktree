@@ -40,6 +40,15 @@ export async function validateWorktreeHooks(hooks: WtConfig['hooks'], root: stri
   }
 }
 
+/**
+ * The hooks `wt reset` runs again. Source hooks prepare the source checkout,
+ * such as updating it, and a reset rebuilds only the worktree's environment.
+ */
+export function resetHooks(hooks: WtConfig['hooks']): WtConfig['hooks'] {
+  const { source: _source, ...worktree } = hooks
+  return worktree
+}
+
 export async function runHook(hook: Hook, cwd: string, env: NodeJS.ProcessEnv, onOutput?: ProcessOutputHandler) {
   const command = typeof hook === 'string'
     ? resolve(cwd, hook)

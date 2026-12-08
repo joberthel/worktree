@@ -18,7 +18,7 @@ import { repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { formatConfirmation } from './confirmation.js'
 import { copyConfiguredPaths } from './copy-paths.js'
-import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { resetHooks, startWithHooks, validateWorktreeHooks } from './hooks.js'
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, currentSignal } from './process.js'
 import { cloneLabel, outputReporter, runStep } from './progress.js'
@@ -380,18 +380,17 @@ export async function prepareReset(state: EnvironmentState, cwd: string, retryNa
   return { sourceRoot, config }
 }
 
-/** Checks a configuration's copy paths and executable hooks for a reset. */
+/** Checks a configuration's copy paths and the executable worktree hooks a reset runs. */
 export async function validateCopyAndHooks(config: WtConfig, sourceRoot: string, path: string) {
   for (const entry of config.copy) await access(resolve(sourceRoot, entry))
   await validateWorktreeHooks(config.hooks, path, hook => config.copy.some(entry => hook === entry || hook.startsWith(`${entry}/`))
     ? sourceRoot
     : path)
-  await validateSourceHooks(config.hooks, sourceRoot)
 }
 
 /**
- * Refreshes the environment's volumes and copied files and runs its hooks
- * again while the locks of the worktree and its managed source are held.
+ * Refreshes the environment's volumes and copied files and runs its worktree
+ * hooks again while the locks of the worktree and its managed source are held.
  * `nested` adds hook layers for a checkout of another repository inside the
  * environment.
  */
@@ -437,7 +436,11 @@ export async function resetLocked(state: EnvironmentState, store: StateStore, co
           : []),
       ],
     }
-    await startWithHooks(config.hooks, environment, progress, nested?.(environment))
+    const layers = nested?.(environment).map(layer => ({
+      ...layer,
+      hooks: resetHooks(layer.hooks),
+    }))
+    await startWithHooks(resetHooks(config.hooks), environment, progress, layers)
     await runStep(progress, 'Removing old cloned Docker volumes', async () => removeClonedVolumes(current, cwd, Object.values(volumes)))
     const { error: _error, retiredVolumes: _retired, ...ready } = current
     await store.save({ ...ready, status: 'ready' })

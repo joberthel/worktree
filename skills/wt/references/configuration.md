@@ -54,7 +54,7 @@ Docker volumes work without configuration. `wt` clones every non-external named 
 
 ## Hooks
 
-`before_create` runs after the worktree, copied files and cloned volumes are in place, before Docker Compose starts. `after_create` runs after the services started. `wt create` and `wt reset` run them in this order:
+`before_create` runs after the worktree, copied files and cloned volumes are in place, before Docker Compose starts. `after_create` runs after the services started. `wt create` runs them in this order:
 
 1. `source.before_create`
 2. `worktree.before_create`
@@ -62,15 +62,15 @@ Docker volumes work without configuration. `wt` clones every non-external named 
 4. `worktree.after_create`
 5. `source.after_create`
 
-`wt start`, `stop` and `restart` do not run hooks.
+`wt reset` runs only the worktree hooks again (steps 2 to 4), never the source hooks. `wt start`, `stop` and `restart` do not run hooks.
 
 A hook is either a path to an executable, relative to the directory it runs in, or an inline `script` run with `/bin/sh`:
 
 - Start inline scripts with `set -eu`, or a failing command does not stop them.
 - An executable worktree hook must be committed at the revision the worktree checks out, or be inside a `copy` path. Otherwise `wt create` refuses to start.
 - Hooks run without a terminal and with stdin closed, so use `docker compose exec -T` and non-interactive flags.
-- `wt reset` runs every hook again. Make them safe to repeat, for example `plugin:install --reinstall` instead of `plugin:install`.
-- A failing hook leaves the worktree in the `failed` state; `wt reset` retries it.
+- `wt reset` runs the worktree hooks again. Make them safe to repeat, for example `plugin:install --reinstall` instead of `plugin:install`.
+- A failing hook leaves the worktree in the `failed` state; `wt reset` retries the worktree hooks. A failed source hook is not retried, so run its commands by hand in the source checkout.
 
 Variables available in every hook:
 
