@@ -46,8 +46,8 @@ export const configSchema = z.object({
     pause_source: z.boolean().default(false).meta({ description: 'Pauses the running containers that mount a source volume while `wt create` and `wt reset` copy the volumes, for a crash-consistent copy. These services do not respond until the copy has finished.' }),
   }).strict().default({ pause_source: false })).meta({ description: 'How the named Docker volumes of the source project are cloned.' }),
   hooks: z.preprocess(emptySection, z.object({
-    worktree: hookGroup('Hooks that run in the new worktree.'),
-    source: hookGroup('Hooks that run in the source checkout.'),
+    worktree: hookGroup('Hooks that run in the new worktree, on `wt create` and again on `wt reset`.'),
+    source: hookGroup('Hooks that run in the source checkout, only on `wt create`.'),
   }).strict().default({})).meta({ description: 'Commands run by `wt create` and `wt reset`.' }),
 }).strict().superRefine((config, ctx) => {
   const paths = new Set<string>()

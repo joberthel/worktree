@@ -238,7 +238,8 @@ export async function removeAttached({ state, attached, store }: AttachedTarget,
 
 /**
  * Resets the host environment and refreshes the attached worktree's copied
- * files. The hooks of both run again, the attached ones after the host's.
+ * files. The worktree hooks of both run again, the attached ones after the
+ * host's.
  */
 export async function resetAttached({ state, attached, store }: AttachedTarget, force = false, confirm?: ConfirmationHandler, progress?: ProgressReporter) {
   const { name } = state

@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { runCreateHooks, runHook, startWithHooks, validateHook, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { resetHooks, runCreateHooks, runHook, startWithHooks, validateHook, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 
 const run = vi.hoisted(() => vi.fn())
 vi.mock('./process.js', async original => ({
@@ -30,6 +30,19 @@ afterEach(async () => {
 })
 
 describe('startup hooks', () => {
+  it('keeps only the worktree hooks for a reset', () => {
+    const worktree = {
+      after_create: { script: 'echo worktree' },
+    }
+    expect(resetHooks({
+      worktree,
+      source: { before_create: 'pull.sh' },
+    })).toEqual({ worktree })
+    expect(resetHooks({
+      source: { after_create: 'notify.sh' },
+    })).toEqual({})
+  })
+
   it('validates executable path hooks and accepts inline scripts without a file', async () => {
     const root = await mkdtemp(join(tmpdir(), 'wt-hooks-'))
     directories.push(root)

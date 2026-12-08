@@ -3,8 +3,9 @@ import type { ManageFixture } from './fixture.js'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { configSchema } from '../../config/schema.js'
 import { AttachedStore } from '../../state/store.js'
-import { removeEnvironment, resetEnvironment } from '../manage.js'
+import { removeEnvironment, resetEnvironment, resetLocked } from '../manage.js'
 import { createFixture, removeFixture, withTTY } from './fixture.js'
 
 const mocks = vi.hoisted(() => ({
@@ -209,6 +210,44 @@ describe('refreshing configured files and hooks', () => {
     expect(await readFile(join(state.path, 'setup.sh'), 'utf8')).toContain('echo setup')
     expect(await readFile(join(state.path, 'hooks.log'), 'utf8')).toBe('setup\nafter\n')
     expect(await store.get('feature')).toMatchObject({ configurationPath: configuration, status: 'ready' })
+  })
+
+  it('runs only the worktree hooks again and neither checks nor runs the source hooks', async () => {
+    const { base, source, state, store } = fixture
+    const configuration = join(base, 'shared.wt.yml')
+    await writeFile(configuration, [
+      'hooks:',
+      '  source:',
+      '    before_create: missing-source-hook.sh',
+      '    after_create:',
+      '      script: echo source >> source-hooks.log',
+      '  worktree:',
+      '    after_create:',
+      '      script: echo worktree >> hooks.log',
+    ].join('\n'))
+    await store.save({ ...state, configurationPath: configuration })
+    await expect(resetEnvironment('feature', source, true)).resolves.toBe(true)
+    expect(await readFile(join(state.path, 'hooks.log'), 'utf8')).toBe('worktree\n')
+    await expect(readFile(join(source, 'source-hooks.log'), 'utf8')).rejects.toThrow('ENOENT')
+  })
+
+  it('skips the source hooks of a nested layer as well', async () => {
+    const { source, state, store } = fixture
+    const hooks = {
+      source: {
+        after_create: { script: 'echo nested-source >> source-hooks.log' },
+      },
+      worktree: {
+        after_create: { script: 'echo nested >> hooks.log' },
+      },
+    }
+    await resetLocked(state, store, configSchema.parse({}), source, {
+      nested: environment => [
+        { hooks, environment, scope: 'plugin' },
+      ],
+    })
+    expect(await readFile(join(state.path, 'hooks.log'), 'utf8')).toBe('nested\n')
+    await expect(readFile(join(source, 'source-hooks.log'), 'utf8')).rejects.toThrow('ENOENT')
   })
 
   it('rejects a copied hook that only exists in the worktree before changing anything', async () => {

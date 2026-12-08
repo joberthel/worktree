@@ -84,7 +84,7 @@ Some repositories only run inside another checkout, such as a Shopware plugin un
 - `ls`, `info`, `start`, `stop`, `restart` and `docker` act on the host environment, so `wt docker <name> -- exec -T <service> …` reaches the host's containers.
 - `no_compose_project` refers to the host: its Compose project must run from the host checkout root, so `docker compose up -d` belongs there.
 - `wt rm` removes the nested worktree, then the host worktree with its containers and volumes. The nested branch is kept. Run it from outside the host worktree, for example from the nested repository's main checkout. The plan lists uncommitted changes in the nested worktree; point them out to the user.
-- `wt reset` refreshes the host environment and the nested `copy` paths, and runs the hooks of both repositories again.
+- `wt reset` refreshes the host environment and the nested `copy` paths, and runs the worktree hooks of both repositories again, but not their source hooks.
 
 ## Configuring a repository
 
