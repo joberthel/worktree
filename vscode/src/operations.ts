@@ -21,11 +21,15 @@ export interface OperationProcess {
 /** Starts a program with its arguments in `cwd`. */
 export type SpawnOperation = (file: string, args: readonly string[], cwd: string) => OperationProcess
 
-/** Runs a program without a shell, so no argument is ever interpreted by one. */
+/**
+ * Runs a program without a shell, so no argument is ever interpreted by one.
+ * `WT_PROGRESS=json` makes wt print its progress as JSON lines, which tell
+ * its steps from the output of hooks.
+ */
 function spawnProgram(file: string, args: readonly string[], cwd: string): OperationProcess {
   return spawn(file, [...args], {
     cwd,
-    env: { ...process.env, NO_COLOR: '1' },
+    env: { ...process.env, NO_COLOR: '1', WT_PROGRESS: 'json' },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   })
@@ -92,6 +96,7 @@ export const nextStepTitles = {
   reset: 'Reset',
   remove: 'Remove',
   retry: 'Retry',
+  showDetails: 'Show Details',
   startSource: 'Run docker compose up -d',
 } as const
 
@@ -154,6 +159,41 @@ export function progressText(line: string) {
     : text.replace(/\s+/g, ' ').trim()
 }
 
+/** An event of wt's progress, from a line that wt printed with `WT_PROGRESS=json`. */
+type ProgressEvent
+  = | { status: 'started' | 'completed' | 'failed', label: string }
+    | { status: 'log', label: string, text: string }
+
+/** The event that a line of stderr holds, or undefined for a line of text, such as wt's error. */
+export function progressEvent(line: string): ProgressEvent | undefined {
+  if (!line.startsWith('{'))
+    return undefined
+  // A line that starts with `{` and parses is an object.
+  let event: Record<string, unknown>
+  try {
+    event = JSON.parse(line) as Record<string, unknown>
+  }
+  catch {
+    return undefined
+  }
+  const { label, status, text } = event
+  if (typeof label !== 'string')
+    return undefined
+  if (status === 'log') {
+    return typeof text === 'string'
+      ? { status, label, text }
+      : undefined
+  }
+  return status === 'started' || status === 'completed' || status === 'failed'
+    ? { status, label }
+    : undefined
+}
+
+/** Whether a step runs a hook, such as "Running worktree.after_create hook (inline script)", whose output the notification leaves out. */
+export function isHookStep(label: string) {
+  return /^Running (?:.+ )?(?:worktree|source)\.(?:before|after)_create hook \(/.test(label)
+}
+
 /**
  * The key of the operations on an environment. A name that starts with `:`,
  * which no worktree name can, names something that repositories share, such
@@ -178,6 +218,42 @@ function lineSplitter(onLine: (line: string) => void) {
     end: () => {
       onLine(buffer)
       buffer = ''
+    },
+  }
+}
+
+/**
+ * Reads stderr into lines: of text, the label of a step that starts, and the
+ * output of a step. `shows` tells whether the notification shows the line,
+ * which it does not for the output of a hook. With `readsEvents`, a line can
+ * be an event of wt, as `WT_PROGRESS=json` makes it print them.
+ */
+function stderrReader(readsEvents: boolean, onLine: (line: string, shows: boolean) => void) {
+  // The output of a step comes in chunks that need not end with a line break.
+  let outputStep = ''
+  const output = lineSplitter(line => onLine(line, !isHookStep(outputStep)))
+  const lines = lineSplitter((line) => {
+    const event = readsEvents
+      ? progressEvent(line)
+      : undefined
+    if (event?.status === 'log') {
+      if (event.label !== outputStep)
+        output.end()
+      outputStep = event.label
+      output.push(event.text)
+      return
+    }
+    output.end()
+    if (event === undefined)
+      onLine(line, true)
+    else if (event.status === 'started')
+      onLine(event.label, true)
+  })
+  return {
+    push: lines.push,
+    end: () => {
+      lines.end()
+      output.end()
     },
   }
 }
@@ -215,10 +291,11 @@ function outcomeOf<T>(code: number | null, stdout: string, lastLine: string, com
  * Runs the wt commands that change an environment, such as `wt start`, and
  * the `docker compose` commands that change the project of a main checkout,
  * which wt does not manage. Each
- * one gets a cancellable progress notification that shows the last line wt
- * printed on stderr without the drawing of a progress bar, which the
- * notification's own bar replaces, and every such line goes to the wt output
- * as it is. The result or
+ * one gets a cancellable progress notification that shows the step wt runs,
+ * or the last line that Docker Compose printed during it, without the
+ * drawing of a progress bar, which the notification's own bar replaces. A
+ * hook's output is left out, so the notification keeps showing the hook. Every
+ * line goes to the wt output as it is. The result or
  * the error comes from what wt prints on stdout. An error is shown with the
  * next steps that fit its code, such as Unlock, or else a button that opens
  * the output, and the environment is refreshed afterwards.
@@ -380,19 +457,20 @@ export class Operations implements vscode.Disposable {
       operation.process = child
       let stdout = ''
       let lastLine = ''
-      const lines = lineSplitter((line) => {
+      const onLine = (line: string, shows: boolean) => {
         const text = line.trimEnd()
         if (this.disposed || text.trim() === '')
           return
         lastLine = text.trim()
         this.log.info(text)
         const shown = progressText(lastLine)
-        if (shown !== '') {
+        if (shows && shown !== '') {
           progress.report({
             message: shownStep(shown),
           })
         }
-      })
+      }
+      const lines = stderrReader(program === undefined, onLine)
       const cancellation = token.onCancellationRequested(() => child.kill())
       let settled = false
       const settle = (outcome: OperationOutcome<T>) => {
@@ -499,10 +577,17 @@ export class Operations implements vscode.Disposable {
       ]
     }
     if (node !== undefined && (code === 'not_ready' || code === 'setup_failed')) {
-      return [
+      const steps = [
         command(nextStepTitles.reset, itemCommands.reset, node),
         command(nextStepTitles.remove, itemCommands.remove, node),
       ]
+      // The details show the error that setup stored, such as what a failed hook printed on stderr.
+      return code === 'setup_failed'
+        ? [
+            ...steps,
+            command(nextStepTitles.showDetails, itemCommands.showDetails, node),
+          ]
+        : steps
     }
     return code === 'changed' && retry !== undefined
       ? [

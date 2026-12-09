@@ -17,7 +17,7 @@ describe('externalOperations results', () => {
     ]))
   })
 
-  it('shows why the setup failed with Reset and Remove', async () => {
+  it('shows why the setup failed with Reset, Remove and Show Details', async () => {
     world.infos.set('feature/checkout', info({ name: 'feature/checkout', error: 'the worktree.after_create hook exited with code 1.' }))
     await list(checkout('creating'))
     await list(checkout('failed'))
@@ -25,7 +25,7 @@ describe('externalOperations results', () => {
       {
         severity: 'error',
         message: 'Setting up feature/checkout failed: the worktree.after_create hook exited with code 1.',
-        items: ['Reset', 'Remove'],
+        items: ['Reset', 'Remove', 'Show Details'],
       },
     ])
   })
@@ -40,12 +40,12 @@ describe('externalOperations results', () => {
       {
         severity: 'error',
         message: 'Setting up feature/checkout failed.',
-        items: ['Reset', 'Remove'],
+        items: ['Reset', 'Remove', 'Show Details'],
       },
       {
         severity: 'error',
         message: 'Removing feature/login failed.',
-        items: ['Reset', 'Remove'],
+        items: ['Reset', 'Remove', 'Show Details'],
       },
     ])
   })

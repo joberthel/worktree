@@ -13,7 +13,10 @@ vi.mock('ink', async original => ({
 }))
 
 describe('redirected command progress', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+  })
 
   it('routes progress and hook output to stderr without opening a terminal UI', async () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
@@ -36,6 +39,26 @@ describe('redirected command progress', () => {
       ['child output\n'],
     ])
     expect(interrupt).not.toHaveBeenCalled()
+  })
+
+  it('writes each progress event as a line of JSON with WT_PROGRESS=json', async () => {
+    vi.stubEnv('WT_PROGRESS', 'json')
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await showOperation('Preparing', async (report) => {
+      report({ label: 'Running worktree.after_create hook (inline script)', status: 'started' })
+      report({
+        label: 'Running worktree.after_create hook (inline script)',
+        status: 'log',
+        text: 'child output\n',
+        stream: 'stderr',
+      })
+      report({ label: 'Running worktree.after_create hook (inline script)', status: 'failed' })
+    }, vi.fn())
+    expect(stderr.mock.calls).toEqual([
+      ['{"label":"Running worktree.after_create hook (inline script)","status":"started"}\n'],
+      ['{"label":"Running worktree.after_create hook (inline script)","status":"log","text":"child output\\n","stream":"stderr"}\n'],
+      ['{"label":"Running worktree.after_create hook (inline script)","status":"failed"}\n'],
+    ])
   })
 
   it('shows notes of code that is not passed the reporter', async () => {
