@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process'
+import { constants } from 'node:fs'
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { reflinkFile } from '@reflink/reflink'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { copyConfiguredPaths } from './copy-paths.js'
 
 vi.mock('node:fs/promises', async (original) => {
@@ -17,7 +19,11 @@ vi.mock('node:fs/promises', async (original) => {
     rename: vi.fn(actual.rename),
   }
 })
+vi.mock('@reflink/reflink', () => ({
+  reflinkFile: vi.fn(),
+}))
 const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+const reflink = await vi.importActual<typeof import('@reflink/reflink')>('@reflink/reflink')
 
 const roots: string[] = []
 async function root() {
@@ -26,7 +32,13 @@ async function root() {
   return path
 }
 
+// Most tests cover the file-by-file copy that runs when the file system cannot clone.
+beforeEach(() => {
+  vi.mocked(reflinkFile).mockRejectedValue(errno('ENOTSUP'))
+})
+
 afterEach(async () => {
+  vi.mocked(reflinkFile).mockReset()
   vi.mocked(copyFile).mockReset()
   vi.mocked(lstat).mockReset()
   vi.mocked(readdir).mockReset()
@@ -46,6 +58,15 @@ describe('copyConfiguredPaths', () => {
     await copyConfiguredPaths(source, target, ['data'])
     expect(await readFile(join(target, 'data', '.hidden'), 'utf8')).toBe('source')
     await expect(readFile(join(target, 'data', 'old'))).rejects.toThrow()
+  })
+
+  it('copies files with the reflink flag when the entry cannot be cloned', async () => {
+    const source = await root()
+    const target = await root()
+    await writeFile(join(source, 'file'), 'data')
+    await copyConfiguredPaths(source, target, ['file'])
+    expect(copyFile).toHaveBeenCalledWith(join(source, 'file'), expect.stringContaining('fresh'), constants.COPYFILE_FICLONE)
+    expect(await readFile(join(target, 'file'), 'utf8')).toBe('data')
   })
 
   it('preserves symlinks without following them', async () => {
@@ -237,5 +258,62 @@ describe('when the file system fails during a copy', () => {
     vi.mocked(copyFile).mockRejectedValueOnce(errno('ENOENT', join(target, 'gone')))
     await expect(copyConfiguredPaths(source, target, ['data'])).rejects.toThrow('ENOENT')
     expect(await actual.readdir(join(target, 'data'))).toEqual(['old'])
+  })
+})
+
+describe('when the file system supports copy-on-write', () => {
+  it('clones a directory in one step and skips the file-by-file copy', async () => {
+    const { source, target } = await prepareCopy()
+    vi.mocked(reflinkFile).mockImplementation(async (from, to) => {
+      await actual.cp(from, to, { recursive: true })
+      return 0
+    })
+    await copyConfiguredPaths(source, target, ['data'])
+    expect(reflinkFile).toHaveBeenCalledWith(join(source, 'data'), expect.stringContaining('fresh'))
+    expect(copyFile).not.toHaveBeenCalled()
+    expect(await actual.readdir(join(target, 'data'))).toEqual(['new'])
+  })
+
+  it('removes a partial clone and copies the entry file by file', async () => {
+    const { source, target } = await prepareCopy()
+    vi.mocked(reflinkFile).mockImplementation(async (_from, to) => {
+      await actual.mkdir(to)
+      await actual.writeFile(join(to, 'partial'), 'partial')
+      throw errno('EXDEV')
+    })
+    await copyConfiguredPaths(source, target, ['data'])
+    expect(await actual.readdir(join(target, 'data'))).toEqual(['new'])
+    expect(await leftovers(target)).toEqual([])
+  })
+
+  it('does not clone a symlink', async () => {
+    const source = await root()
+    const target = await root()
+    await writeFile(join(source, 'actual'), 'data')
+    await symlink('actual', join(source, 'link'))
+    await copyConfiguredPaths(source, target, ['link'])
+    expect(reflinkFile).not.toHaveBeenCalled()
+  })
+
+  it.runIf(process.platform === 'darwin')('clones a directory tree with its file metadata and special files on APFS', async () => {
+    vi.mocked(reflinkFile).mockImplementation(reflink.reflinkFile)
+    const source = await root()
+    const target = await root()
+    await mkdir(join(source, 'data', 'nested'), { recursive: true })
+    await writeFile(join(source, 'data', 'nested', 'file'), 'cloned')
+    await chmod(join(source, 'data', 'nested', 'file'), 0o750)
+    await symlink('nested/file', join(source, 'data', 'link'))
+    await promisify(execFile)('mkfifo', [
+      join(source, 'data', 'pipe'),
+    ])
+    const modified = new Date('2020-01-02T03:04:05Z')
+    await utimes(join(source, 'data', 'nested', 'file'), modified, modified)
+    await copyConfiguredPaths(source, target, ['data'])
+    expect(copyFile).not.toHaveBeenCalled()
+    expect(await readFile(join(target, 'data', 'nested', 'file'), 'utf8')).toBe('cloned')
+    expect((await stat(join(target, 'data', 'nested', 'file'))).mode & 0o777).toBe(0o750)
+    expect((await stat(join(target, 'data', 'nested', 'file'))).mtime.toISOString()).toBe(modified.toISOString())
+    expect((await lstat(join(target, 'data', 'link'))).isSymbolicLink()).toBe(true)
+    expect((await lstat(join(target, 'data', 'pipe'))).isFIFO()).toBe(true)
   })
 })
