@@ -64,13 +64,13 @@ Hooks run while `wt create` sets up an environment. `wt reset` runs the worktree
 
 There are two events:
 
-- `before_create`: after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.
+- `before_create`: before Docker Compose starts the services. `source.before_create` runs first, before anything is created, so it can prepare what the new environment takes from the source checkout. `worktree.before_create` runs after the worktree, copied files, and cloned volumes are in place.
 - `after_create`: after Docker Compose has started the services.
 
 Hooks are grouped by where they run:
 
 - `hooks.worktree` runs in the new worktree directory. Use it for per-worktree setup.
-- `hooks.source` runs in the source checkout, the checkout `wt create` was run from and the same directory as `SOURCE_WORKTREE_PATH`. Use it for work that belongs to the originating repository, such as dumping data or registering the new environment in a shared proxy config. `wt reset` does not run them, because it rebuilds only the worktree's environment and leaves the source checkout as it is.
+- `hooks.source` runs in the source checkout, the checkout `wt create` was run from and the same directory as `SOURCE_WORKTREE_PATH`. Use it for work that belongs to the originating repository, such as refreshing data that the new worktree copies or registering the new environment in a shared proxy config. `wt reset` does not run them, because it rebuilds only the worktree's environment and leaves the source checkout as it is.
 
 A hook is an executable path or an inline shell script:
 
@@ -93,16 +93,21 @@ Hooks run with stdin closed and no terminal. If a hook starts background jobs, r
 
 ### Order
 
-Source hooks wrap the worktree hooks:
+`wt create` runs these steps:
 
 1. `source.before_create`
-2. `worktree.before_create`
-3. Docker Compose startup
-4. `worktree.after_create`
-5. `source.after_create`
+2. Creating the Git worktree
+3. Copying the `copy` paths
+4. Cloning the Docker volumes
+5. `worktree.before_create`
+6. Docker Compose startup
+7. `worktree.after_create`
+8. `source.after_create`
 
-`wt reset` runs only steps 2 to 4 again, so keep the worktree hooks safe to repeat.
-If `wt create` failed in a source hook, `wt reset` does not run it; run its commands by hand in the source checkout.
+Because `source.before_create` runs first, it can change what the later steps take from the source checkout. For example, it can update the source branch the new branch starts from, write or refresh a file listed in `copy`, or change data in the source database before its volume is cloned. `wt` checks that the `copy` paths exist after this hook, so the hook can also create them. Its variables describe the worktree that is about to be created, but `WORKTREE_PATH`, the copied files, and the cloned volumes do not exist yet. If it fails, `wt create` stops without creating anything.
+
+`wt reset` runs only steps 3 to 7 again, so keep the worktree hooks safe to repeat.
+If `wt create` failed in `source.after_create`, `wt reset` does not run it; run its commands by hand in the source checkout.
 
 ### Variables
 

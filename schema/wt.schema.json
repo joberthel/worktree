@@ -158,7 +158,7 @@
                   "type": "object",
                   "properties": {
                     "before_create": {
-                      "description": "Runs after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.",
+                      "description": "Runs first, before the worktree is created, files are copied, and volumes are cloned.",
                       "anyOf": [
                         {
                           "description": "Path to an executable, relative to the directory the hook runs in.",

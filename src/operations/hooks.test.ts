@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetHooks, runCreateHooks, runHook, startWithHooks, validateHook, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { resetHooks, runCreateHook, runHook, startWithHooks, validateHook, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 
 const run = vi.hoisted(() => vi.fn())
 vi.mock('./process.js', async original => ({
@@ -125,7 +125,7 @@ describe('startup hooks', () => {
     }, root)).rejects.toThrow('missing.sh is missing or not executable')
   })
 
-  it('runs source hooks in the source checkout around the worktree hooks', async () => {
+  it('runs source hooks in the source checkout and worktree hooks in the worktree', async () => {
     const hooks = {
       worktree: {
         before_create: 'before.sh',
@@ -138,8 +138,11 @@ describe('startup hooks', () => {
     }
     const events: Array<{ label: string, status: string }> = []
     run.mockResolvedValue('')
-    await runCreateHooks('before_create', hooks, environment, event => events.push(event))
-    await runCreateHooks('after_create', hooks, environment)
+    const layer = { hooks, environment }
+    await runCreateHook('source', 'before_create', layer, event => events.push(event))
+    await runCreateHook('worktree', 'before_create', layer, event => events.push(event))
+    await runCreateHook('worktree', 'after_create', layer)
+    await runCreateHook('source', 'after_create', layer)
     expect(run.mock.calls.map(call => [call[0], call[1], call[2]])).toEqual([
       [
         '/bin/sh',
@@ -187,15 +190,18 @@ describe('startup hooks', () => {
     ])
   })
 
-  it('skips startup phases without configured hooks', async () => {
-    await runCreateHooks('before_create', {}, environment)
-    await runCreateHooks('after_create', {
-      source: { before_create: 'only-before.sh' },
-    }, environment)
+  it('skips hooks that are not configured', async () => {
+    await runCreateHook('source', 'before_create', { hooks: {}, environment })
+    await runCreateHook('source', 'after_create', {
+      hooks: {
+        source: { before_create: 'only-before.sh' },
+      },
+      environment,
+    })
     expect(run).not.toHaveBeenCalled()
   })
 
-  it('starts Compose between the before and after hooks of every layer', async () => {
+  it('starts Compose between the worktree before hooks and the after hooks of every layer', async () => {
     const pluginEnvironment = { ...environment, path: '/repo/feature/plugin', sourceWorktreePath: '/plugin/main' }
     run.mockResolvedValue('')
     const events: Array<{ label: string, status: string }> = []
@@ -203,6 +209,10 @@ describe('startup hooks', () => {
       worktree: {
         before_create: { script: 'echo host before' },
         after_create: { script: 'echo host after' },
+      },
+      source: {
+        before_create: { script: 'echo source before' },
+        after_create: { script: 'echo source after' },
       },
     }, environment, event => events.push(event), [
       {
@@ -221,6 +231,7 @@ describe('startup hooks', () => {
       'echo plugin before',
       '-d',
       'echo host after',
+      'echo source after',
       'echo plugin after',
     ])
     expect(run.mock.calls[2]).toEqual([
@@ -249,6 +260,7 @@ describe('startup hooks', () => {
       'Running plugin worktree.before_create hook (inline script)',
       'Starting Docker Compose services',
       'Running worktree.after_create hook (inline script)',
+      'Running source.after_create hook (inline script)',
       'Running plugin worktree.after_create hook (inline script)',
     ])
   })
