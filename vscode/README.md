@@ -90,7 +90,8 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
   | --- | --- |
   | Another wt command holds a lock | **Unlock**, **Show Output** |
   | No single running Compose project belongs to the checkout that wt ran in | **Run docker compose up -d**, which starts the project as **Start** of the main checkout does when wt ran in the main checkout, or else runs `docker compose up -d` in a terminal at the top level of that checkout, and **Show Output** |
-  | The environment is not ready, or its setup failed | **Reset**, **Remove** |
+  | The environment is not ready | **Reset**, **Remove** |
+  | The setup of the environment failed | **Reset**, **Remove**, **Show Details** |
   | The environment or its lock changed while wt waited | **Retry** |
   | Any other error | **Show Output** |
 
@@ -107,7 +108,7 @@ In a remote window, such as SSH, WSL, or a Dev Container, the extension runs on 
 
   `wt create` copies the volumes of the Compose project of the checkout it runs in. When that is the main checkout and its project is not running, or has not been created yet, a dialog offers **Start and Create**: it runs `docker compose up -d` for the project first, and creates the environment once the project has started. While **Start** of the main checkout still runs, Create Environment waits for it before it looks at the project.
 
-  A notification shows each step of wt and the last line of its hooks, without the drawing of a progress bar, as for **Start**, and **Cancel** ends wt. wt then stops at the next step. When it has made the worktree already, the environment stays as a failed one, and the notification offers **Reset** to set it up again and **Remove** to discard it. Every line wt prints, including the output of the hooks of `.wt.yml`, goes to the **wt** output in the **Output** panel, with the time of each line. Once the environment is ready, its entry is selected in the view, and a notification offers **Open in New Window** and **Open URL**. When wt fails, the notification offers the next step that fits, as for **Start**, and **Show Output** in any case, because the output has what the hooks printed.
+  A notification shows each step of wt, as for **Start**, and **Cancel** ends wt. While a hook of `.wt.yml` runs, it shows the hook, such as `Running worktree.after_create hook (inline script)`, and leaves out what the hook prints. wt then stops at the next step. When it has made the worktree already, the environment stays as a failed one, and the notification offers **Reset** to set it up again, **Remove** to discard it, and **Show Details**, whose error has what the failed hook printed on stderr. Every line wt prints, including the output of the hooks of `.wt.yml`, goes to the **wt** output in the **Output** panel, with the time of each line. Once the environment is ready, its entry is selected in the view, and a notification offers **Open in New Window** and **Open URL**. When wt fails, the notification offers the next step that fits, as for **Start**, and **Show Output** in any case, because the output has what the hooks printed.
 
 ### Operations started outside this window
 

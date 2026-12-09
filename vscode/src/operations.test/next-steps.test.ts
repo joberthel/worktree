@@ -45,6 +45,7 @@ describe('next steps of an error', () => {
       'wt.reset',
       'wt.remove',
       'wt.startSourceProject',
+      'wt.showDetails',
     ])
       fake.commands.set(command, () => {})
   })
@@ -93,12 +94,23 @@ describe('next steps of an error', () => {
     ])
   })
 
-  it.each(['not_ready', 'setup_failed'])('offers Reset and Remove for %s', async (code) => {
-    const { items } = await fail(code, nextStepTitles.remove)
+  it('offers Reset and Remove for an environment that is not ready', async () => {
+    const { items } = await fail('not_ready', nextStepTitles.remove)
     expect(items).toEqual(['Reset', 'Remove'])
     await vi.waitFor(() => expect(fake.executed).toEqual([
       {
         command: 'wt.remove',
+        args: [node],
+      },
+    ]))
+  })
+
+  it('offers Reset, Remove and Show Details for a failed setup, and Show Details opens the details of the environment', async () => {
+    const { items } = await fail('setup_failed', nextStepTitles.showDetails)
+    expect(items).toEqual(['Reset', 'Remove', 'Show Details'])
+    await vi.waitFor(() => expect(fake.executed).toEqual([
+      {
+        command: 'wt.showDetails',
         args: [node],
       },
     ]))
@@ -143,7 +155,12 @@ describe('next steps of an error', () => {
     processes[0].exit(1, failure('setup_failed', 'The hook failed.'))
     await running
     expect(fake.messages.map(({ items }) => items)).toEqual([
-      ['Reset', 'Remove', showOutput],
+      [
+        'Reset',
+        'Remove',
+        'Show Details',
+        showOutput,
+      ],
     ])
     await vi.waitFor(() => expect(fake.executed).toEqual([
       {

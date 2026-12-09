@@ -312,6 +312,21 @@ A declined `reset` or `rm` prints `"completed": false` and exits with status 0. 
 
 The `details` labels are meant to be read, not matched: they can change in any release.
 
+### Progress as JSON
+
+Without a terminal, a command writes the label of each step on stderr as it starts, followed by what hooks and Docker Compose print during that step. To tell the steps from that output, set `WT_PROGRESS=json`. stderr then gets one JSON object per line for each event:
+
+```text
+{"label":"Running worktree.after_create hook (inline script)","status":"started"}
+{"label":"Running worktree.after_create hook (inline script)","status":"log","text":"Installing dependencies\n","stream":"stdout"}
+{"label":"Running worktree.after_create hook (inline script)","status":"completed"}
+```
+
+- `status` is `started`, `completed`, `failed`, or `log`.
+- A `log` event carries a chunk of output in `text`, which need not end at a line break, and the `stream` it was printed on: `stdout` or `stderr`.
+- Like the labels of `details`, a `label` is meant to be shown, not matched.
+- An error message, and any other text, stays plain text on its own line.
+
 ## `wt unlock`
 
 `wt unlock` prints the worktree `name`, the `action`, and whether it `completed`. With `--repository`, `name` is `null`:
