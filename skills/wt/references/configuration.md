@@ -44,7 +44,7 @@ Keep the schema comment as the first line; editors then complete and validate th
 | Key | Meaning |
 | --- | --- |
 | `worktrees.directory` | Where worktrees are created, absolute or relative to the main checkout. Default `../worktrees`. |
-| `copy` | Files and directories copied from the source checkout into each new worktree, for anything Git does not track. Paths are relative, stay inside the repository, and must not overlap (`storage` and `storage/app` together are rejected). `wt reset` replaces them with fresh copies. |
+| `copy` | Files and directories copied from the source checkout into each new worktree, for anything Git does not track. Paths are relative, stay inside the repository, and must not overlap (`storage` and `storage/app` together are rejected). `wt reset` replaces them with fresh copies. On copy-on-write file systems such as APFS each entry is cloned in one step, so large directories such as `vendor` are cheap to copy. |
 | `volumes.pause_source` | `true` pauses the running source containers that use the volumes while `wt create` and `wt reset` copy them, for a consistent copy of a database that is being written to. The paused services do not respond during the copy. Default `false`. |
 | `hooks.worktree.before_create`, `hooks.worktree.after_create` | Run in the new worktree. |
 | `hooks.source.before_create`, `hooks.source.after_create` | Run in the source checkout, for work that belongs there, such as registering the environment in a shared proxy config. |

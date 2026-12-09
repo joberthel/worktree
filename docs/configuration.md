@@ -56,6 +56,8 @@ Relative files and directories copied from the source checkout into each new wor
 
 `wt reset` replaces these paths with fresh copies from the source checkout. Paths must stay inside the repository, and overlapping entries such as `storage` and `storage/app` are not allowed.
 
+On file systems with copy-on-write, such as APFS on macOS, `wt` clones each entry in one step instead of copying its data, so large directories such as `vendor` or `node_modules` take little time and space. A cloned directory keeps its special files, such as FIFOs, and the modification times of its files; its directories get the current time. Where an entry cannot be cloned, for example across volumes, `wt` copies it file by file and skips special files.
+
 ## `hooks`
 
 Hooks run while `wt create` sets up an environment. `wt reset` runs the worktree hooks again when it rebuilds the environment, but not the source hooks. Hooks do not run for `wt start`, `wt stop`, or `wt restart`.
