@@ -84,18 +84,26 @@ export interface HookLayer {
   scope?: string
 }
 
+export type HookSide = 'source' | 'worktree'
+
 /**
- * Runs the hooks configured for one phase of creating or resetting an
- * environment. Source hooks wrap worktree hooks: they run first before
- * Compose startup and last after it. `COMPOSE_PROJECT_NAME` follows the
- * directory a hook runs in, so plain `docker compose` commands address the
- * Compose project that lives there.
+ * Runs one configured hook of creating or resetting an environment. A source
+ * hook runs in the source checkout, a worktree hook in the new worktree.
+ * `COMPOSE_PROJECT_NAME` follows the directory a hook runs in, so plain
+ * `docker compose` commands address the Compose project that lives there.
  */
-export async function runCreateHooks(phase: 'before_create' | 'after_create', hooks: WtConfig['hooks'], environment: HookEnvironment, progress?: ProgressReporter, scope?: string) {
+export async function runCreateHook(side: HookSide, phase: 'before_create' | 'after_create', layer: HookLayer, progress?: ProgressReporter) {
+  const { hooks, environment, scope } = layer
+  const hook = hooks[side]?.[phase]
+  if (hook === undefined)
+    return
   const separator = process.env.COMPOSE_PATH_SEPARATOR ?? delimiter
   const targetFiles = [...environment.targetComposeFiles, environment.overridePath].join(separator)
   const sourceFiles = environment.sourceComposeFiles.join(separator)
-  const shared = {
+  const [cwd, project, files] = side === 'source'
+    ? [environment.sourceWorktreePath, environment.sourceProject, sourceFiles]
+    : [environment.path, environment.projectName, targetFiles]
+  const env = {
     ...gitEnvironment(),
     WORKTREE_NAME: worktreeResourceName(environment.name),
     WORKTREE_ORIGINAL_NAME: environment.name,
@@ -107,38 +115,20 @@ export async function runCreateHooks(phase: 'before_create' | 'after_create', ho
     SOURCE_WORKTREE_PATH: environment.sourceWorktreePath,
     SOURCE_COMPOSE_PROJECT_NAME: environment.sourceProject,
     ...environment.variables,
+    COMPOSE_PROJECT_NAME: project,
+    COMPOSE_FILE: files,
   }
-  const steps = [
-    {
-      name: `source.${phase}`,
-      hook: hooks.source?.[phase],
-      cwd: environment.sourceWorktreePath,
-      project: environment.sourceProject,
-      files: sourceFiles,
-    },
-    {
-      name: `worktree.${phase}`,
-      hook: hooks.worktree?.[phase],
-      cwd: environment.path,
-      project: environment.projectName,
-      files: targetFiles,
-    },
-  ] as const
-  for (const { name, hook, cwd, project, files } of phase === 'before_create'
-    ? steps
-    : [...steps].reverse()) {
-    if (hook === undefined)
-      continue
-    const label = hookLabel(name, hook, scope)
-    const env = { ...shared, COMPOSE_PROJECT_NAME: project, COMPOSE_FILE: files }
-    await runStep(progress, label, async () => runHook(hook, cwd, env, outputReporter(progress, label)))
-  }
+  const label = hookLabel(`${side}.${phase}`, hook, scope)
+  await runStep(progress, label, async () => runHook(hook, cwd, env, outputReporter(progress, label)))
 }
 
 /**
- * Runs the before hooks, starts the environment, and runs the after hooks.
- * Nested layers run after the environment's own hooks in both phases, so
- * their after hooks see a fully prepared environment.
+ * Runs the worktree before hooks, starts the environment, and runs the after
+ * hooks, the worktree hook before the source hook of each layer. Source
+ * before hooks run earlier, before files are copied and volumes cloned; see
+ * `createManagedEnvironment`. Nested layers run after the environment's own
+ * hooks in both phases, so their after hooks see a fully prepared
+ * environment.
  */
 export async function startWithHooks(hooks: WtConfig['hooks'], environment: HookEnvironment, progress?: ProgressReporter, nested: HookLayer[] = []) {
   const layers: HookLayer[] = [
@@ -146,11 +136,13 @@ export async function startWithHooks(hooks: WtConfig['hooks'], environment: Hook
     ...nested,
   ]
   for (const layer of layers)
-    await runCreateHooks('before_create', layer.hooks, layer.environment, progress, layer.scope)
+    await runCreateHook('worktree', 'before_create', layer, progress)
   const label = 'Starting Docker Compose services'
   await runStep(progress, label, async () => runCompose(environment, environment.targetComposeFiles, ['up', '-d'], {
     onOutput: outputReporter(progress, label),
   }))
-  for (const layer of layers)
-    await runCreateHooks('after_create', layer.hooks, layer.environment, progress, layer.scope)
+  for (const layer of layers) {
+    await runCreateHook('worktree', 'after_create', layer, progress)
+    await runCreateHook('source', 'after_create', layer, progress)
+  }
 }

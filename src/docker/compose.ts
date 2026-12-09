@@ -21,7 +21,12 @@ export async function docker(args: string[], cwd: string, { project, timeout }: 
 
 export interface ComposeSource { project: string, workingDir: string, files: string[], sourceVolumes?: Record<string, string>, sourceOverride?: string }
 
-export async function composeFilesForWorktree(files: string[], sourceWorktree: string, targetWorktree: string) {
+/**
+ * Maps the source project's Compose files to their counterparts in the
+ * worktree, where those exist. `present` decides for a path relative to the
+ * worktree, so the mapping can be known before the worktree is created.
+ */
+export async function composeFilesForWorktree(files: string[], sourceWorktree: string, targetWorktree: string, present?: (file: string) => Promise<boolean>) {
   const sourceRoot = await realpath(sourceWorktree).catch(() => resolve(sourceWorktree))
   return Promise.all(files.map(async (file) => {
     const canonicalFile = await realpath(file).catch(() => resolve(file))
@@ -29,6 +34,11 @@ export async function composeFilesForWorktree(files: string[], sourceWorktree: s
     if (relativeFile === '..' || relativeFile.startsWith(`..${sep}`) || isAbsolute(relativeFile))
       return file
     const targetFile = resolve(targetWorktree, relativeFile)
+    if (present !== undefined) {
+      return await present(relativeFile)
+        ? targetFile
+        : file
+    }
     try {
       await access(targetFile)
       return targetFile

@@ -11,7 +11,7 @@ import { UsageError, WtError } from '../errors.js'
 import { git, refExists, repositoryInfo, resolveExistingBranch, resolveWorktreeDirectory } from '../git/repository.js'
 import { StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
-import { startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { runCreateHook, startWithHooks, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkInterrupted, withoutOperationSignal } from './process.js'
 import { cloneLabel, runStep } from './progress.js'
@@ -27,6 +27,12 @@ export interface NestedCheckout {
   retryName: string
   /** Records the nested checkout once the environment's directory is known, before anything is created. */
   planned: (target: string) => Promise<NonNullable<EnvironmentState['attachment']>>
+  /**
+   * Runs the nested checkout's source before hook and checks its copied
+   * paths, after the environment's own source before hook and before
+   * anything is created.
+   */
+  beforeCreate: (environment: HookEnvironment) => Promise<void>
   /** Adds the nested checkout after the environment's worktree and copied files exist. */
   checkedOut: (target: string) => Promise<void>
   /** Hook layers that run after the environment's own hooks. */
@@ -85,8 +91,10 @@ export async function loadCreateConfig({ root, repositoryRoot }: RepositoryInfo,
  * and a managed source worktree for the whole setup, and the repository only
  * while it checks the target and registers the worktree, so commands on other
  * worktrees can run meanwhile. A detached environment checks out
- * `options.from` without creating a branch. A nested checkout is added
- * inside it before its hooks run.
+ * `options.from` without creating a branch. The source before hooks run
+ * before anything is created, so they can prepare the source checkout, the
+ * files it copies, and the volumes it clones. A nested checkout is added
+ * inside it before its worktree hooks run.
  */
 export async function createManagedEnvironment(
   name: string,
@@ -108,43 +116,44 @@ async function createLocked(
   options: CreateOptions & { detach?: boolean },
   { root, gitCommonDir, repositoryRoot }: RepositoryInfo,
   store: StateStore,
-  { config, configurationPath, nested, progress, source }: CreateSettings & { source: ComposeSource },
+  settings: CreateSettings & { source: ComposeSource },
 ) {
-  const { directory, target, repoId, projectName } = await planTarget(name, config, gitCommonDir, repositoryRoot)
-  for (const path of config.copy) await access(resolve(root, path))
+  const { config, configurationPath, nested, progress, source } = settings
+  const wanted = await planTarget(name, config, { root, gitCommonDir, repositoryRoot })
+  const { directory, target, repoId, projectName } = wanted
   await validateSourceHooks(config.hooks, root)
-  const sources = await resolveSourceVolumes(source.project, root, source.files, source.sourceVolumes)
-  const image = Object.keys(sources).length
-    ? await prepareVolumeCopy(root)
-    : ''
+  const { sources, image } = await prepareSourceVolumes(source, root)
+  await validateTarget(store, wanted)
+  const plan = await planCheckout(name, options, root, progress)
+  await validateHookRevision(config, root, plan.revision)
+  const planned: EnvironmentState = {
+    schemaVersion: 1,
+    repositoryId: repoId,
+    repositoryRoot,
+    name,
+    path: target,
+    branch: plan.branch,
+    sourceWorktreePath: root,
+    sourceProject: source.project,
+    configurationPath,
+    composeFiles: source.files,
+    overridePath: overridePath(gitCommonDir, name),
+    projectName,
+    volumes: {},
+    attachment: await nested?.planned(target),
+    status: 'creating',
+  }
+  await runSourceBeforeHooks(planned, plan.revision, settings)
   let state: EnvironmentState | undefined
   let worktreeMade = false
   try {
     const created = await store.withRepositoryLock(async () => {
-      await validateTarget(gitCommonDir, target, name, projectName, await store.list())
-      const { branch, revision, args: add } = await worktreeAdd(name, options, root, target, progress)
+      await validateTarget(store, wanted)
+      const { branch, revision, args } = await planCheckout(name, options, root)
       await validateHookRevision(config, root, revision)
-      const attachment = await nested?.planned(target)
       await mkdir(directory, { recursive: true })
-      state = {
-        schemaVersion: 1,
-        repositoryId: repoId,
-        repositoryRoot,
-        name,
-        path: target,
-        branch,
-        sourceWorktreePath: root,
-        sourceProject: source.project,
-        configurationPath,
-        composeFiles: source.files,
-        overridePath: overridePath(gitCommonDir, name),
-        projectName,
-        volumes: {},
-        attachment,
-        status: 'creating',
-      }
-      const planned = state
-      await runStep(progress, `Creating Git worktree ${name}`, async () => git(add, root))
+      state = Object.assign(planned, { branch })
+      await runStep(progress, `Creating Git worktree ${name}`, async () => git(args(target), root))
       worktreeMade = true
       await store.save(planned)
       return planned
@@ -152,7 +161,6 @@ async function createLocked(
     if (config.copy.length > 0)
       await runStep(progress, 'Copying configured files', async () => copyConfiguredPaths(root, target, config.copy))
     await nested?.checkedOut(target)
-    const targetComposeFiles = await composeFilesForWorktree(source.files, source.workingDir, target)
     await validateWorktreeHooks(config.hooks, target)
     const { pause_source: pauseSource } = config.volumes
     created.volumes = await runStep(progress, cloneLabel('Cloning named Docker volumes', pauseSource), async () => cloneNamedVolumes(sources, created, root, { image, pauseSource }, async (_volume, volumes) => {
@@ -162,7 +170,7 @@ async function createLocked(
     await writeVolumeOverride(created.overridePath, created.volumes)
     const environment = {
       ...created,
-      targetComposeFiles,
+      targetComposeFiles: await composeFilesForWorktree(source.files, source.workingDir, target),
       sourceComposeFiles: sourceComposeFiles(source),
     }
     await startWithHooks(config.hooks, environment, progress, nested?.layers(environment))
@@ -179,6 +187,50 @@ async function createLocked(
   }
 }
 
+/**
+ * Runs the source before hooks of the environment and of a nested checkout
+ * before anything is created, then checks the copied paths, which the hooks
+ * may have written. Their variables describe the planned worktree, with the
+ * Compose files it will have once its revision is checked out and its paths
+ * copied.
+ */
+async function runSourceBeforeHooks(planned: EnvironmentState, revision: string, { config, nested, progress, source }: CreateSettings & { source: ComposeSource }) {
+  const { path: target, sourceWorktreePath: root } = planned
+  const present = async (file: string) => config.copy.some(entry => isWithin(resolve(target, entry), resolve(target, file)))
+    || existsInRevision(root, revision, file)
+  const environment = {
+    ...planned,
+    targetComposeFiles: await composeFilesForWorktree(source.files, source.workingDir, target, present),
+    sourceComposeFiles: sourceComposeFiles(source),
+  }
+  await runCreateHook('source', 'before_create', { hooks: config.hooks, environment }, progress)
+  await nested?.beforeCreate(environment)
+  for (const path of config.copy) await access(resolve(root, path))
+}
+
+async function prepareSourceVolumes(source: ComposeSource, root: string) {
+  const sources = await resolveSourceVolumes(source.project, root, source.files, source.sourceVolumes)
+  const image = Object.keys(sources).length
+    ? await prepareVolumeCopy(root)
+    : ''
+  return { sources, image }
+}
+
+function isWithin(parent: string, path: string) {
+  const segment = relative(parent, path)
+  return segment !== '..' && !segment.startsWith(`..${sep}`)
+}
+
+async function existsInRevision(root: string, revision: string, file: string) {
+  try {
+    await git(['cat-file', '-e', `${revision}:${file}`], root)
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
 /** Compose files of the source project, with the override of a managed source worktree. */
 function sourceComposeFiles(source: ComposeSource) {
   return source.sourceOverride === undefined
@@ -189,13 +241,17 @@ function sourceComposeFiles(source: ComposeSource) {
       ]
 }
 
-async function planTarget(name: string, config: WtConfig, gitCommonDir: string, repositoryRoot: string) {
+/** Plans the target directory and Compose project of a new worktree. */
+async function planTarget(name: string, config: WtConfig, { root, gitCommonDir, repositoryRoot }: RepositoryInfo) {
   const resourceName = worktreeResourceName(name)
   if (!resourceName)
     throw new WtError('invalid_name', 'Worktree name must contain a letter, digit, or underscore.')
   const directory = await canonicalDirectory(resolveWorktreeDirectory(config.worktrees.directory, repositoryRoot))
   const repoId = repositoryIdentifier(gitCommonDir, repositoryRoot)
   return {
+    name,
+    root,
+    gitCommonDir,
     directory,
     target: resolve(directory, resourceName),
     repoId,
@@ -213,7 +269,9 @@ async function isRegistered(target: string, root: string) {
   return registered.split('\0').includes(`worktree ${target}`)
 }
 
-async function validateTarget(gitCommonDir: string, target: string, name: string, projectName: string, existingStates: EnvironmentState[]) {
+/** Checks that the target is free: not managed, not on disk, and not a Git worktree. */
+async function validateTarget(store: StateStore, { gitCommonDir, root, target, name, projectName }: { gitCommonDir: string, root: string, target: string, name: string, projectName: string }) {
+  const existingStates = await store.list()
   const gitRelative = relative(gitCommonDir, target)
   if ((!isAbsolute(gitRelative) && gitRelative !== '..' && !gitRelative.startsWith(`..${sep}`)) || target.split(sep).some(part => part.toLowerCase() === '.git'))
     throw new Error(`Target is inside a Git directory: ${target}`)
@@ -234,9 +292,6 @@ async function validateTarget(gitCommonDir: string, target: string, name: string
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
       throw error
   }
-}
-
-async function worktreeAdd(name: string, options: CreateOptions & { detach?: boolean }, root: string, target: string, progress?: ProgressReporter) {
   const existingWorktrees = await git([
     'worktree',
     'list',
@@ -245,11 +300,6 @@ async function worktreeAdd(name: string, options: CreateOptions & { detach?: boo
   ], root)
   if (existingWorktrees.split('\0').includes(`worktree ${target}`))
     throw new WtError('already_exists', `A Git worktree already exists at ${target}.`)
-  const plan = await planCheckout(name, options, root, progress)
-  return {
-    ...plan,
-    args: plan.args(target),
-  }
 }
 
 /**

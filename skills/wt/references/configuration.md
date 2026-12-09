@@ -47,22 +47,27 @@ Keep the schema comment as the first line; editors then complete and validate th
 | `copy` | Files and directories copied from the source checkout into each new worktree, for anything Git does not track. Paths are relative, stay inside the repository, and must not overlap (`storage` and `storage/app` together are rejected). `wt reset` replaces them with fresh copies. On copy-on-write file systems such as APFS each entry is cloned in one step, so large directories such as `vendor` are cheap to copy. |
 | `volumes.pause_source` | `true` pauses the running source containers that use the volumes while `wt create` and `wt reset` copy them, for a consistent copy of a database that is being written to. The paused services do not respond during the copy. Default `false`. |
 | `hooks.worktree.before_create`, `hooks.worktree.after_create` | Run in the new worktree. |
-| `hooks.source.before_create`, `hooks.source.after_create` | Run in the source checkout, for work that belongs there, such as registering the environment in a shared proxy config. |
+| `hooks.source.before_create`, `hooks.source.after_create` | Run in the source checkout, for work that belongs there, such as refreshing data the worktree copies or registering the environment in a shared proxy config. |
 | `host.path`, `host.from` | Make this a nested repository; see [Nested repositories](#nested-repositories). |
 
 Docker volumes work without configuration. `wt` clones every non-external named volume of the source Compose project. External volumes stay shared between all environments; anonymous volumes start empty. By default the source services keep running during the copy, so a database that writes meanwhile can leave an inconsistent clone, and `wt` does not detect that. Suggest `volumes.pause_source: true` if the user needs consistent copies; the copy is then crash-consistent, like after a power failure.
 
 ## Hooks
 
-`before_create` runs after the worktree, copied files and cloned volumes are in place, before Docker Compose starts. `after_create` runs after the services started. `wt create` runs them in this order:
+`wt create` runs these steps:
 
 1. `source.before_create`
-2. `worktree.before_create`
-3. Docker Compose startup
-4. `worktree.after_create`
-5. `source.after_create`
+2. Creating the Git worktree
+3. Copying the `copy` paths
+4. Cloning the Docker volumes
+5. `worktree.before_create`
+6. Docker Compose startup
+7. `worktree.after_create`
+8. `source.after_create`
 
-`wt reset` runs only the worktree hooks again (steps 2 to 4), never the source hooks. `wt start`, `stop` and `restart` do not run hooks.
+`source.before_create` runs before anything is created, so it can prepare what the worktree takes from the source: update the branch it starts from, write or refresh a `copy` path (which may not exist before the hook), or change source data before the volumes are cloned. `WORKTREE_PATH` does not exist yet while it runs. If it fails, nothing is created.
+
+`wt reset` runs steps 3 to 7 again, never the source hooks. `wt start`, `stop` and `restart` do not run hooks.
 
 A hook is either a path to an executable, relative to the directory it runs in, or an inline `script` run with `/bin/sh`:
 
@@ -70,7 +75,7 @@ A hook is either a path to an executable, relative to the directory it runs in, 
 - An executable worktree hook must be committed at the revision the worktree checks out, or be inside a `copy` path. Otherwise `wt create` refuses to start.
 - Hooks run without a terminal and with stdin closed, so use `docker compose exec -T` and non-interactive flags.
 - `wt reset` runs the worktree hooks again. Make them safe to repeat, for example `plugin:install --reinstall` instead of `plugin:install`.
-- A failing hook leaves the worktree in the `failed` state; `wt reset` retries the worktree hooks. A failed source hook is not retried, so run its commands by hand in the source checkout.
+- A failing worktree hook or `source.after_create` leaves the worktree in the `failed` state; `wt reset` retries the worktree hooks. A failed `source.after_create` is not retried, so run its commands by hand in the source checkout.
 
 Variables available in every hook:
 
@@ -114,7 +119,7 @@ Rules:
 - The host repository must ignore the nested path, as Shopware does for `custom/plugins`. `wt create` stops if the host tracks files there.
 - The host's `.wt.yml` still applies to the host worktree: its `copy` paths, volumes and hooks.
 
-Hook order: the host's before hooks, the nested before hooks, Docker Compose startup, the host's after hooks, then the nested after hooks. The host is fully set up before the nested hooks run.
+Hook order: the host's `source.before_create`, the nested `source.before_create` (both before anything is created), then the host's and the nested `worktree.before_create`, Docker Compose startup, the host's after hooks, then the nested after hooks. The host is fully set up before the nested after hooks run.
 
 The nested hooks run in the nested checkouts. `COMPOSE_PROJECT_NAME` and `COMPOSE_FILE` address the host environment, and `WORKTREE_*` describes the nested worktree. These variables describe the host worktree:
 

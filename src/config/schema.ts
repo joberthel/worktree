@@ -18,9 +18,9 @@ function emptySection(input: unknown) {
     : input
 }
 
-function hookGroup(description: string) {
+function hookGroup(description: string, beforeCreate: string) {
   return z.preprocess(emptySection, z.object({
-    before_create: hook.optional().meta({ description: 'Runs after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.' }),
+    before_create: hook.optional().meta({ description: beforeCreate }),
     after_create: hook.optional().meta({ description: 'Runs after Docker Compose has started the services.' }),
   }).strict().optional()).meta({ description })
 }
@@ -46,8 +46,8 @@ export const configSchema = z.object({
     pause_source: z.boolean().default(false).meta({ description: 'Pauses the running containers that mount a source volume while `wt create` and `wt reset` copy the volumes, for a crash-consistent copy. These services do not respond until the copy has finished.' }),
   }).strict().default({ pause_source: false })).meta({ description: 'How the named Docker volumes of the source project are cloned.' }),
   hooks: z.preprocess(emptySection, z.object({
-    worktree: hookGroup('Hooks that run in the new worktree, on `wt create` and again on `wt reset`.'),
-    source: hookGroup('Hooks that run in the source checkout, only on `wt create`.'),
+    worktree: hookGroup('Hooks that run in the new worktree, on `wt create` and again on `wt reset`.', 'Runs after the worktree, copied files, and cloned volumes are in place, before Docker Compose starts the services.'),
+    source: hookGroup('Hooks that run in the source checkout, only on `wt create`.', 'Runs first, before the worktree is created, files are copied, and volumes are cloned.'),
   }).strict().default({})).meta({ description: 'Commands run by `wt create` and `wt reset`.' }),
 }).strict().superRefine((config, ctx) => {
   const paths = new Set<string>()

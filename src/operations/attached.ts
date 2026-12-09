@@ -14,7 +14,7 @@ import { git, repositoryInfo } from '../git/repository.js'
 import { AttachedStore, StateStore } from '../state/store.js'
 import { copyConfiguredPaths } from './copy-paths.js'
 import { createManagedEnvironment, loadCreateConfig, planCheckout, validateHookRevision } from './create.js'
-import { validateSourceHooks, validateWorktreeHooks } from './hooks.js'
+import { runCreateHook, validateSourceHooks, validateWorktreeHooks } from './hooks.js'
 import { sourceLock, withLocks, worktreeLock } from './locks.js'
 import { checkUnchanged, exists, prepareReset, removeLocked, requestConfirmation, resetLocked, validateCopyAndHooks } from './manage.js'
 import { runStep } from './progress.js'
@@ -117,7 +117,6 @@ async function createAttachedLocked(
   const plan = await planCheckout(name, options, root, progress)
   await validateHookRevision(config, root, plan.revision)
   await validateSourceHooks(config.hooks, root)
-  for (const path of config.copy) await access(resolve(root, path))
   const hostName = `${worktreeResourceName(basename(mountPath)) || 'attached'}/${name}`
   const hostStore = new StateStore(host.gitCommonDir)
   let state: AttachedState | undefined
@@ -142,11 +141,19 @@ async function createAttachedLocked(
         await attached.save(state)
         return { gitCommonDir, name, path: state.path }
       },
+      beforeCreate: async (environment) => {
+        await runCreateHook('source', 'before_create', attachedLayer(config, state!, environment), progress)
+        for (const path of config.copy) await access(resolve(root, path))
+      },
       checkedOut: async () => {
         const { path } = state!
         await checkAbsent(path)
         await mkdir(dirname(path), { recursive: true })
-        await store.withRepositoryLock(async () => runStep(progress, `Creating Git worktree ${name} at ${mountPath}`, async () => git(plan.args(path), root)))
+        await store.withRepositoryLock(async () => {
+          const current = await planCheckout(name, options, root)
+          await validateHookRevision(config, root, current.revision)
+          await runStep(progress, `Creating Git worktree ${name} at ${mountPath}`, async () => git(current.args(path), root))
+        })
         if (config.copy.length > 0)
           await runStep(progress, `Copying configured files into ${mountPath}`, async () => copyConfiguredPaths(root, path, config.copy))
         await validateWorktreeHooks(config.hooks, path)

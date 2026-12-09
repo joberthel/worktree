@@ -33,10 +33,11 @@ wt create feature/checkout
 
 `wt create` then:
 
-1. Creates a worktree of the host repository with a detached HEAD, so the host repository gets no new branch. It uses the host's `.wt.yml` for the worktree directory, copied files, cloned volumes, and hooks, just like `wt create` in the host checkout. The host worktree is named after the nested checkout's directory and the worktree name, for example `swagexample/feature/checkout`.
-2. Adds a worktree of the nested repository on the new branch `feature/checkout` at the same relative path inside the host worktree, such as `custom/plugins/SwagExample`. The host's Compose bind mounts expose it to the containers.
-3. Copies the nested repository's `copy` paths into it.
-4. Starts the host environment and runs the hooks in this order: the host's before hooks, the nested repository's before hooks, Docker Compose startup, the host's after hooks, then the nested repository's after hooks. The host is fully set up before the nested hooks run.
+1. Runs the host's `source.before_create` hook, then the nested repository's, before anything is created.
+2. Creates a worktree of the host repository with a detached HEAD, so the host repository gets no new branch. It uses the host's `.wt.yml` for the worktree directory, copied files, cloned volumes, and hooks, just like `wt create` in the host checkout. The host worktree is named after the nested checkout's directory and the worktree name, for example `swagexample/feature/checkout`.
+3. Adds a worktree of the nested repository on the new branch `feature/checkout` at the same relative path inside the host worktree, such as `custom/plugins/SwagExample`. The host's Compose bind mounts expose it to the containers.
+4. Copies the nested repository's `copy` paths into it.
+5. Starts the host environment and runs the remaining hooks in this order: the host's `worktree.before_create`, the nested repository's `worktree.before_create`, Docker Compose startup, the host's after hooks, then the nested repository's after hooks. The host is fully set up before the nested after hooks run.
 
 The host repository should ignore the nested path, as Shopware does for `custom/plugins`. Otherwise the nested worktree shows up as untracked files in the host worktree. `wt create` stops if the host repository tracks files at that path.
 
