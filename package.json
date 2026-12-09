@@ -1,7 +1,7 @@
 {
   "name": "@joberthel/worktree",
   "type": "module",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "packageManager": "pnpm@12.21.0",
   "description": "Isolated development environments from Git worktrees, each with its own Docker Compose project and cloned volumes.",
   "author": "Johannes Berthel",

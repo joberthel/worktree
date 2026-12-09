@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.7.0](https://github.com/joberthel/worktree/compare/worktree-v1.6.0...worktree-v1.7.0) (2026-12-09)
+
+
+### Features
+
+* link nested worktrees and their hosts in wt ls and wt info JSON ([#80](https://github.com/joberthel/worktree/issues/80)) ([fb7733b](https://github.com/joberthel/worktree/commit/fb7733bbaecedcdc5a70cba67a4299deb95c1876))
+* run source before_create hook before creating the worktree ([#88](https://github.com/joberthel/worktree/issues/88)) ([2b5d6c4](https://github.com/joberthel/worktree/commit/2b5d6c411a5551bb185d4a152defe2661992680e))
+* show the main checkout's Compose project with wt info --main ([#81](https://github.com/joberthel/worktree/issues/81)) ([1f85791](https://github.com/joberthel/worktree/commit/1f857919dcd72ed8e3053ceac49b25743205fa14))
+* show the running hook instead of its output in VS Code ([#89](https://github.com/joberthel/worktree/issues/89)) ([fb18bad](https://github.com/joberthel/worktree/commit/fb18badbbc091a0ca2439d477abc854809036c81))
+
+
+### Bug Fixes
+
+* finish interrupted worktree removals and keep the repository lock short ([#76](https://github.com/joberthel/worktree/issues/76)) ([0feec36](https://github.com/joberthel/worktree/commit/0feec369068277d24f0e5e59101c521c65713e6d))
+* run only worktree hooks on wt reset ([#86](https://github.com/joberthel/worktree/issues/86)) ([54f1858](https://github.com/joberthel/worktree/commit/54f1858771547a43718efe127ef0e1b70060fa1b))
+
+
+### Performance Improvements
+
+* clone configured paths with copy-on-write ([#87](https://github.com/joberthel/worktree/issues/87)) ([b2d4d3c](https://github.com/joberthel/worktree/commit/b2d4d3cfb9b7d56698ca91fa0034e080739cec02))
+
 ## [1.6.0](https://github.com/joberthel/worktree/compare/worktree-v1.5.0...worktree-v1.6.0) (2026-12-04)
 
 
