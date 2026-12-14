@@ -2,8 +2,9 @@ import type { EnvironmentNode } from '../tree.js'
 import { describe, expect, it, vi } from 'vitest'
 import { copyButton } from '../../test/tooltips.js'
 import { environment, environmentTree, info, markdown, treeFor } from '../../test/tree.js'
-import { ThemeColor, ThemeIcon, TreeItemCollapsibleState } from '../../test/vscode.js'
+import { ThemeColor, ThemeIcon, TreeItemCollapsibleState, Uri } from '../../test/vscode.js'
 import { WtError } from '../cli.js'
+import { EnvironmentTree } from '../tree.js'
 
 describe('environmentTree', () => {
   it('lists the environments at the top when the workspace has one repository', async () => {
@@ -157,5 +158,16 @@ describe('environmentTree', () => {
     await tree.resolveTreeItem(item, node)
     expect(markdown(item)).toContain('State:&nbsp;stopping')
     expect(tree.activity(node)).toBe('stopping')
+  })
+
+  it('shows the shared spinner images for a busy environment when it has them', async () => {
+    const { store, operations, node } = await environmentTree(info(), { url: null })
+    const spinner = {
+      light: Uri.file('/extension/images/loading-light.svg'),
+      dark: Uri.file('/extension/images/loading-dark.svg'),
+    }
+    const tree = new EnvironmentTree(store, () => [], operations, undefined, spinner as never)
+    operations.set('feature/login', 'stopping')
+    expect(tree.getTreeItem(node).iconPath).toBe(spinner)
   })
 })

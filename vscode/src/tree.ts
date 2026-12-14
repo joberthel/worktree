@@ -95,6 +95,19 @@ function themeIcon({ id, color }: Icon) {
     : new vscode.ThemeColor(color))
 }
 
+/**
+ * The busy icon for light and dark themes. Rows that show the same image share
+ * its animation, so they spin in step, unlike the `loading~spin` codicon.
+ */
+export interface Spinner { light: vscode.Uri, dark: vscode.Uri }
+
+/** The icon of a row: the spinner for the busy codicon, when there is one. */
+function rowIcon(icon: Icon, spinner?: Spinner) {
+  return icon.id === 'loading~spin' && spinner !== undefined
+    ? spinner
+    : themeIcon(icon)
+}
+
 const errorIcon: Icon = { id: 'error', color: 'list.errorForeground' }
 
 /**
@@ -135,7 +148,7 @@ function retryItem({ id, environment }: RetryNode) {
 }
 
 /** A service row. One with URLs starts collapsed, so that expanding an environment shows only its services. */
-function serviceItem({ id, container, label, target }: ServiceNode) {
+function serviceItem({ id, container, label, target }: ServiceNode, spinner?: Spinner) {
   const presentation = presentContainer(container, label, target === undefined)
   const item = new vscode.TreeItem(presentation.label, container.urls.length > 0
     ? vscode.TreeItemCollapsibleState.Collapsed
@@ -143,7 +156,7 @@ function serviceItem({ id, container, label, target }: ServiceNode) {
   item.id = id
   item.description = presentation.description
   item.accessibilityInformation = { label: presentation.accessibilityLabel }
-  item.iconPath = themeIcon(presentation.icon)
+  item.iconPath = rowIcon(presentation.icon, spinner)
   item.contextValue = presentation.contextValue
   item.tooltip = renderTooltip(presentation.tooltip)
   return item
@@ -253,6 +266,8 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     private readonly folders: () => readonly string[],
     private readonly operations: Pick<Operations, 'activity' | 'onDidChange'>,
     private readonly filter?: EnvironmentFilter,
+    /** The busy icon. Without it, busy rows show the `loading~spin` codicon. */
+    private readonly spinner?: Spinner,
   ) {
     this.subscriptions = [
       store.onDidChange(() => this.changed.fire(undefined)),
@@ -416,7 +431,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
       case 'retry':
         return retryItem(node)
       case 'service':
-        return serviceItem(node)
+        return serviceItem(node, this.spinner)
       case 'url':
         return urlItem(node)
       case 'volumes':
@@ -529,7 +544,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     item.id = mainId(node.repository)
     item.description = presentation.description
     item.accessibilityInformation = { label: presentation.accessibilityLabel }
-    item.iconPath = themeIcon(presentation.icon)
+    item.iconPath = rowIcon(presentation.icon, this.spinner)
     item.contextValue = presentation.contextValue
     item.tooltip = renderTooltip(mainTooltip(node.main, activity))
     return item
@@ -573,7 +588,7 @@ export class EnvironmentTree implements vscode.TreeDataProvider<Node>, vscode.Di
     item.id = environmentId(node)
     item.description = presentation.description
     item.accessibilityInformation = { label: presentation.accessibilityLabel }
-    item.iconPath = themeIcon(presentation.icon)
+    item.iconPath = rowIcon(presentation.icon, this.spinner)
     item.contextValue = presentation.contextValue
     return item
   }

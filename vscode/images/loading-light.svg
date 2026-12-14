@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <style>
+    path { transform-origin: 8px 8px; animation: spin 1.5s steps(30) infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { path { animation: none; } }
+  </style>
+  <path d="M2.5 8a5.5 5.5 0 0 1 11 0" fill="none" stroke="#1A85FF" stroke-width="1" stroke-linecap="round"/>
+</svg>

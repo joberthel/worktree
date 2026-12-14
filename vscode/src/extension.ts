@@ -71,7 +71,10 @@ export function activate(context: vscode.ExtensionContext) {
   const controller = new Controller(wt, store, exec, log)
   const operations = new Operations(configuredExecutable, store, log)
   const filter = new StateFilter(context.workspaceState)
-  const tree = new EnvironmentTree(store, () => controller.folders, operations, filter)
+  const tree = new EnvironmentTree(store, () => controller.folders, operations, filter, {
+    light: vscode.Uri.file(context.asAbsolutePath('images/loading-light.svg')),
+    dark: vscode.Uri.file(context.asAbsolutePath('images/loading-dark.svg')),
+  })
   const view = vscode.window.createTreeView('wt.environments', { treeDataProvider: tree, showCollapseAll: true })
   const terminals = new EnvironmentTerminals(configuredExecutable, context.asAbsolutePath('dist/terminal.js'))
   const documents = new InfoDocuments(wt)
