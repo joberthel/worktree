@@ -160,8 +160,8 @@ export interface ServicePresentation {
   /**
    * `service.<Docker state>`, followed by `.url` when the container has URLs,
    * and by `.untargeted` when Compose cannot reach its logs and shell: a
-   * one-off container of `docker compose run`, or, with a wt that does not
-   * report container numbers, one of several containers of a service.
+   * one-off container of `docker compose run`, or one of several containers
+   * of a service without a number.
    */
   contextValue: string
   tooltip: Tooltip

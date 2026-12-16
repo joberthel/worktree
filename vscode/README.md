@@ -50,7 +50,7 @@ code --install-extension wt-<version>.vsix
 
 ## Requirements
 
-- wt 1.6.0 or newer. See [Install](https://github.com/joberthel/worktree#install).
+- wt 1.7.0 or newer. See [Install](https://github.com/joberthel/worktree#install).
 - A trusted workspace. wt runs Git, Docker, and the hooks of the repository's `.wt.yml`, so the extension stays off in Restricted Mode.
 - The `docker` command on the `PATH`, as wt needs it too. The extension runs `docker events` to notice container changes.
 
