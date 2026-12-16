@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.0](https://github.com/joberthel/worktree/compare/vscode-v1.2.0...vscode-v1.3.0) (2026-12-16)
+
+
+### Features
+
+* link nested worktrees and their hosts in VS Code ([#84](https://github.com/joberthel/worktree/issues/84)) ([bfb31fb](https://github.com/joberthel/worktree/commit/bfb31fbec1a6f7f319d463baff3830037db447e1))
+* require wt 1.7.0 in the VS Code extension ([#92](https://github.com/joberthel/worktree/issues/92)) ([0f6ea82](https://github.com/joberthel/worktree/commit/0f6ea82640c152b40da07d54d8ebf7382027ba69))
+* show the main checkout's Compose project in VS Code ([#83](https://github.com/joberthel/worktree/issues/83)) ([322014a](https://github.com/joberthel/worktree/commit/322014a70509e554a01f8d897fa60c6b724e161b))
+* show the running hook instead of its output in VS Code ([#89](https://github.com/joberthel/worktree/issues/89)) ([fb18bad](https://github.com/joberthel/worktree/commit/fb18badbbc091a0ca2439d477abc854809036c81))
+* spin busy icons in step in VS Code ([a4ce5e6](https://github.com/joberthel/worktree/commit/a4ce5e61af09d5485ff5b79dfde095ef08cb429d))
+
 ## [1.2.0](https://github.com/joberthel/worktree/compare/vscode-v1.1.0...vscode-v1.2.0) (2026-12-04)
 
 
